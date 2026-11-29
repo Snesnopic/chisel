@@ -157,6 +157,8 @@ set(LIBCHISEL_SOURCES
         src/processors/cab_processor.cpp
         include/lz4_processor.hpp
         src/processors/lz4_processor.cpp
+        include/chd_processor.hpp
+        src/processors/chd_processor.cpp
 
         ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/BlockCompressor.cpp
         ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/BlockDecompressor.cpp
