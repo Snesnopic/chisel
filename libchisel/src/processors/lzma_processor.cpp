@@ -14,7 +14,8 @@
 
 namespace chisel {
 
-static std::vector<uint8_t> decode_lzma(const std::vector<uint8_t>& compressed) {
+// payload of all concatenated streams; nullopt, with the reason in why, when the input doesn't decode to its end
+static std::optional<std::vector<uint8_t>> decode_lzma(const std::vector<uint8_t>& compressed, std::string& why) {
     lzma_stream strm = LZMA_STREAM_INIT;
     // auto_decoder handles both .xz and legacy .lzma; LZMA_CONCATENATED is required
     // to decode .xz files made of multiple concatenated streams (a standard, spec-mandated technique)
@@ -33,9 +34,16 @@ static std::vector<uint8_t> decode_lzma(const std::vector<uint8_t>& compressed) 
         strm.avail_out = out_buf.size();
 
         ret = lzma_code(&strm, LZMA_FINISH);
+        if (ret == LZMA_FORMAT_ERROR || ret == LZMA_OPTIONS_ERROR || ret == LZMA_DATA_ERROR || ret == LZMA_BUF_ERROR) {
+            lzma_end(&strm);
+            why = ret == LZMA_FORMAT_ERROR ? "not an xz or lzma stream" :
+                  ret == LZMA_OPTIONS_ERROR ? "unsupported options" :
+                  ret == LZMA_DATA_ERROR ? "corrupt data" : "stream ends early";
+            return std::nullopt;
+        }
         if (ret != LZMA_OK && ret != LZMA_STREAM_END) {
             lzma_end(&strm);
-            throw std::runtime_error("lzma decompression failed");
+            throw std::runtime_error("lzma decompression failed: " + std::to_string(ret));
         }
 
         const std::size_t written = out_buf.size() - strm.avail_out;
@@ -51,12 +59,18 @@ static std::vector<uint8_t> decode_lzma(const std::vector<uint8_t>& compressed) 
 std::optional<ExtractedContent> LzmaProcessor::prepare_extraction(const std::filesystem::path& input_path) {
     Logger::log(LogLevel::Debug, "starting lzma extraction for " + input_path.string(), get_name());
 
+    const auto input_data = read_file(input_path);
+    std::string why;
+    const auto raw_data = decode_lzma(input_data, why);
+    if (!raw_data) {
+        Logger::log(LogLevel::Warning, "Damaged xz/lzma stream (" + why + "), left as is: " + input_path.string(), get_name());
+        return std::nullopt;
+    }
+
+    // the temp dir only once there's something to put in it
     ExtractedContent content;
     content.original_path = input_path;
     content.temp_dir = make_temp_dir_for(input_path, "lzma");
-
-    const auto input_data = read_file(input_path);
-    const auto raw_data = decode_lzma(input_data);
 
     // strip extension to expose inner format
     std::filesystem::path inner_name = input_path.filename();
@@ -68,7 +82,7 @@ std::optional<ExtractedContent> LzmaProcessor::prepare_extraction(const std::fil
 
     std::filesystem::path inner_path = content.temp_dir / inner_name;
 
-    if (!write_file(inner_path, raw_data)) {
+    if (!write_file(inner_path, *raw_data)) {
         cleanup_temp_dir(content.temp_dir, get_name());
         throw std::runtime_error("cannot create inner file for lzma");
     }
@@ -153,10 +167,15 @@ bool LzmaProcessor::raw_equal(const std::filesystem::path& a, const std::filesys
         const auto data_a = read_file(a);
         const auto data_b = read_file(b);
 
-        const auto raw_a = decode_lzma(data_a);
-        const auto raw_b = decode_lzma(data_b);
+        std::string why;
+        const auto raw_a = decode_lzma(data_a, why);
+        const auto raw_b = decode_lzma(data_b, why);
+        if (!raw_a || !raw_b) {
+            Logger::log(LogLevel::Error, "raw_equal comparison failed, stream doesn't decode: " + why, get_name());
+            return false;
+        }
 
-        return raw_a == raw_b;
+        return *raw_a == *raw_b;
     } catch (...) {
         Logger::log(LogLevel::Error, "raw_equal comparison failed due to decoding error", get_name());
         return false;

@@ -14,8 +14,8 @@
 
 namespace chisel {
 
-// extract pure payload from a zstd stream, decoding all concatenated frames
-static std::vector<uint8_t> decode_zstd(const std::vector<uint8_t>& compressed) {
+// payload of all concatenated frames; nullopt, with zstd's reason in why, when the stream doesn't decode to its end
+static std::optional<std::vector<uint8_t>> decode_zstd(const std::vector<uint8_t>& compressed, std::string& why) {
     ZSTD_DStream* dstream = ZSTD_createDStream();
     if (!dstream) throw std::runtime_error("ZSTD_createDStream FAILED");
 
@@ -29,29 +29,42 @@ static std::vector<uint8_t> decode_zstd(const std::vector<uint8_t>& compressed) 
     std::vector<uint8_t> out_buf(ZSTD_DStreamOutSize());
     ZSTD_inBuffer in = { .src=compressed.data(), .size=compressed.size(), .pos=0 };
 
+    // nonzero until a frame ends exactly where the input does
+    size_t last_result = 1;
     while (in.pos < in.size) {
         ZSTD_outBuffer out = { .dst=out_buf.data(), .size=out_buf.size(), .pos=0 };
-        size_t const result = ZSTD_decompressStream(dstream, &out, &in);
-        if (ZSTD_isError(result)) {
+        last_result = ZSTD_decompressStream(dstream, &out, &in);
+        if (ZSTD_isError(last_result)) {
+            why = ZSTD_getErrorName(last_result);
             ZSTD_freeDStream(dstream);
-            throw std::runtime_error(std::string("ZSTD DECOMPRESSION FAILED: ") + ZSTD_getErrorName(result));
+            return std::nullopt;
         }
         decompressed.insert(decompressed.end(), out_buf.data(), out_buf.data() + out.pos);
     }
-
     ZSTD_freeDStream(dstream);
+
+    if (last_result != 0) {
+        why = "stream ends inside a frame";
+        return std::nullopt;
+    }
     return decompressed;
 }
 
 std::optional<ExtractedContent> ZstdProcessor::prepare_extraction(const std::filesystem::path& input_path) {
     Logger::log(LogLevel::Debug, "STARTING ZSTD EXTRACTION FOR " + input_path.string(), get_name());
 
+    const auto input_data = read_file(input_path);
+    std::string why;
+    const auto raw_data = decode_zstd(input_data, why);
+    if (!raw_data) {
+        Logger::log(LogLevel::Warning, "Damaged zstd stream (" + why + "), left as is: " + input_path.string(), get_name());
+        return std::nullopt;
+    }
+
+    // the temp dir only once there's something to put in it
     ExtractedContent content;
     content.original_path = input_path;
     content.temp_dir = make_temp_dir_for(input_path, "zstd");
-
-    const auto input_data = read_file(input_path);
-    const auto raw_data = decode_zstd(input_data);
 
     // strip extension to expose inner format
     std::filesystem::path inner_name = input_path.filename();
@@ -63,7 +76,7 @@ std::optional<ExtractedContent> ZstdProcessor::prepare_extraction(const std::fil
 
     std::filesystem::path inner_path = content.temp_dir / inner_name;
 
-    if (!write_file(inner_path, raw_data)) {
+    if (!write_file(inner_path, *raw_data)) {
         cleanup_temp_dir(content.temp_dir, get_name());
         throw std::runtime_error("CANNOT CREATE INNER FILE FOR ZSTD");
     }
@@ -119,10 +132,15 @@ bool ZstdProcessor::raw_equal(const std::filesystem::path& a, const std::filesys
         const auto data_a = read_file(a);
         const auto data_b = read_file(b);
 
-        const auto raw_a = decode_zstd(data_a);
-        const auto raw_b = decode_zstd(data_b);
+        std::string why;
+        const auto raw_a = decode_zstd(data_a, why);
+        const auto raw_b = decode_zstd(data_b, why);
+        if (!raw_a || !raw_b) {
+            Logger::log(LogLevel::Error, "RAW_EQUAL COMPARISON FAILED, STREAM DOESN'T DECODE: " + why, get_name());
+            return false;
+        }
 
-        return raw_a == raw_b;
+        return *raw_a == *raw_b;
     } catch (...) {
         Logger::log(LogLevel::Error, "RAW_EQUAL COMPARISON FAILED DUE TO DECODING ERROR", get_name());
         return false;

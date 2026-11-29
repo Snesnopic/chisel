@@ -15,7 +15,8 @@
 
 namespace chisel {
 
-static std::vector<uint8_t> decode_brotli(const std::vector<uint8_t>& compressed) {
+// payload of the stream; nullopt, with the reason in why, when the input doesn't decode to its end
+static std::optional<std::vector<uint8_t>> decode_brotli(const std::vector<uint8_t>& compressed, std::string& why) {
     BrotliDecoderState* state = BrotliDecoderCreateInstance(nullptr, nullptr, nullptr);
     if (!state) throw std::runtime_error("Failed to create brotli decoder");
 
@@ -35,8 +36,14 @@ static std::vector<uint8_t> decode_brotli(const std::vector<uint8_t>& compressed
             state, &available_in, &next_in, &available_out, &next_out, nullptr);
 
         if (result == BROTLI_DECODER_RESULT_ERROR) {
+            const BrotliDecoderErrorCode code = BrotliDecoderGetErrorCode(state);
             BrotliDecoderDestroyInstance(state);
-            throw std::runtime_error("Brotli decompression failed");
+            // invalid arguments, failed allocations and unreachable states are chisel's, the rest the stream's
+            if (code <= BROTLI_DECODER_ERROR_INVALID_ARGUMENTS) {
+                throw std::runtime_error(std::string("Brotli decompression failed: ") + BrotliDecoderErrorString(code));
+            }
+            why = BrotliDecoderErrorString(code);
+            return std::nullopt;
         }
 
         const std::size_t written = chunk_size - available_out;
@@ -52,21 +59,28 @@ static std::vector<uint8_t> decode_brotli(const std::vector<uint8_t>& compressed
     const bool trailing_garbage = (result == BROTLI_DECODER_RESULT_SUCCESS && available_in > 0);
     BrotliDecoderDestroyInstance(state);
 
-    if (truncated) throw std::runtime_error("Brotli decompression failed: truncated input");
-    if (trailing_garbage) throw std::runtime_error("Brotli decompression failed: trailing data after end of stream");
-
+    if (truncated || trailing_garbage) {
+        why = truncated ? "stream ends early" : "data after the end of the stream";
+        return std::nullopt;
+    }
     return decompressed;
 }
 
 std::optional<ExtractedContent> BrotliProcessor::prepare_extraction(const std::filesystem::path& input_path) {
     Logger::log(LogLevel::Debug, "Starting brotli extraction for " + input_path.string(), get_name());
 
+    const auto input_data = read_file(input_path);
+    std::string why;
+    const auto raw_data = decode_brotli(input_data, why);
+    if (!raw_data) {
+        Logger::log(LogLevel::Warning, "Damaged brotli stream (" + why + "), left as is: " + input_path.string(), get_name());
+        return std::nullopt;
+    }
+
+    // the temp dir only once there's something to put in it
     ExtractedContent content;
     content.original_path = input_path;
     content.temp_dir = make_temp_dir_for(input_path, "brotli");
-
-    const auto input_data = read_file(input_path);
-    const auto raw_data = decode_brotli(input_data);
 
     // strip .br to expose inner extension to mime detector
     std::filesystem::path inner_name = input_path.filename();
@@ -78,7 +92,7 @@ std::optional<ExtractedContent> BrotliProcessor::prepare_extraction(const std::f
 
     std::filesystem::path inner_path = content.temp_dir / inner_name;
 
-    if (!write_file(inner_path, raw_data)) {
+    if (!write_file(inner_path, *raw_data)) {
         cleanup_temp_dir(content.temp_dir, get_name());
         throw std::runtime_error("Can't create inner file for brotli");
     }
@@ -143,10 +157,15 @@ bool BrotliProcessor::raw_equal(const std::filesystem::path& a, const std::files
         const auto data_a = read_file(a);
         const auto data_b = read_file(b);
 
-        const auto raw_a = decode_brotli(data_a);
-        const auto raw_b = decode_brotli(data_b);
+        std::string why;
+        const auto raw_a = decode_brotli(data_a, why);
+        const auto raw_b = decode_brotli(data_b, why);
+        if (!raw_a || !raw_b) {
+            Logger::log(LogLevel::Error, "raw_equal comparison failed, stream doesn't decode: " + why, get_name());
+            return false;
+        }
 
-        return raw_a == raw_b;
+        return *raw_a == *raw_b;
     } catch (...) {
         Logger::log(LogLevel::Error, "raw_equal comparison failed due to decoding error", get_name());
         return false;

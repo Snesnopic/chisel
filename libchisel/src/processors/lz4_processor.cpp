@@ -6,6 +6,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/random_utils.hpp"
 #include "../../include/file_utils.hpp"
+#define LZ4F_STATIC_LINKING_ONLY
 #include <lz4frame.h>
 #include <fstream>
 #include <vector>
@@ -13,7 +14,8 @@
 
 namespace chisel {
 
-static std::vector<uint8_t> decode_lz4(const std::vector<uint8_t>& compressed) {
+// payload of all concatenated frames; nullopt, with lz4's reason in why, when the input doesn't decode to its end
+static std::optional<std::vector<uint8_t>> decode_lz4(const std::vector<uint8_t>& compressed, std::string& why) {
     LZ4F_dctx* dctx;
     const LZ4F_errorCode_t err = LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION);
     if (LZ4F_isError(err)) {
@@ -28,15 +30,21 @@ static std::vector<uint8_t> decode_lz4(const std::vector<uint8_t>& compressed) {
     constexpr std::size_t dstCapacity = 64 * 1024; // 64 KB initial chunk
     std::vector<uint8_t> dstBuf(dstCapacity);
 
+    // nonzero until a frame ends exactly where the input does
+    std::size_t ret = 1;
     while (srcPtr < srcSize) {
         std::size_t srcRemaining = srcSize - srcPtr;
         std::size_t dstSize = dstCapacity;
-        
-        const std::size_t ret = LZ4F_decompress(dctx, dstBuf.data(), &dstSize, compressed.data() + srcPtr, &srcRemaining, nullptr);
-        
+
+        ret = LZ4F_decompress(dctx, dstBuf.data(), &dstSize, compressed.data() + srcPtr, &srcRemaining, nullptr);
+
         if (LZ4F_isError(ret)) {
             LZ4F_freeDecompressionContext(dctx);
-            throw std::runtime_error(std::string("LZ4 DECOMPRESSION FAILED: ") + LZ4F_getErrorName(ret));
+            if (LZ4F_getErrorCode(ret) == LZ4F_ERROR_allocation_failed) {
+                throw std::runtime_error(std::string("LZ4 DECOMPRESSION FAILED: ") + LZ4F_getErrorName(ret));
+            }
+            why = LZ4F_getErrorName(ret);
+            return std::nullopt;
         }
         
         if (dstSize > 0) {
@@ -49,18 +57,29 @@ static std::vector<uint8_t> decode_lz4(const std::vector<uint8_t>& compressed) {
     }
     
     LZ4F_freeDecompressionContext(dctx);
+
+    if (ret != 0) {
+        why = "stream ends inside a frame";
+        return std::nullopt;
+    }
     return decompressed;
 }
 
 std::optional<ExtractedContent> Lz4Processor::prepare_extraction(const std::filesystem::path& input_path) {
     Logger::log(LogLevel::Debug, "STARTING LZ4 EXTRACTION FOR " + input_path.string(), get_name());
 
+    const auto input_data = read_file(input_path);
+    std::string why;
+    const auto raw_data = decode_lz4(input_data, why);
+    if (!raw_data) {
+        Logger::log(LogLevel::Warning, "Damaged lz4 stream (" + why + "), left as is: " + input_path.string(), get_name());
+        return std::nullopt;
+    }
+
+    // the temp dir only once there's something to put in it
     ExtractedContent content;
     content.original_path = input_path;
     content.temp_dir = make_temp_dir_for(input_path, "lz4");
-
-    const auto input_data = read_file(input_path);
-    const auto raw_data = decode_lz4(input_data);
 
     // strip extension to expose inner format
     std::filesystem::path inner_name = input_path.filename();
@@ -72,7 +91,7 @@ std::optional<ExtractedContent> Lz4Processor::prepare_extraction(const std::file
 
     std::filesystem::path inner_path = content.temp_dir / inner_name;
 
-    if (!write_file(inner_path, raw_data)) {
+    if (!write_file(inner_path, *raw_data)) {
         cleanup_temp_dir(content.temp_dir, get_name());
         throw std::runtime_error("CANNOT CREATE INNER FILE FOR LZ4");
     }
@@ -134,10 +153,15 @@ bool Lz4Processor::raw_equal(const std::filesystem::path& a, const std::filesyst
         const auto data_a = read_file(a);
         const auto data_b = read_file(b);
 
-        const auto raw_a = decode_lz4(data_a);
-        const auto raw_b = decode_lz4(data_b);
+        std::string why;
+        const auto raw_a = decode_lz4(data_a, why);
+        const auto raw_b = decode_lz4(data_b, why);
+        if (!raw_a || !raw_b) {
+            Logger::log(LogLevel::Error, "RAW_EQUAL COMPARISON FAILED, STREAM DOESN'T DECODE: " + why, get_name());
+            return false;
+        }
 
-        return raw_a == raw_b;
+        return *raw_a == *raw_b;
     } catch (...) {
         Logger::log(LogLevel::Error, "RAW_EQUAL COMPARISON FAILED DUE TO DECODING ERROR", get_name());
         return false;
