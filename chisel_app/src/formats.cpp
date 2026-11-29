@@ -30,8 +30,8 @@ namespace chisel_app {
             "zip", "air", "bsz", "cdr", "csl", "gallery", "gallerycollection", "galleryitem", "grs", "ita", "itz", "nbk",
             "notebook", "oex", "osk", "pk3", "puz", "stz", "vlt", "wal", "wba", "wmz", "wsz", "xap", "xl", "xmz", "xsn",
             "appx", "bar", "dwf", "easm", "rmskin", "sldx", "zipx", "tar", "gz", "tgz", "deb", "ipk", "svgz", "bz2", "xz",
-            "lzma", "iso", "chd", "cpio", "a", "ar", "lib", "br", "zst", "tzst", "jar", "xpi", "apk", "ipa", "ipsw", "vsix",
-            "nupkg", "war", "ear", "aab", "rdb", "knz", "cab", "lz4", "emz", "7z", "cb7"};
+            "lzma", "iso", "chd", "cso", "zso", "wua", "zar", "cpio", "a", "ar", "lib", "br", "zst", "tzst", "jar", "xpi",
+            "apk", "ipa", "ipsw", "vsix", "nupkg", "war", "ear", "aab", "rdb", "knz", "cab", "lz4", "emz", "7z", "cb7"};
         static const std::unordered_set<std::string> font = {"woff", "woff2"};
         static const std::unordered_set<std::string> scientific = {"mseed", "mseed2", "mseed3"};
         static const std::unordered_set<std::string> database = {"sqlite", "sqlite3", "db", "thumbs.db"};

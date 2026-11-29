@@ -59,6 +59,8 @@
 #include "flacout_processor.hpp"
 #include "optigif_processor.hpp"
 #include "chd_processor.hpp"
+#include "cso_processor.hpp"
+#include "zarchive_processor.hpp"
 #include <algorithm>
 #include <cctype>
 
@@ -122,6 +124,8 @@ ProcessorRegistry::ProcessorRegistry() {
     processors_.push_back(std::make_unique<FlacoutProcessor>());
     processors_.push_back(std::make_unique<OptigifProcessor>());
     processors_.push_back(std::make_unique<ChdProcessor>());
+    processors_.push_back(std::make_unique<CsoProcessor>());
+    processors_.push_back(std::make_unique<ZarchiveProcessor>());
 }
 
 std::vector<IProcessor*> ProcessorRegistry::find_by_mime(const std::string& mime) const {
