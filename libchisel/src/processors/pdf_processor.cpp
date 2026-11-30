@@ -933,6 +933,141 @@ void strip_metadata(QPDF& pdf, const bool keep_xmp) {
     }
 }
 
+/**
+ * @brief Points every reference to an object in @p to at its replacement, inside one object's direct parts.
+ */
+void redirect_references(QPDFObjectHandle h, const std::map<QPDFObjGen, QPDFObjectHandle>& to) {
+    const auto replacement = [&to](const QPDFObjectHandle& v) -> const QPDFObjectHandle* {
+        if (!v.isIndirect()) return nullptr;
+        const auto it = to.find(v.getObjGen());
+        return it == to.end() ? nullptr : &it->second;
+    };
+    if (h.isDictionary()) {
+        for (const auto& key : h.getKeys()) {
+            const QPDFObjectHandle v = h.getKey(key);
+            if (const auto* r = replacement(v)) {
+                h.replaceKey(key, *r);
+            } else if (!v.isIndirect() && (v.isDictionary() || v.isArray())) {
+                redirect_references(v, to);
+            }
+        }
+    } else if (h.isArray()) {
+        for (int i = 0; i < h.getArrayNItems(); ++i) {
+            const QPDFObjectHandle v = h.getArrayItem(i);
+            if (const auto* r = replacement(v)) {
+                h.setArrayItem(i, *r);
+            } else if (!v.isIndirect() && (v.isDictionary() || v.isArray())) {
+                redirect_references(v, to);
+            }
+        }
+    }
+}
+
+/**
+ * @brief What an object says, for telling identical streams: a reference to a number, name or string reads as its
+ *        value (pdfTeX gives each font file its own /Length1 objects), any other reference stays that object, since
+ *        what it points to may matter as itself (two layers with the same name are still two layers).
+ */
+void describe_for_merge(const QPDFObjectHandle& h, std::string& out) {
+    if (h.isIndirect()) {
+        if (h.isInteger() || h.isReal() || h.isName() || h.isString() || h.isBool() || h.isNull()) {
+            out += h.unparseResolved();
+        } else {
+            out += h.getObjGen().unparse(' ');
+            out += " R";
+        }
+    } else if (h.isDictionary()) {
+        out += "<<";
+        for (const auto& key : h.getKeys()) {
+            out += key;
+            out += ' ';
+            describe_for_merge(h.getKey(key), out);
+            out += ' ';
+        }
+        out += ">>";
+    } else if (h.isArray()) {
+        out += '[';
+        for (int i = 0; i < h.getArrayNItems(); ++i) {
+            describe_for_merge(h.getArrayItem(i), out);
+            out += ' ';
+        }
+        out += ']';
+    } else {
+        out += h.unparse();
+    }
+    out += ' ';
+}
+
+struct MergedStreams {
+    std::map<QPDFObjGen, QPDFObjGen> into; ///< each merged stream and the one that now stands for it
+    std::uint64_t bytes = 0;               ///< raw data of the merged streams
+};
+
+/**
+ * @brief Makes every reference to a stream point to the first stream with the same dictionary (but /Length) and
+ *        the same raw data, as many times as merging makes more dictionaries equal (a font descriptor's /FontFile).
+ *        Deterministic, so that prepare_extraction and finalize_extraction merge the same streams.
+ */
+MergedStreams merge_duplicate_streams(QPDF& pdf) {
+    MergedStreams merged;
+    const auto objects = pdf.getAllObjects();
+    // raw data doesn't change between passes, only the references in dictionaries do
+    std::map<QPDFObjGen, std::pair<std::size_t, std::size_t>> digests;
+    for (QPDFObjectHandle obj : objects) {
+        if (!obj.isStream()) continue;
+        if (const QPDFObjectHandle type = obj.getDict().getKey("/Type");
+            type.isNameAndEquals("/ObjStm") || type.isNameAndEquals("/XRef")) {
+            continue;
+        }
+        try {
+            const std::shared_ptr<Buffer> raw = obj.getRawStreamData();
+            const std::string_view bytes(reinterpret_cast<const char*>(raw->getBuffer()), raw->getSize());
+            digests.emplace(obj.getObjGen(), std::make_pair(bytes.size(), std::hash<std::string_view>{}(bytes)));
+        } catch (const std::exception&) {
+        }
+    }
+    const auto same_data = [](QPDFObjectHandle a, QPDFObjectHandle b) {
+        const std::shared_ptr<Buffer> x = a.getRawStreamData();
+        const std::shared_ptr<Buffer> y = b.getRawStreamData();
+        return x->getSize() == y->getSize() && std::equal(x->getBuffer(), x->getBuffer() + x->getSize(), y->getBuffer());
+    };
+    for (int pass = 0; pass < 8; ++pass) {
+        std::map<std::tuple<std::string, std::size_t, std::size_t>, QPDFObjectHandle> first;
+        std::map<QPDFObjGen, QPDFObjectHandle> found;
+        for (QPDFObjectHandle obj : objects) {
+            const auto digest = digests.find(obj.getObjGen());
+            if (digest == digests.end() || merged.into.contains(obj.getObjGen())) continue;
+            QPDFObjectHandle without_length = obj.getDict().unsafeShallowCopy();
+            without_length.removeKey("/Length");
+            std::string described;
+            describe_for_merge(without_length, described);
+            auto key = std::make_tuple(std::move(described), digest->second.first, digest->second.second);
+            const auto [it, inserted] = first.try_emplace(std::move(key), obj);
+            if (inserted) continue;
+            try {
+                if (!same_data(it->second, obj)) continue;
+            } catch (const std::exception&) {
+                continue;
+            }
+            found.emplace(obj.getObjGen(), it->second);
+            merged.bytes += digest->second.first;
+        }
+        if (found.empty()) break;
+        for (QPDFObjectHandle obj : objects) {
+            redirect_references(obj.isStream() ? obj.getDict() : obj, found);
+        }
+        redirect_references(pdf.getTrailer(), found);
+        for (const auto& [gone, kept] : found) merged.into.emplace(gone, kept.getObjGen());
+    }
+    // a stream kept in one pass may be merged in a later one
+    for (auto& [gone, kept] : merged.into) {
+        for (auto next = merged.into.find(kept); next != merged.into.end(); next = merged.into.find(kept)) {
+            kept = next->second;
+        }
+    }
+    return merged;
+}
+
 } // namespace
 
 std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::filesystem::path& input_path) {
@@ -969,13 +1104,15 @@ std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::file
         return std::nullopt;
     }
 
+    // a stream that finalize_extraction merges into an identical one isn't written, so it isn't extracted either
+    const MergedStreams merged = merge_duplicate_streams(pdf);
     auto objects = pdf.getAllObjects();
     const auto names = embedded_file_names(pdf);
     PdfState st;
     st.temp_dir = content.temp_dir;
 
     for (auto& obj : objects) {
-        if (!obj.isStream()) continue;
+        if (!obj.isStream() || merged.into.contains(obj.getObjGen())) continue;
 
         int obj_id = obj.getObjGen().getObj();
         auto& info = st.streams[obj_id];
@@ -1068,6 +1205,13 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
         const int pdfa = pdfa_part(pdf);
         if (pdfa != 0) Logger::log(LogLevel::Debug, "PDF/A-" + std::to_string(pdfa) + ": " + content.original_path.string(), get_name());
 
+        // identical streams become one, which nothing refers to the others any more, so QPDFWriter leaves them out
+        const MergedStreams merged = merge_duplicate_streams(pdf);
+        if (!merged.into.empty()) {
+            Logger::log(LogLevel::Info, std::to_string(merged.into.size()) + " duplicate streams merged (" +
+                        std::to_string(merged.bytes) + " bytes): " + content.original_path.string(), get_name());
+        }
+
         auto objects = pdf.getAllObjects();
 
         // qpdf objects are read and changed on this thread only; the compression in between runs on the pool
@@ -1075,7 +1219,7 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
         std::map<QPDFObjGen, std::filesystem::path> injected;
         std::size_t batch_bytes = 0;
         for (auto& obj : objects) {
-            if (!obj.isStream()) continue;
+            if (!obj.isStream() || merged.into.contains(obj.getObjGen())) continue;
 
             int obj_id = obj.getObjGen().getObj();
             if (!st.streams.contains(obj_id)) continue;
@@ -1175,6 +1319,10 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
             }
         }
         run_stream_jobs(jobs, options, injected);
+        // a merged stream now reads as the one it was merged into, extracted file included
+        for (const auto& [gone, kept] : merged.into) {
+            if (const auto it = injected.find(kept); it != injected.end()) injected.emplace(gone, it->second);
+        }
 
         if (!options.preserve_metadata) {
             strip_metadata(pdf, pdfa != 0);
@@ -1292,6 +1440,8 @@ static bool get_all_decoded_streams(const std::filesystem::path& path,
             streams.emplace_back(buf->getBuffer(), buf->getBuffer() + buf->getSize());
         }
         std::sort(streams.begin(), streams.end());
+        // identical streams are merged into one
+        streams.erase(std::unique(streams.begin(), streams.end()), streams.end());
         return true;
     } catch (const std::exception& e) {
         Logger::log(LogLevel::Warning, "Failed to read pdf streams: " + std::string(e.what()), "PdfProcessor");
@@ -1315,9 +1465,10 @@ static bool get_all_decoded_streams(const std::filesystem::path& path,
     // /XRef as its /Type -- in fact no /Type at all -- so it isn't caught by
     // get_all_decoded_streams's exclusion above, and requiring exact
     // equality made this reject every successfully linearized file. Both
-    // sides are already sorted, so this is a multiset-subset check: it still
-    // catches real content loss (a stream vanishing) or corruption (a
-    // stream's bytes changing), just not qpdf's own added bookkeeping.
+    // sides are sorted and without repeats (identical streams are merged),
+    // so this is a subset check: it still catches real content loss (a
+    // stream vanishing) or corruption (a stream's bytes changing), just not
+    // qpdf's own added bookkeeping.
     return std::includes(streamsB.begin(), streamsB.end(), streamsA.begin(), streamsA.end());
 }
 std::string PdfProcessor::get_raw_checksum(const std::filesystem::path&) const {
