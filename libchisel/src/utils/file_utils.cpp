@@ -26,6 +26,7 @@
 #endif
 #ifdef __APPLE__
 #include <sys/acl.h>
+#include <sys/attr.h>
 #endif
 #if defined(__APPLE__) || defined(__linux__)
 #include <sys/xattr.h>
@@ -312,6 +313,13 @@ namespace chisel {
         }
         // after chown, which may clear the set-user-ID and set-group-ID bits
         ::chmod(to.c_str(), st.st_mode & 07777);
+#ifdef __APPLE__
+        // the creation date, which a replacement would otherwise take from when chisel wrote it
+        attrlist attrs{};
+        attrs.bitmapcount = ATTR_BIT_MAP_COUNT;
+        attrs.commonattr = ATTR_CMN_CRTIME;
+        ::setattrlist(to.c_str(), &attrs, &st.st_birthtimespec, sizeof(st.st_birthtimespec), 0);
+#endif
 #endif
 #if defined(__APPLE__) || defined(__linux__)
         // Finder tags and comments, quarantine, where it came from; on Linux also the access control list

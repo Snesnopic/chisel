@@ -164,6 +164,14 @@ namespace chisel {
             return std::make_error_code(std::errc::io_error);
         }
 
+        // a symlink, or a file with more than one hard link: written over, its data is reached by other names too
+        bool other_names_share(const fs::path& file) {
+            std::error_code ec;
+            if (fs::is_symlink(file, ec)) return true;
+            const auto links = fs::hard_link_count(file, ec);
+            return !ec && links > 1;
+        }
+
         // copies temp next to target and renames it over target, so target is never left half-written;
         // where nothing can be created next to it (sandboxed apps on macOS), overwrites it in place instead
         std::error_code replace_via_copy(const fs::path& temp, const fs::path& target) {
@@ -363,6 +371,16 @@ namespace chisel {
             replaced = true;
             std::lock_guard<std::mutex> lock(recompressed_paths_mutex_);
             outputs_written_.insert(dest.string());
+        } else if (other_names_share(original_file)) {
+            // a rename would cut the other names off, leaving them the old bytes or replacing a symlink with a file
+            ec = overwrite_keeping_backup(temp_file, original_file);
+            if (ec) {
+                Logger::log(LogLevel::Error, "Overwrite failed: " + original_file.string() + " (" + ec.message() + ")",
+                            "Executor");
+                fs::remove(temp_file, ec);
+                return std::nullopt;
+            }
+            replaced = true;
         } else {
             // in-place: the new file takes the original's permissions, owner, attributes and access control list
             const auto restore_acl = keep_access_control_list(original_file);
