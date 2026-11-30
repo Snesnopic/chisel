@@ -108,12 +108,14 @@ bool has_c2pa_manifest(std::span<const uint8_t> image, std::size_t limit);
 bool is_apple_gain_map(std::span<const uint8_t> image);
 
 /**
- * @brief Builds an EXIF payload holding only the Apple maker note tags that drive HDR
- *        rendering (HDRHeadroom, HDRGain).
- * @param exif The original EXIF payload.
- * @return The new payload, or std::nullopt if the maker note carries no HDR data.
+ * @brief Builds an EXIF holding only what changes how the image looks: an Orientation other than 1, the
+ *        marks of Adobe RGB without a profile (ColorSpace 2, or uncalibrated with the DCF interoperability
+ *        index R03) and, with @p apple_hdr, the Apple maker note tags that drive HDR rendering.
+ * @param exif The original EXIF: a TIFF stream, possibly after the "Exif\0\0" a JPEG segment starts with.
+ * @return The new EXIF in the original byte order and with the original's prefix, or std::nullopt if none of
+ *         these is there.
  */
-std::optional<std::vector<uint8_t>> apple_hdr_exif(std::span<const uint8_t> exif);
+std::optional<std::vector<uint8_t>> appearance_exif(std::span<const uint8_t> exif, bool apple_hdr);
 
 /**
  * @brief Keeps only the properties that tie secondary content to the image

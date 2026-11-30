@@ -110,19 +110,22 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
         bits = 8;
     }
 
-    // Handle ICC Profile (Metadata)
+    // the color profile is part of how the image looks, kept without metadata too
     unsigned char* icc_profile = nullptr;
-    size_t icc_size = 0;
-    if (options.preserve_metadata) {
-        icc_size = bmpread_iccprofile_size(in.h);
-        if (icc_size > 0) {
-             // buffer is allocated by bmplib
-             if (bmpread_load_iccprofile(in.h, &icc_profile) != BMP_RESULT_OK) {
-                 Logger::log(LogLevel::Warning, "Failed to load ICC profile, continuing without it.", get_name());
-                 if (icc_profile) { free(icc_profile); icc_profile = nullptr; }
-                 icc_size = 0;
-             }
-        }
+    size_t icc_size = bmpread_iccprofile_size(in.h);
+    if (icc_size > 0) {
+         // buffer is allocated by bmplib
+         if (bmpread_load_iccprofile(in.h, &icc_profile) != BMP_RESULT_OK) {
+             // without its profile the image would look different
+             if (icc_profile) free(icc_profile);
+             if (palette) free(palette);
+             Logger::log(LogLevel::Warning, "Unreadable ICC profile, leaving " + input.filename().string() +
+                         " unchanged", get_name());
+             std::error_code ec;
+             std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing, ec);
+             if (ec) throw std::runtime_error("BmpProcessor: cannot copy input");
+             return;
+         }
     }
 
     // Get Resolution (DPI) - Metadata
@@ -186,8 +189,7 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
         bmpwrite_set_resolution(out.h, xdpi, ydpi);
     }
 
-    // Metadata: ICC Profile
-    if (options.preserve_metadata && icc_size > 0 && icc_profile) {
+    if (icc_size > 0 && icc_profile) {
         bmpwrite_set_iccprofile(out.h, icc_size, icc_profile);
     }
 

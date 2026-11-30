@@ -5,6 +5,7 @@
 #include "../../include/jpeg_structure.hpp"
 #include <pugixml.hpp>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <map>
 #include <set>
@@ -382,23 +383,21 @@ bool is_apple_gain_map(const std::span<const uint8_t> image) {
     return xmp && xmp->find("urn:com:apple:photo:2020:aux:hdrgainmap") != std::string::npos;
 }
 
-std::optional<std::vector<uint8_t>> apple_hdr_exif(const std::span<const uint8_t> exif) {
-    if (exif.size() < kExifId.size() + 8 || !matches(exif, 0, kExifId)) return std::nullopt;
-    const auto tiff = exif.subspan(kExifId.size());
-    const auto order = byte_order(tiff, 0);
-    if (!order) return std::nullopt;
-    const auto exif_ptr = ifd_entry(tiff, read32(tiff, 4, *order), 0x8769, *order);
-    if (!exif_ptr) return std::nullopt;
-    const auto note_entry = ifd_entry(tiff, read32(tiff, *exif_ptr + 8, *order), 0x927C, *order);
+namespace {
+
+// apple's maker note reduced to the tags that drive hdr rendering (HDRHeadroom, HDRGain)
+std::optional<std::vector<uint8_t>> apple_hdr_note(const std::span<const uint8_t> tiff, const std::size_t exif_ifd,
+                                                   const bool le) {
+    const auto note_entry = ifd_entry(tiff, exif_ifd, 0x927C, le);
     if (!note_entry) return std::nullopt;
-    const std::size_t note_size = read32(tiff, *note_entry + 4, *order);
-    const std::size_t note_offset = read32(tiff, *note_entry + 8, *order);
+    const std::size_t note_size = read32(tiff, *note_entry + 4, le);
+    const std::size_t note_offset = read32(tiff, *note_entry + 8, le);
     if (note_size < 16 || note_offset > tiff.size() || note_size > tiff.size() - note_offset) return std::nullopt;
     const auto note = tiff.subspan(note_offset, note_size);
     const auto note_order = byte_order(note, 12);
     if (!matches(note, 0, std::string_view("Apple iOS\0", 10)) || !note_order) return std::nullopt;
 
-    // hdr headroom and gain; offsets inside apple's maker note are relative to its own start
+    // offsets inside apple's maker note are relative to its own start
     struct Entry { uint16_t tag, type; uint32_t count; std::span<const uint8_t> value; };
     std::vector<Entry> kept;
     for (const uint16_t tag : {uint16_t{0x0021}, uint16_t{0x0030}}) {
@@ -415,42 +414,151 @@ std::optional<std::vector<uint8_t>> apple_hdr_exif(const std::span<const uint8_t
     if (kept.empty()) return std::nullopt;
 
     std::vector<uint8_t> mn(note.begin(), note.begin() + 14);
-    const bool le = *note_order;
+    const bool mle = *note_order;
     const std::size_t values_start = 14 + 2 + 12 * kept.size() + 4;
     std::vector<uint8_t> values;
-    put16(mn, static_cast<uint16_t>(kept.size()), le);
+    put16(mn, static_cast<uint16_t>(kept.size()), mle);
     for (const auto& k : kept) {
-        put16(mn, k.tag, le);
-        put16(mn, k.type, le);
-        put32(mn, k.count, le);
+        put16(mn, k.tag, mle);
+        put16(mn, k.type, mle);
+        put32(mn, k.count, mle);
         if (k.value.size() <= 4) {
             mn.insert(mn.end(), k.value.begin(), k.value.end());
             mn.resize(mn.size() + 4 - k.value.size(), 0);
         } else {
-            put32(mn, static_cast<uint32_t>(values_start + values.size()), le);
+            put32(mn, static_cast<uint32_t>(values_start + values.size()), mle);
             values.insert(values.end(), k.value.begin(), k.value.end());
         }
     }
-    put32(mn, 0, le);
+    put32(mn, 0, mle);
     mn.insert(mn.end(), values.begin(), values.end());
+    return mn;
+}
 
-    // big-endian tiff: ifd0 -> exif ifd -> maker note, nothing else
-    std::vector<uint8_t> out(kExifId.begin(), kExifId.end());
-    out.insert(out.end(), {'M', 'M', 0x00, 0x2A});
-    put32(out, 8, false);
-    put16(out, 1, false);
-    put16(out, 0x8769, false);
-    put16(out, 4, false);
-    put32(out, 1, false);
-    put32(out, 26, false);
-    put32(out, 0, false);
-    put16(out, 1, false);
-    put16(out, 0x927C, false);
-    put16(out, 7, false);
-    put32(out, static_cast<uint32_t>(mn.size()), false);
-    put32(out, 44, false);
-    put32(out, 0, false);
-    out.insert(out.end(), mn.begin(), mn.end());
+// the value of an entry holding a single short
+std::optional<uint16_t> short_value(const std::span<const uint8_t> tiff, const std::size_t ifd, const uint16_t tag,
+                                    const bool le) {
+    const auto e = ifd_entry(tiff, ifd, tag, le);
+    if (!e || read16(tiff, *e + 2, le) != 3 || read32(tiff, *e + 4, le) != 1) return std::nullopt;
+    return read16(tiff, *e + 8, le);
+}
+
+// offset of the ifd an entry points to
+std::optional<std::size_t> sub_ifd(const std::span<const uint8_t> tiff, const std::size_t ifd, const uint16_t tag,
+                                   const bool le) {
+    const auto e = ifd_entry(tiff, ifd, tag, le);
+    if (!e) return std::nullopt;
+    const uint16_t type = read16(tiff, *e + 2, le);
+    if ((type != 4 && type != 13) || read32(tiff, *e + 4, le) != 1) return std::nullopt;
+    return read32(tiff, *e + 8, le);
+}
+
+// an ifd entry whose value is already in the stream's byte order
+struct TiffField {
+    uint16_t tag, type;
+    uint32_t count;
+    std::vector<uint8_t> value;
+};
+
+std::size_t ifd_size(const std::vector<TiffField>& fields) {
+    std::size_t size = 2 + 12 * fields.size() + 4;
+    for (const auto& f : fields) {
+        if (f.value.size() > 4) size += (f.value.size() + 1) & ~std::size_t{1};
+    }
+    return size;
+}
+
+// writes an ifd that ends the chain, with the values that don't fit in an entry right after it
+void put_ifd(std::vector<uint8_t>& out, const std::size_t base, const std::vector<TiffField>& fields, const bool le) {
+    const std::size_t at = out.size() - base + 2 + 12 * fields.size() + 4;
+    std::vector<uint8_t> values;
+    put16(out, static_cast<uint16_t>(fields.size()), le);
+    for (const auto& f : fields) {
+        put16(out, f.tag, le);
+        put16(out, f.type, le);
+        put32(out, f.count, le);
+        if (f.value.size() <= 4) {
+            out.insert(out.end(), f.value.begin(), f.value.end());
+            out.resize(out.size() + 4 - f.value.size(), 0);
+        } else {
+            put32(out, static_cast<uint32_t>(at + values.size()), le);
+            values.insert(values.end(), f.value.begin(), f.value.end());
+            if (values.size() % 2 != 0) values.push_back(0);
+        }
+    }
+    put32(out, 0, le);
+    out.insert(out.end(), values.begin(), values.end());
+}
+
+std::vector<uint8_t> short_bytes(const uint16_t v, const bool le) {
+    std::vector<uint8_t> b;
+    put16(b, v, le);
+    return b;
+}
+
+std::vector<uint8_t> long_bytes(const uint32_t v, const bool le) {
+    std::vector<uint8_t> b;
+    put32(b, v, le);
+    return b;
+}
+
+} // namespace
+
+std::optional<std::vector<uint8_t>> appearance_exif(const std::span<const uint8_t> exif, const bool apple_hdr) {
+    const bool prefixed = matches(exif, 0, kExifId);
+    const auto tiff = exif.subspan(prefixed ? kExifId.size() : 0);
+    if (tiff.size() < 8) return std::nullopt;
+    const auto order = byte_order(tiff, 0);
+    if (!order || read16(tiff, 2, *order) != 42) return std::nullopt;
+    const bool le = *order;
+    const std::size_t ifd0 = read32(tiff, 4, le);
+
+    std::vector<TiffField> interop;
+    std::vector<TiffField> sub;
+    const auto exif_ifd = sub_ifd(tiff, ifd0, 0x8769, le);
+    if (exif_ifd && apple_hdr) {
+        if (auto note = apple_hdr_note(tiff, *exif_ifd, le)) {
+            const auto size = static_cast<uint32_t>(note->size());
+            sub.push_back({0x927C, 7, size, std::move(*note)});
+        }
+    }
+    // adobe rgb without a profile: color space 2, or uncalibrated with the dcf interoperability index R03
+    if (const auto space = exif_ifd ? short_value(tiff, *exif_ifd, 0xA001, le) : std::nullopt; space == 2) {
+        sub.push_back({0xA001, 3, 1, short_bytes(*space, le)});
+    } else if (space == 0xFFFF) {
+        const auto interop_ifd = sub_ifd(tiff, *exif_ifd, 0xA005, le);
+        const auto index = interop_ifd ? ifd_entry(tiff, *interop_ifd, 0x0001, le) : std::nullopt;
+        if (index && read16(tiff, *index + 2, le) == 2 && read32(tiff, *index + 4, le) == 4 &&
+            matches(tiff, *index + 8, std::string_view("R03\0", 4))) {
+            sub.push_back({0xA001, 3, 1, short_bytes(*space, le)});
+            sub.push_back({0xA005, 4, 1, {}});
+            interop.push_back({0x0001, 2, 4, {'R', '0', '3', 0}});
+        }
+    }
+    std::vector<TiffField> root;
+    if (const auto orientation = short_value(tiff, ifd0, 0x0112, le); orientation && *orientation >= 2 &&
+        *orientation <= 8) {
+        root.push_back({0x0112, 3, 1, short_bytes(*orientation, le)});
+    }
+    if (!sub.empty()) root.push_back({0x8769, 4, 1, {}});
+    if (root.empty()) return std::nullopt;
+
+    // ifd0, then the exif ifd, then the interoperability ifd
+    const std::size_t exif_at = 8 + ifd_size(root);
+    const std::size_t interop_at = exif_at + ifd_size(sub);
+    if (!sub.empty()) root.back().value = long_bytes(static_cast<uint32_t>(exif_at), le);
+    if (!interop.empty()) sub.back().value = long_bytes(static_cast<uint32_t>(interop_at), le);
+
+    std::vector<uint8_t> out;
+    if (prefixed) out.assign(kExifId.begin(), kExifId.end());
+    const std::array<uint8_t, 4> header = le ? std::array<uint8_t, 4>{'I', 'I', 0x2A, 0x00}
+                                             : std::array<uint8_t, 4>{'M', 'M', 0x00, 0x2A};
+    out.insert(out.end(), header.begin(), header.end());
+    put32(out, 8, le);
+    const std::size_t base = out.size() - 8;
+    put_ifd(out, base, root, le);
+    if (!sub.empty()) put_ifd(out, base, sub, le);
+    if (!interop.empty()) put_ifd(out, base, interop, le);
     return out;
 }
 

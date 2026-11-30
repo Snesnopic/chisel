@@ -4,6 +4,7 @@
 
 #include "../../include/webp_processor.hpp"
 #include "../../include/c2pa_manifest.hpp"
+#include "../../include/jpeg_structure.hpp"
 #include "../../include/logger.hpp"
 #include <webp/decode.h>
 #include <webp/encode.h>
@@ -14,6 +15,10 @@
 #include <fstream>
 #include <cstring>
 #include <array>
+#include <algorithm>
+#include <optional>
+#include <map>
+#include <string>
 #include "../../include/file_utils.hpp"
 
 namespace chisel {
@@ -36,19 +41,55 @@ void write_webp_data(const std::filesystem::path& output, const WebPData& data) 
     if (!write_file(output, data.bytes, data.size)) throw std::runtime_error("cannot write output file: " + output.string());
 }
 
-// copies EXIF/XMP/ICCP chunks from the original bytes into the freshly-assembled mux
-void copy_webp_metadata(WebPMux* mux, const std::vector<uint8_t>& original, std::string_view processor_name) {
-    WebPData input_webp{ .bytes=original.data(), .size=original.size() };
-    WebPMux* mux_in = WebPMuxCreate(&input_webp, 0);
-    if (!mux_in) {
-        Logger::log(LogLevel::Error, "WebPMuxCreate(mux_in) failed while preserving metadata", processor_name);
-        return;
+/**
+ * @brief The first ICCP, EXIF and XMP chunks of a RIFF/WEBP file, read without libwebp's muxer, which refuses
+ *        some files that decode (a VP8X flag for a chunk that isn't there).
+ * @return The chunks, or std::nullopt when a chunk runs past the end of the file.
+ */
+std::optional<std::map<std::string, WebPData, std::less<>>> source_chunks(const std::vector<uint8_t>& webp) {
+    const auto le32 = [&webp](const std::size_t at) {
+        return uint32_t{webp[at]} | uint32_t{webp[at + 1]} << 8 | uint32_t{webp[at + 2]} << 16 |
+               uint32_t{webp[at + 3]} << 24;
+    };
+    if (webp.size() < 12 || std::memcmp(webp.data(), "RIFF", 4) != 0 ||
+        std::memcmp(webp.data() + 8, "WEBP", 4) != 0) {
+        return std::nullopt;
     }
-    WebPData chunk;
-    if (WebPMuxGetChunk(mux_in, "EXIF", &chunk) == WEBP_MUX_OK) WebPMuxSetChunk(mux, "EXIF", &chunk, 1);
-    if (WebPMuxGetChunk(mux_in, "XMP ", &chunk) == WEBP_MUX_OK) WebPMuxSetChunk(mux, "XMP ", &chunk, 1);
-    if (WebPMuxGetChunk(mux_in, "ICCP", &chunk) == WEBP_MUX_OK) WebPMuxSetChunk(mux, "ICCP", &chunk, 1);
-    WebPMuxDelete(mux_in);
+    const std::size_t end = std::min<std::size_t>(webp.size(), std::size_t{8} + le32(4));
+    std::map<std::string, WebPData, std::less<>> chunks;
+    for (std::size_t pos = 12; pos < end;) {
+        if (end - pos < 8) return std::nullopt;
+        const std::size_t size = le32(pos + 4);
+        if (size > end - pos - 8) return std::nullopt;
+        const std::string id(reinterpret_cast<const char*>(webp.data() + pos), 4);
+        if (id == "ICCP" || id == "EXIF" || id == "XMP ") {
+            chunks.try_emplace(id, WebPData{ .bytes=webp.data() + pos + 8, .size=size });
+        }
+        pos += 8 + size + (size & 1);
+    }
+    return chunks;
+}
+
+// copies the ICCP chunk from the original into the freshly-assembled mux, and EXIF and XMP with metadata;
+// without, EXIF keeps only what changes how the image looks
+void copy_webp_metadata(WebPMux* mux, const std::vector<uint8_t>& original, const bool preserve_metadata) {
+    const auto chunks = source_chunks(original);
+    // recompress checked the container first
+    if (!chunks) throw std::runtime_error("WebpProcessor: cannot read the source's chunks");
+    const auto set = [&](const char* id, const WebPData& data) {
+        if (WebPMuxSetChunk(mux, id, &data, 1) != WEBP_MUX_OK) {
+            throw std::runtime_error(std::string("WebpProcessor: cannot carry the ") + id + " chunk over");
+        }
+    };
+    if (const auto it = chunks->find("EXIF"); it != chunks->end()) {
+        if (preserve_metadata) {
+            set("EXIF", it->second);
+        } else if (const auto exif = jpeg::appearance_exif({it->second.bytes, it->second.size}, false)) {
+            set("EXIF", WebPData{ .bytes=exif->data(), .size=exif->size() });
+        }
+    }
+    if (const auto it = chunks->find("XMP "); preserve_metadata && it != chunks->end()) set("XMP ", it->second);
+    if (const auto it = chunks->find("ICCP"); it != chunks->end()) set("ICCP", it->second);
 }
 
 // checks whether every frame of an animated webp is lossless-encoded
@@ -75,8 +116,7 @@ bool all_frames_lossless(const WebPData& webp_data) {
 
 void recompress_static(const std::vector<uint8_t>& input_data,
                        const std::filesystem::path& output,
-                       const ProcessingOptions& options,
-                       std::string_view processor_name) {
+                       const ProcessingOptions& options) {
     int width = 0, height = 0;
     uint8_t* decoded = WebPDecodeRGBA(input_data.data(), input_data.size(), &width, &height);
     if (!decoded) throw std::runtime_error("WebpProcessor: decode failed");
@@ -121,7 +161,13 @@ void recompress_static(const std::vector<uint8_t>& input_data,
         throw std::runtime_error("WebpProcessor: WebPMuxCreate failed");
     }
 
-    if (options.preserve_metadata) copy_webp_metadata(mux, input_data, processor_name);
+    try {
+        copy_webp_metadata(mux, input_data, options.preserve_metadata);
+    } catch (...) {
+        WebPMuxDelete(mux);
+        WebPMemoryWriterClear(&writer);
+        throw;
+    }
 
     WebPData final_data;
     if (WebPMuxAssemble(mux, &final_data) != WEBP_MUX_OK) {
@@ -156,8 +202,7 @@ struct AnimEncoderGuard {
 
 void recompress_animated(const std::vector<uint8_t>& input_data,
                          const std::filesystem::path& output,
-                         const ProcessingOptions& options,
-                         std::string_view processor_name) {
+                         const ProcessingOptions& options) {
     WebPData webp_data{ .bytes=input_data.data(), .size=input_data.size() };
 
     // durations come from the container since WebPAnimDecoder only exposes cumulative timestamps
@@ -253,7 +298,13 @@ void recompress_animated(const std::vector<uint8_t>& input_data,
         throw std::runtime_error("WebpProcessor: WebPMuxCreate failed");
     }
 
-    if (options.preserve_metadata) copy_webp_metadata(mux, input_data, processor_name);
+    try {
+        copy_webp_metadata(mux, input_data, options.preserve_metadata);
+    } catch (...) {
+        WebPMuxDelete(mux);
+        WebPDataClear(&assembled);
+        throw;
+    }
 
     WebPData final_data;
     if (WebPMuxAssemble(mux, &final_data) != WEBP_MUX_OK) {
@@ -358,8 +409,8 @@ void WebpProcessor::recompress(const std::filesystem::path& input,
         throw std::runtime_error("WebpProcessor: feature detection failed");
     }
 
-    const auto skip_copy = [&](const char* reason) {
-        Logger::log(LogLevel::Info, reason, get_name());
+    const auto skip_copy = [&](const std::string& reason, const LogLevel level = LogLevel::Info) {
+        Logger::log(level, reason, get_name());
         try {
             std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
         } catch (const std::exception& e) {
@@ -368,18 +419,26 @@ void WebpProcessor::recompress(const std::filesystem::path& input,
         }
     };
 
+    // a chunk running past the end of the file: the source's chunks can't be carried over
+    const auto chunks_read = [&] { return source_chunks(input_data).has_value(); };
+    const std::string malformed = "Malformed WebP container, leaving " + input.filename().string() + " unchanged";
+
     try {
         if (features.has_animation) {
             WebPData webp_data{ .bytes=input_data.data(), .size=input_data.size() };
             if (!all_frames_lossless(webp_data)) {
                 skip_copy("Animated webp has one or more lossy frames, skipping recompression");
+            } else if (!chunks_read()) {
+                skip_copy(malformed, LogLevel::Warning);
             } else {
-                recompress_animated(input_data, output, options, get_name());
+                recompress_animated(input_data, output, options);
             }
         } else if (features.format != 2) {
             skip_copy("Input is lossy webp, skipping recompression");
+        } else if (!chunks_read()) {
+            skip_copy(malformed, LogLevel::Warning);
         } else {
-            recompress_static(input_data, output, options, get_name());
+            recompress_static(input_data, output, options);
         }
     } catch (const std::exception& e) {
         Logger::log(LogLevel::Error, e.what(), get_name());

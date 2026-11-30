@@ -168,7 +168,9 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
 
 -   `--no-meta`
     Don't preserve files metadata. (Metadata is preserved by default).
-    PDF/A files keep their XMP metadata, which declares their conformance.
+    PDF/A files keep their XMP metadata, which declares their conformance. Images keep what changes how
+    they look: color profiles, the shape of pixels that aren't square, and from EXIF only the orientation,
+    the Adobe RGB marking of cameras and Apple's HDR values.
 
 -   `--verify-checksums`
     Verify raw checksums before replacing files.

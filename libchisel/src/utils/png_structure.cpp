@@ -4,7 +4,9 @@
 
 #include "../../include/png_structure.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/jpeg_structure.hpp"
 #include <png.h>
+#include <zlib.h>
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -69,6 +71,34 @@ Carry classify(const std::string_view type, const bool preserve_metadata, const 
     return (static_cast<unsigned char>(type[3]) & 0x20) != 0 ? Carry::Keep : Carry::Block;
 }
 
+std::vector<unsigned char> make_chunk(const std::string_view type, const std::span<const unsigned char> data) {
+    std::vector<unsigned char> chunk(8);
+    write_be32(chunk.data(), static_cast<std::uint32_t>(data.size()));
+    std::memcpy(chunk.data() + 4, type.data(), 4);
+    chunk.insert(chunk.end(), data.begin(), data.end());
+    chunk.resize(chunk.size() + 4);
+    write_be32(chunk.data() + chunk.size() - 4,
+               static_cast<std::uint32_t>(crc32(0, chunk.data() + 4, static_cast<uInt>(chunk.size() - 8))));
+    return chunk;
+}
+
+/**
+ * @brief Without metadata, what of a dropped chunk still changes how the image looks: the EXIF orientation
+ *        and color space, and pixels that aren't square.
+ * @return The chunk to carry instead, or nothing.
+ */
+std::optional<std::vector<unsigned char>> appearance_chunk(const std::string_view type,
+                                                           const std::span<const unsigned char> data) {
+    if (type == "eXIf") {
+        const auto exif = jpeg::appearance_exif(data, false);
+        return exif ? std::optional(make_chunk(type, *exif)) : std::nullopt;
+    }
+    if (type == "pHYs" && data.size() == 9 && read_be32(data.data()) != read_be32(data.data() + 4)) {
+        return make_chunk(type, data);
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::optional<std::size_t> image_end(const std::span<const unsigned char> data) {
@@ -96,6 +126,10 @@ std::optional<CarriedChunks> carried_chunks(const std::vector<unsigned char>& pn
         if (chunk.type == "IDAT") group = 2;
         switch (classify(chunk.type, preserve_metadata, keep_animation)) {
             case Carry::Drop:
+                if (!preserve_metadata) {
+                    const auto data = std::span(png).subspan(chunk.offset + 8, chunk.size - 12);
+                    if (auto kept = appearance_chunk(chunk.type, data)) carried.groups[group].push_back(std::move(*kept));
+                }
                 break;
             case Carry::Block:
                 carried.blocked = true;

@@ -46,11 +46,18 @@ bool patch_mpf(std::vector<uint8_t>& primary, const jpeg::Layout& layout,
     return true;
 }
 
+/// @brief Without metadata, the EXIF segment reduced to what changes how the image looks, if anything is left.
+std::optional<std::vector<uint8_t>> appearance_segment(const std::span<const uint8_t> image, const bool apple_hdr) {
+    const auto exif = jpeg::find_exif(image, image.size());
+    return exif ? jpeg::appearance_exif(*exif, apple_hdr) : std::nullopt;
+}
+
 /**
  * @brief Re-encodes the first image and every MPF secondary image, then reattaches what follows.
  *
- * Without metadata, IPTC trailers and EXIF go away; padding always does. Anything located
- * from the end of the file (motion photo video) keeps its position relative to the end.
+ * Without metadata, IPTC trailers go away and EXIF keeps only what changes how the image looks; padding
+ * always does. Anything located from the end of the file (motion photo video) keeps its position relative
+ * to the end.
  */
 std::vector<uint8_t> rebuild(const std::span<const uint8_t> data, const jpeg::Layout& layout,
                              const bool preserve_metadata, const jpeg::ScanMode scans, const std::string& name) {
@@ -97,14 +104,12 @@ std::vector<uint8_t> rebuild(const std::span<const uint8_t> data, const jpeg::La
     };
 
     jpeg::MarkerPolicy policy{.keep_all = preserve_metadata, .keep_links = has_links, .xmp = std::nullopt, .exif = std::nullopt};
-    // apple renders the gain map using maker note values from this exif, so keep just those
-    const bool apple_hdr = std::ranges::any_of(layout.images, [&](const jpeg::SecondaryImage& img) {
-        return jpeg::is_apple_gain_map(data.subspan(img.start, img.size));
-    });
-    if (!preserve_metadata && apple_hdr) {
-        if (const auto exif = jpeg::find_exif(primary, primary.size())) {
-            policy.exif = jpeg::apple_hdr_exif(*exif);
-        }
+    if (!preserve_metadata) {
+        // apple renders the gain map using maker note values from this exif
+        const bool apple_hdr = std::ranges::any_of(layout.images, [&](const jpeg::SecondaryImage& img) {
+            return jpeg::is_apple_gain_map(data.subspan(img.start, img.size));
+        });
+        policy.exif = appearance_segment(primary, apple_hdr);
     }
     if (xmp) {
         std::string packet = *xmp;
@@ -194,7 +199,7 @@ void JpegProcessor::recompress(const std::filesystem::path& input,
         // malformed marker structure: let libjpeg decide what it can read, as before
         bool clean = false;
         const jpeg::MarkerPolicy policy{.keep_all = options.preserve_metadata, .keep_links = false, .xmp = std::nullopt,
-                                  .exif = std::nullopt};
+                                  .exif = options.preserve_metadata ? std::nullopt : appearance_segment(data, false)};
         if (!jpeg::transcode(data, policy, scans, result, clean)) {
             Logger::log(LogLevel::Error, "Recompression failed due to libjpeg error", get_name());
             throw std::runtime_error("Libjpeg error");
