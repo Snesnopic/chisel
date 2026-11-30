@@ -32,12 +32,7 @@ void OptigifProcessor::recompress(const std::filesystem::path& input,
             pool->parallel_for(n, body);
         };
     }
-    // search_restarts is O(n^2/alignment) per frame; the library default (160)
-    // took 30+ min of single-thread CPU on this project's bench corpus without
-    // finishing. 640 was measured on the same corpus (single thread, 51 files,
-    // --strip) at -11.48% in 161s -- beating chisel's old gifsicle->flexigif
-    // pipeline on both size (-11.43%) and time (737s, and only on 29/51 files
-    // -- flexiGIF never finishes on the rest) with a 4.5x time margin.
+    // optigif's corpus, 1 thread, -O -s --strip: 640 -11.49% in 87 s, 320 -11.77% in 163 s, 160 -11.88% in 316 s
     opts.search.alignment = 640;
 
     const auto result = optigif::recompress_file(input, output, opts);
