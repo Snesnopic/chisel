@@ -5,12 +5,14 @@
 #include "../../include/gz_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/zopfli_compressor.hpp"
 #include <libdeflate.h>
 #include <fstream>
 #include <vector>
 #include <stdexcept>
 #include <cstring>
 #include <cstdint>
+#include <string>
 
 /**
  * @file gz_processor.cpp
@@ -59,7 +61,8 @@
  *     2. Decompress with libdeflate_deflate_decompress_ex, which reports back
  *        how many compressed bytes it actually consumed for this member alone
  *        (needed since a multi-member file has further members following).
- *     3. Recompress the raw bytes with libdeflate at level 12.
+ *     3. Recompress the raw bytes with libdeflate at level 12 and, where that shrinks them by a tenth or
+ *        more, with zopfli; the smaller stream wins.
  *     4. Emit a minimal header (10 bytes, FLG=0x00 if !preserve_metadata,
  *        else keep FNAME/FCOMMENT/MTIME), the new DEFLATE stream,
  *        then the original CRC32 and ISIZE trailer.
@@ -80,6 +83,13 @@ constexpr uint8_t kFlgFname   = 0x08;
 constexpr uint8_t kFlgFcomment = 0x10;
 
 constexpr int     kGzDeflateLevel = 12; // libdeflate max
+constexpr std::size_t kLargeMember = 200000; // same split between iterations and iterations_large as zip entries
+
+// a stream that doesn't decode, a checksum that doesn't match: the input is left as it is
+class DamagedGzip final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 // ─── safe span reader ─────────────────────────────────────────────────────────
 
@@ -89,7 +99,7 @@ struct Reader {
     std::size_t         pos = 0;
 
     uint8_t u8() {
-        if (pos >= size) throw std::runtime_error("GzProcessor: unexpected end of file");
+        if (pos >= size) throw DamagedGzip("unexpected end of file");
         return data[pos++];
     }
 
@@ -106,7 +116,7 @@ struct Reader {
     }
 
     void skip(const std::size_t n) {
-        if (pos + n > size) throw std::runtime_error("GzProcessor: unexpected end of file");
+        if (pos + n > size) throw DamagedGzip("unexpected end of file");
         pos += n;
     }
 
@@ -179,7 +189,7 @@ size_t decompress_member(const Reader& r, std::vector<uint8_t>& raw,
                           uint32_t& crc32_out, uint32_t& isize_out) {
     // "remaining" spans any further members too, so use actual_in_nbytes_ret to find just this one's end
     const std::size_t avail = r.remaining();
-    if (avail < 8) throw std::runtime_error("GzProcessor: too small for DEFLATE+trailer");
+    if (avail < 8) throw DamagedGzip("too small for a DEFLATE stream and its trailer");
 
     const std::size_t upper_bound = avail - 8;
 
@@ -198,8 +208,7 @@ size_t decompress_member(const Reader& r, std::vector<uint8_t>& raw,
     libdeflate_free_decompressor(dec);
 
     if (res != LIBDEFLATE_SUCCESS) {
-        throw std::runtime_error("GzProcessor: DEFLATE decompression failed (code " +
-                                 std::to_string(res) + ")");
+        throw DamagedGzip("DEFLATE stream doesn't decode (libdeflate code " + std::to_string(res) + ")");
     }
 
     raw.resize(actual_out);
@@ -212,9 +221,8 @@ size_t decompress_member(const Reader& r, std::vector<uint8_t>& raw,
 
     // Validate CRC32 (optional but catches corrupted files early)
     const uint32_t computed = crc32_of(raw.data(), raw.size());
-    if (computed != file_crc32) {
-        throw std::runtime_error("GzProcessor: CRC32 mismatch — file is corrupted");
-    }
+    if (computed != file_crc32) throw DamagedGzip("CRC32 mismatch");
+    if (static_cast<uint32_t>(raw.size()) != file_isize) throw DamagedGzip("size in the trailer doesn't match");
 
     crc32_out = file_crc32;
     isize_out = file_isize;
@@ -229,12 +237,13 @@ size_t decompress_member(const Reader& r, std::vector<uint8_t>& raw,
  *
  * @param r              Reader positioned at start of a gzip member.
  * @param w              Writer to append the optimised member to.
- * @param preserve_meta  If true, keep FNAME, FCOMMENT and MTIME.
+ * @param options        preserve_metadata keeps FNAME, FCOMMENT and MTIME; iterations go to zopfli.
  * @param comp           libdeflate compressor (caller owns).
  * @returns true if the member was successfully processed.
  */
-bool process_member(Reader& r, Writer& w, const bool preserve_meta,
+bool process_member(Reader& r, Writer& w, const ProcessingOptions& options,
                     libdeflate_compressor* comp) {
+    const bool preserve_meta = options.preserve_metadata;
     // ── parse header ─────────────────────────────────────────────────────────
     if (r.remaining() < 10) return false;
 
@@ -246,11 +255,10 @@ bool process_member(Reader& r, Writer& w, const bool preserve_meta,
     const uint8_t cm  = r.u8();
     const uint8_t flg = r.u8();
     const uint32_t mtime = r.u32_le();
-    const uint8_t  xfl   = r.u8();
+    r.skip(1); // xfl, written anew
     const uint8_t  os    = r.u8();
 
-    if (cm != kGzCm)
-        throw std::runtime_error("GzProcessor: unsupported compression method " + std::to_string(cm));
+    if (cm != kGzCm) throw DamagedGzip("unsupported compression method " + std::to_string(cm));
 
     // optional: FEXTRA
     std::vector<uint8_t> extra_data;
@@ -291,6 +299,16 @@ bool process_member(Reader& r, Writer& w, const bool preserve_meta,
     if (new_compressed_len == 0)
         throw std::runtime_error("GzProcessor: libdeflate_deflate_compress failed");
     compressed.resize(new_compressed_len);
+
+    // data libdeflate barely shrinks gains little from zopfli at many times the cost, as in zip entries
+    if (static_cast<uint64_t>(compressed.size()) * 100 <= static_cast<uint64_t>(raw.size()) * 90) {
+        const auto iterations = static_cast<unsigned>(raw.size() < kLargeMember ? options.iterations
+                                                                                : options.iterations_large);
+        if (auto z = ZopfliCompressor::compress(raw, iterations, ZopfliFormat::DEFLATE);
+            !z.empty() && z.size() < compressed.size()) {
+            compressed = std::move(z);
+        }
+    }
 
     // ── emit optimised member ─────────────────────────────────────────────────
     uint8_t new_flg = 0x00;
@@ -389,8 +407,8 @@ void GzProcessor::recompress(const std::filesystem::path& input_path,
     Writer w;
     w.buf.reserve(in_data.size());
 
-    const bool preserve_meta = options.preserve_metadata;
     bool keep_as_is = false;
+    std::string damaged;
 
     try {
         while (r.remaining() >= 10 &&
@@ -401,14 +419,24 @@ void GzProcessor::recompress(const std::filesystem::path& input_path,
                 keep_as_is = true;
                 break;
             }
-            process_member(r, w, preserve_meta, comp);
+            process_member(r, w, options, comp);
         }
+    } catch (const DamagedGzip& e) {
+        damaged = e.what();
     } catch (...) {
         libdeflate_free_compressor(comp);
         throw;
     }
 
     libdeflate_free_compressor(comp);
+
+    if (!damaged.empty()) {
+        Logger::log(LogLevel::Warning, "Damaged gzip data (" + damaged + "), leaving " +
+                    input_path.filename().string() + " unchanged", get_name());
+        if (!write_file(output_path, in_data))
+            throw std::runtime_error("GzProcessor: failed to write output to " + output_path.string());
+        return;
+    }
 
     if (keep_as_is) {
         Logger::log(LogLevel::Info, "Skipping " + input_path.filename().string() +
