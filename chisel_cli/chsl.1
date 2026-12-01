@@ -1,0 +1,217 @@
+.TH CHSL 1 "2026-12-01" "chisel" "User Commands"
+.SH NAME
+chsl \- recompress files losslessly, keeping their format
+.SH SYNOPSIS
+.B chsl
+.RI [ options ]
+.IR input ...
+.br
+.B chsl
+.RI [ options ]
+.B \-
+.B \-o
+.I output
+.SH DESCRIPTION
+.B chsl
+is the command line tool of chisel. It makes files smaller without changing what
+they hold: images decode to the same pixels, audio to the same samples, archives
+to the same files, and every file keeps its format. Metadata is kept unless
+.B \-\-no\-meta
+is given.
+.PP
+Each input is recognized by its content, falling back to its extension, and
+handed to the encoders that know that format; more than 160 formats are
+supported. Containers are opened and what they hold is optimized too, at any
+depth: archives (zip, 7z, tar and others), Office and OpenDocument files, PDF
+documents, e-books, the cover art inside audio tags. Each container is then
+rebuilt with the same structure.
+.PP
+A result replaces its original only when it is strictly smaller. Inputs are
+replaced where they are, unless
+.B \-o
+is given.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print the help and exit. Running
+.B chsl
+with no arguments does the same.
+.TP
+.B \-\-version
+Print the version and exit.
+.TP
+.BR \-o ", " \-\-output " \fIpath\fR"
+Write the results to
+.I path
+instead of replacing the inputs. For a single input file, or for standard input,
+.I path
+is the output file, unless it is an existing folder; otherwise it is a folder
+that mirrors the inputs' folder structure. Inputs that could not be made smaller
+are copied there as they are, unless
+.B \-\-only\-improved
+is given.
+.TP
+.B \-\-only\-improved
+With
+.BR \-o ,
+write only the files that got smaller.
+.TP
+.BR \-r ", " \-\-recursive
+Descend into the folders given as inputs. Without it, only the files directly
+inside them are processed.
+.TP
+.B \-\-dry\-run
+Do everything but write: no input is replaced and nothing is written to the
+output.
+.TP
+.B \-\-no\-meta
+Remove metadata: tags, comments, EXIF, XMP, text chunks, document information
+and the like. What changes how a file is shown is kept: color profiles, the
+shape of pixels that aren't square, and from EXIF only the orientation, the
+Adobe RGB marking of cameras and Apple's HDR values. PDF/A files keep the XMP
+that declares their conformance.
+.TP
+.B \-\-verify\-checksums
+Before a result replaces its original, decode both and check that their content
+is the same.
+.TP
+.B \-\-break\-signatures
+Optimize digitally signed files too, which invalidates their signatures: signed
+PDFs, Office and OpenDocument files, MSI, APK, JAR, XPI, APPX, MSIX and NuGet
+packages, Authenticode executables, S/MIME emails, XML signatures, and images,
+videos and audio with a C2PA manifest. Without it they are left as they are and
+reported as skipped. APPX and MSIX packages count as signed even without a
+signature, since their block map breaks too. DKIM signatures in emails don't
+count.
+.TP
+.B \-\-no\-progressive
+Keep each JPEG baseline or progressive as it is. By default a JPEG becomes
+whichever of the two is smaller.
+.TP
+.B \-\-flac\-exhaustive
+Encode FLAC with every block size and predictor tried exactly instead of
+estimated: slightly smaller files, at many times the time.
+.TP
+.BI \-\-iterations " n"
+Iterations of zopfli, which compresses PNG data, PDF streams, gzip files and the
+entries of zip-based files. Default: 15.
+.TP
+.BI \-\-iterations\-large " n"
+Iterations of zopfli for large data, such as big images and streams. Default: 5.
+.TP
+.BI \-\-threads " n"
+Number of threads. Default: half of the processor's cores.
+.TP
+.BI \-\-include " pattern"
+Process only the files whose path matches the regular expression
+.IR pattern .
+Can be given more than once.
+.TP
+.BI \-\-exclude " pattern"
+Skip the files whose path matches the regular expression
+.IR pattern .
+Can be given more than once; it wins over
+.BR \-\-include .
+.TP
+.BR \-q ", " \-\-quiet
+Print only errors: no progress bar and no results.
+.TP
+.BI \-\-report " file"
+Write a CSV report of every file and container, with sizes and times, to
+.IR file .
+.TP
+.BI \-\-trace " file"
+Write a timeline of every task (which thread ran it, when, for how long) to
+.I file
+as Chrome trace JSON, viewable in Perfetto or chrome://tracing.
+.TP
+.BI \-\-log\-level " level"
+How much to log:
+.BR ALL ", " DEBUG ", " INFO ", " WARNING ", " ERROR " or " OFF .
+Default:
+.BR ERROR .
+.TP
+.BI \-\-log\-file " file"
+Write the log to
+.IR file .
+.TP
+.BI \-\-mode " mode"
+How several encoders for the same format are combined:
+.B pipe
+(the default) chains them, each one working on the previous one's output;
+.B parallel
+runs each on the original and keeps the smallest result. Deprecated.
+.SH STANDARD INPUT
+With
+.B \-
+as input,
+.B chsl
+reads the file from standard input.
+.B \-o
+is then required: the result is written to its
+.I path
+and to standard output.
+.SH REPLACING FILES IN PLACE
+An input that can't be written, or whose folder can't be written, is skipped. An
+input that something else changes while
+.B chsl
+works on it is left as it is.
+.PP
+The new file takes the original's permissions, owner and group (as far as the
+user may set them), extended attributes and, on macOS, access control list and
+creation date; on Windows it keeps the attributes, access control list and
+alternate data streams. The modification time is not kept.
+.PP
+A symbolic link, or a file with more than one hard link, is written over where
+it is, so that every name reaches the smaller file and links stay links.
+.SH DAMAGED FILES
+As a rule, a file that is damaged or can't be read in its format is left as it
+is, with a warning in the log. Errors are kept for what
+.B chsl
+itself fails to do.
+.SH EXIT STATUS
+.TP
+.B 0
+The run completed, even when some files could not be made smaller or were
+skipped.
+.TP
+.B 1
+No valid input was found.
+.TP
+.B 130
+The run was interrupted (SIGINT or SIGTERM). Files already replaced stay
+replaced; containers not yet rebuilt are left as they are.
+.PP
+Invalid options exit with another non-zero status.
+.SH EXAMPLES
+Optimize a folder and everything below it, in place, with 4 threads:
+.PP
+.RS
+.B chsl \-r \-\-threads 4 Photos/
+.RE
+.PP
+Write the smaller copies of a folder to another one, checking every result
+first:
+.PP
+.RS
+.B chsl \-r \-\-verify\-checksums \-o optimized/ \-\-only\-improved Documents/
+.RE
+.PP
+Optimize an image read from standard input:
+.PP
+.RS
+.B cat picture.png | chsl \- \-o picture\-small.png > /dev/null
+.RE
+.PP
+See what would happen to an archive, with a report, without writing anything:
+.PP
+.RS
+.B chsl \-\-dry\-run \-\-report report.csv archive.zip
+.RE
+.SH SEE ALSO
+.BR gzip (1),
+.BR zip (1)
+.PP
+https://github.com/Snesnopic/chisel
+.SH BUGS
+Report them at https://github.com/Snesnopic/chisel/issues.

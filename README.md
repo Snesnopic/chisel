@@ -22,7 +22,7 @@ On macOS, the native app ([ChiselSwift](https://github.com/Snesnopic/ChiselSwift
 ```bash
 brew install --cask snesnopic/tools/chisel
 ```
-`brew install chsl` installs only the command-line tool, and shows this command when it's done.
+`brew install chsl` installs only the command-line tool and its manual (`man chsl`), and shows this command when it's done.
 
 It is also available on [winget](https://github.com/microsoft/winget-cli):
 ```powershell
@@ -68,7 +68,7 @@ This command installs only the build tools. All libraries are submodules.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y build-essential cmake ninja-build help2man pkg-config git \
+sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
 autoconf automake libtool m4 nasm yasm ccache
 curl https://sh.rustup.rs -sSf | sh
 ```
@@ -77,7 +77,7 @@ curl https://sh.rustup.rs -sSf | sh
 
 ```bash
 brew update
-brew install cmake ninja pkg-config git autoconf help2man automake libtool nasm yasm
+brew install cmake ninja pkg-config git autoconf automake libtool nasm yasm
 curl https://sh.rustup.rs -sSf | sh
 ```
 
@@ -195,7 +195,7 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
     Number of worker threads to use (default: half of available cores).
 
 -   `--log-level <LEVEL>`
-    Set logging verbosity (ERROR, WARNING, INFO, DEBUG, NONE). Default is ERROR.
+    Set logging verbosity (ALL, DEBUG, INFO, WARNING, ERROR, OFF). Default is ERROR.
 
 -   `--log-file <FILE>`
     Write logs to the specified file (default: no file logging).
@@ -212,9 +212,6 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
 -   `--iterations-large <N>`
     Number of iterations for Zopfli on large images (default: 5).
 
--   `--max-tokens <N>`
-    Number of tokens for FlexiGif compression (default: 10000).
-
 -   `--mode <MODE>`
     Select how multiple encoders are applied to a file (`pipe` or `parallel`).
     `pipe` (default): Encoders are chained; output of one is input to the next.
@@ -225,8 +222,7 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
 -   `./chsl file.jpg dir/ --recursive --threads 4`
 -   `./chsl archive.zip`
 -   `./chsl dir/ --report report.csv`
--   `cat file.png | ./chsl - -o out.png`
--   `cat file.png | ./chsl - > out.png`
+-   `cat file.png | ./chsl - -o out.png` (with `-`, `-o` is required; the result also goes to standard output)
 
 ---
 

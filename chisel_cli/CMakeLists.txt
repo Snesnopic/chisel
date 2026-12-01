@@ -56,30 +56,11 @@ set_target_properties(chisel PROPERTIES
 )
 
 if(NOT WIN32)
-    find_program(HELP2MAN_EXECUTABLE help2man)
-
-    if(HELP2MAN_EXECUTABLE)
-        message(STATUS "Found help2man, manpage will be generated: ${HELP2MAN_EXECUTABLE}")
-
-        set(MANPAGE_FILE "${CMAKE_CURRENT_BINARY_DIR}/chsl.1")
-
-        add_custom_command(
-                OUTPUT ${MANPAGE_FILE}
-                COMMAND ${HELP2MAN_EXECUTABLE}
-                --no-info
-                --name="Lossless file recompressor"
-                $<TARGET_FILE:chisel> > ${MANPAGE_FILE}
-                DEPENDS chisel
-                COMMENT "Generating manpage chsl.1 using help2man"
-                VERBATIM
-        )
-        add_custom_target(manpage ALL DEPENDS ${MANPAGE_FILE})
-
-        install(
-                FILES ${MANPAGE_FILE}
-                DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/man/man1
-                COMPONENT Runtime
-        )
-    endif()
-
+    # written by hand; CI checks that it lists every option of --help
+    include(GNUInstallDirs)
+    install(
+            FILES ${CMAKE_CURRENT_SOURCE_DIR}/chsl.1
+            DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+            COMPONENT Runtime
+    )
 endif()

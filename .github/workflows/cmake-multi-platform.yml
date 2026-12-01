@@ -400,6 +400,20 @@ jobs:
           Expand-Archive -Path $archive.FullName -DestinationPath "${{ env.BIN_DIR }}" -Force
           Get-ChildItem "${{ env.BIN_DIR }}"
 
+      # chsl.1 is written by hand: every option of the help has to be in it
+      - name: Check the man page lists every option
+        if: matrix.asset_name == 'linux-x64-gcc'
+        run: |
+          missing=0
+          page=$(sed 's/\\-/-/g' chisel_cli/chsl.1)
+          for opt in $("${{ env.BIN_DIR }}/chsl" --help | grep -oE -- '--[a-z][a-z0-9-]+' | sort -u); do
+            if ! grep -qE -- "${opt}([^a-z0-9-]|\$)" <<< "$page"; then
+              echo "::error file=chisel_cli/chsl.1::$opt is in chsl --help but not in the man page"
+              missing=1
+            fi
+          done
+          exit $missing
+
       - name: Install test dependencies (Linux)
         if: runner.os == 'Linux'
         run: |

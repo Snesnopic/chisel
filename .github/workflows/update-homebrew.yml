@@ -34,6 +34,11 @@ jobs:
           SHA_MAC_INTEL=$(sha256sum chsl-macos-x64.tar.gz | awk '{print $1}')
           SHA_LINUX_INTEL=$(sha256sum chsl-linux-x64-gcc.tar.gz | awk '{print $1}')
           SHA_LINUX_ARM=$(sha256sum chsl-linux-arm64.tar.gz | awk '{print $1}')
+
+          # the man page comes from the repository at the release's tag, not from the tarballs
+          MAN_URL="https://raw.githubusercontent.com/Snesnopic/chisel/${TAG_NAME}/chisel_cli/chsl.1"
+          wget -q -O chsl.1 "${MAN_URL}"
+          SHA_MAN=$(sha256sum chsl.1 | awk '{print $1}')
           
           mkdir -p homebrew-tap/Formula
           cat > homebrew-tap/Formula/chsl.rb <<EOF
@@ -70,13 +75,20 @@ jobs:
               end
             end
 
+            resource "man" do
+              url "${MAN_URL}"
+              sha256 "${SHA_MAN}"
+            end
+
             def install
               if build.head?
                 system "cmake", "-S", ".", "-B", "build", *std_cmake_args
                 system "cmake", "--build", "build", "--config", "Release"
                 bin.install "bin/Release/chsl"
+                man1.install "chisel_cli/chsl.1"
               else
                 bin.install "chsl"
+                resource("man").stage { man1.install "chsl.1" }
                 if OS.mac?
                   # the release tarballs carry a quarantine flag that makes macOS kill the binary
                   chmod "u+w", bin/"chsl"
@@ -96,6 +108,7 @@ jobs:
 
             test do
               assert_match "chisel", shell_output("#{bin}/chsl --help")
+              assert_path_exists man1/"chsl.1"
             end
           end
           EOF
