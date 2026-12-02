@@ -176,7 +176,33 @@ if(ENABLE_OPTIVORBIS)
     endif()
 endif()
 
+# gpu: Metal on Apple platforms that have it (not watchOS); elsewhere a stub, and everything stays on the CPU
+option(CHISEL_GPU "Let --gpu hand work to the GPU (Metal on Apple platforms)" ON)
+set(CHISEL_GPU_METAL OFF)
+if(CHISEL_GPU AND APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "watchOS")
+    set(CHISEL_GPU_METAL ON)
+endif()
+list(APPEND LIBCHISEL_SOURCES include/gpu.hpp)
+if(CHISEL_GPU_METAL)
+    enable_language(OBJCXX)
+    list(APPEND LIBCHISEL_SOURCES src/gpu/metal_gpu.mm)
+    # the kernels are compiled from source when first used, so the build needs no Metal toolchain
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.metal)
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.metal FLAC_LPC_METAL)
+    configure_file(src/gpu/gpu_kernels.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/gpu_kernels.hpp @ONLY)
+else()
+    list(APPEND LIBCHISEL_SOURCES src/gpu/no_gpu.cpp)
+endif()
+
 add_library(libchisel STATIC ${LIBCHISEL_SOURCES})
+
+if(CHISEL_GPU_METAL)
+    target_include_directories(libchisel PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    # -fmodules records Metal and Foundation in the object file, so whoever links the static library
+    # (the XCFramework's users included) gets them without naming them
+    set_source_files_properties(src/gpu/metal_gpu.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-fmodules;-fcxx-modules")
+    target_link_libraries(libchisel PUBLIC "-framework Metal" "-framework Foundation")
+endif()
 
 target_compile_definitions(libchisel PRIVATE
         CHISEL_VERSION="${PROJECT_VERSION}"

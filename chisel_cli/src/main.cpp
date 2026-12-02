@@ -28,6 +28,7 @@
 #include "utils/file_scanner.hpp"
 #include "../../libchisel/include/logger.hpp"
 #include "../../libchisel/include/file_type.hpp"
+#include "../../libchisel/include/gpu.hpp"
 #include "../../libchisel/include/mime_detector.hpp"
 #include "utils/file_log_sink.hpp"
 
@@ -185,6 +186,16 @@ int main(int argc, char* argv[]) {
         auto consoleSink = std::make_unique<ConsoleLogSink>(g_console_mtx);
         consoleSink->log_level = Logger::string_to_level(settings.log_level);
         Logger::add_sink(std::move(consoleSink));
+    }
+
+    if (settings.options.use_gpu) {
+        if (gpu::available()) {
+            Logger::log(LogLevel::Info, "GPU: " + gpu::device_name(), "main");
+        } else {
+            settings.options.use_gpu = false;
+            Logger::log(LogLevel::Warning, "No GPU this build can use: --gpu has no effect", "main");
+            if (!settings.quiet) std::cerr << YELLOW << "No GPU this build can use: --gpu has no effect" << RESET << std::endl;
+        }
     }
 
     std::signal(SIGINT, signal_handler);

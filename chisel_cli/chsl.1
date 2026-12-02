@@ -92,6 +92,13 @@ whichever of the two is smaller.
 Encode FLAC with every block size and predictor tried exactly instead of
 estimated: slightly smaller files, at many times the time.
 .TP
+.B \-\-gpu
+Hand work to the GPU where there is one: today the pricing of
+.BR \-\-flac\-exhaustive 's
+candidates, on Metal (Apple platforms). The GPU works as one more worker next to
+the threads, so the output is the same with or without it; without a usable GPU
+a warning is printed and everything runs on the processor.
+.TP
 .BI \-\-iterations " n"
 Iterations of zopfli, which compresses PNG data, PDF streams, gzip files and the
 entries of zip-based files. Default: 15.
