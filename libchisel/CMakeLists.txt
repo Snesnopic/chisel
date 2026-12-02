@@ -189,7 +189,7 @@ if(CHISEL_GPU_METAL)
     # the kernels are compiled from source when first used, so the build needs no Metal toolchain
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.metal)
     file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.metal FLAC_LPC_METAL)
-    configure_file(src/gpu/gpu_kernels.hpp.in ${CMAKE_CURRENT_BINARY_DIR}/generated/gpu_kernels.hpp @ONLY)
+    configure_file(src/gpu/gpu_kernels.hpp.cmake ${CMAKE_CURRENT_BINARY_DIR}/generated/gpu_kernels.hpp @ONLY)
 else()
     list(APPEND LIBCHISEL_SOURCES src/gpu/no_gpu.cpp)
 endif()
