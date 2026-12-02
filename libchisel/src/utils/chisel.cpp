@@ -200,6 +200,11 @@ Chisel& Chisel::keepModificationTime(const bool val) {
     return *this;
 }
 
+Chisel& Chisel::useGpu(const bool val) {
+    impl_->options.use_gpu = val;
+    return *this;
+}
+
 void Chisel::setObserver(ChiselObserver* observer) const {
     impl_->observer = observer;
 }
