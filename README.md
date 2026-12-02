@@ -194,6 +194,10 @@ On the Mac: fox 1.0.0 with the external tools available there, Leanify `dc557c4`
     Search FLAC encodings exhaustively, encoding every block size and predictor exactly (flacout's `-e`).
     Smaller files, at many times the time.
 
+-   `--gpu`
+    Hand work to the GPU where there is one (Metal on Apple platforms): today the exhaustive FLAC search.
+    The GPU works next to the threads, and the output is the same with or without it.
+
 -   `--threads <N>`
     Number of worker threads to use (default: half of available cores).
 

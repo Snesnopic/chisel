@@ -80,6 +80,9 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
     app.add_flag("--keep-mtime", settings.options.keep_modification_time,
                  "Give optimized files their original's modification time.");
 
+    app.add_flag("--gpu", settings.options.use_gpu,
+                 "Hand work to the GPU where there is one (Metal on Apple): same output, faster.");
+
     app.add_flag("--break-signatures", settings.options.break_signatures,
                  "Optimize digitally signed files too, invalidating their signatures.");
 
