@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <mutex>
+#include <atomic>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace chisel::gpu {
 
@@ -117,10 +119,50 @@ bool price_lpc(const int32_t* shifted, const uint32_t bsize, const int64_t max_s
     const Metal& m = metal();
     if (m.fold == nil) return false;
     if (count == 0) return true;
-    // the GPU works as one more worker: a thread that finds it busy prices on the CPU instead
-    static std::mutex busy;
-    std::unique_lock<std::mutex> lock(busy, std::try_to_lock);
-    if (!lock.owns_lock()) return false;
+    // the GPU works next to the CPU threads: one batch runs and one more waits ready, so it never idles,
+    // and a thread finding both taken prices its subframe on the CPU
+    constexpr int kGpuSlots = 2;
+    static std::atomic<int> claimed{0};
+    if (claimed.fetch_add(1) >= kGpuSlots) {
+        claimed.fetch_sub(1);
+        return false;
+    }
+    struct Release {
+        ~Release() { claimed.fetch_sub(1); }
+    } release;
+
+    // windows often quantize to the same predictor, which costs the same: each is priced once
+    std::vector<LpcCandidate> unique;
+    std::vector<uint32_t> unique_of(count);
+    {
+        unique.reserve(count);
+        std::unordered_map<uint64_t, std::vector<uint32_t>> seen;
+        seen.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            const LpcCandidate& c = candidates[i];
+            uint64_t h = 1469598103934665603ull ^ uint64_t(uint32_t(c.order));
+            h = (h ^ uint64_t(uint32_t(c.shift))) * 1099511628211ull;
+            for (int j = 0; j < c.order; ++j) h = (h ^ uint64_t(uint32_t(c.qc[j]))) * 1099511628211ull;
+            auto& slots = seen[h];
+            uint32_t found = UINT32_MAX;
+            for (const uint32_t u : slots) {
+                const LpcCandidate& o = unique[u];
+                if (o.order == c.order && o.shift == c.shift &&
+                    std::memcmp(o.qc, c.qc, std::size_t(c.order) * sizeof(int32_t)) == 0) {
+                    found = u;
+                    break;
+                }
+            }
+            if (found == UINT32_MAX) {
+                found = uint32_t(unique.size());
+                slots.push_back(found);
+                unique.push_back(c);
+            }
+            unique_of[i] = found;
+        }
+    }
+    std::vector<uint32_t> unique_rice(unique.size());
+    const std::size_t todo = unique.size();
     // command buffers stay short, since macOS stops GPU work that holds the display back too long,
     // and the bit counts of a chunk take 16 KB per candidate
     constexpr std::size_t kSamplesPerDispatch = std::size_t{1} << 26;
@@ -141,13 +183,13 @@ bool price_lpc(const int32_t* shifted, const uint32_t bsize, const int64_t max_s
         std::memcpy(buffers.samples.contents, shifted, std::size_t{bsize} * sizeof(int32_t));
         double gpu_seconds = 0;
         double counts_seconds = 0;
-        for (std::size_t first = 0; first < count; first += chunk) {
-            const std::size_t n = std::min(chunk, count - first);
+        for (std::size_t first = 0; first < todo; first += chunk) {
+            const std::size_t n = std::min(chunk, todo - first);
             // coefficients transposed, [tap][candidate], so a SIMD group reads a tap of 32 candidates at once
             auto* qc = static_cast<int32_t*>(buffers.qc.contents);
             auto* info = static_cast<CandidateInfo*>(buffers.info.contents);
             for (std::size_t c = 0; c < n; ++c) {
-                const LpcCandidate& cand = candidates[first + c];
+                const LpcCandidate& cand = unique[first + c];
                 int64_t sum_abs = 0;
                 for (int j = 0; j < cand.order; ++j) {
                     qc[std::size_t(j) * n + c] = cand.qc[j];
@@ -188,7 +230,8 @@ bool price_lpc(const int32_t* shifted, const uint32_t bsize, const int64_t max_s
             [encoder setBuffer:buffers.info offset:0 atIndex:1];
             [encoder setBuffer:buffers.out offset:0 atIndex:2];
             [encoder setBytes:&params length:sizeof(params) atIndex:3];
-            [encoder dispatchThreadgroups:MTLSizeMake(n, 1, 1) threadsPerThreadgroup:MTLSizeMake(kMaxParts, 1, 1)];
+            // a SIMD group per candidate, 8 candidates to a threadgroup
+            [encoder dispatchThreads:MTLSizeMake(n * 32, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             [encoder endEncoding];
             [commands commit];
             [commands waitUntilCompleted];
@@ -198,15 +241,16 @@ bool price_lpc(const int32_t* shifted, const uint32_t bsize, const int64_t max_s
                             "GPU");
                 return false;
             }
-            std::memcpy(rice_out + first, buffers.out.contents, n * sizeof(uint32_t));
+            std::memcpy(unique_rice.data() + first, buffers.out.contents, n * sizeof(uint32_t));
             gpu_seconds += commands.GPUEndTime - commands.GPUStartTime;
         }
         if (std::getenv("CHISEL_GPU_TIMING")) {
             Logger::log(LogLevel::Debug, "gpu batch bsize " + std::to_string(bsize) + " count " +
-                        std::to_string(count) + " ms " + std::to_string((gpu_seconds + counts_seconds) * 1000.0) +
+                        std::to_string(todo) + " ms " + std::to_string((gpu_seconds + counts_seconds) * 1000.0) +
                         " counts " + std::to_string(counts_seconds * 1000.0), "GPU");
         }
     }
+    for (std::size_t i = 0; i < count; ++i) rice_out[i] = unique_rice[unique_of[i]];
     return true;
 }
 
