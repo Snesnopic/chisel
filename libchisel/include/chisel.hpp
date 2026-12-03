@@ -191,7 +191,7 @@ public:
     Chisel& keepModificationTime(bool val);
 
     /**
-     * @brief Hand work to the GPU where there is one (Metal on Apple platforms): today the
+     * @brief Hand work to the GPU where there is one (Metal on Apple platforms, OpenCL elsewhere): today the
      * exhaustive FLAC search. The output is the same; without a usable GPU everything runs
      * on the CPU. Default: false.
      */
