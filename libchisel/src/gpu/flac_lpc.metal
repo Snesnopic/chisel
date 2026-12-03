@@ -24,23 +24,222 @@ static inline uint zigzag(int r) {
     return (as_type<uint>(r) << 1) ^ as_type<uint>(r >> 31);
 }
 
-static inline void add_sums(uint u, thread uint* s, thread uint& ors) {
-    ors |= u;
-    for (int k = 0; k < 15; ++k) s[k] += u >> k;
-    if ((u >> 15) != 0) {
-        for (int k = 15; k < 32; ++k) s[k] += u >> k;
-    }
-}
-
 static inline uint fold_residual(int sample, int pred) {
     return zigzag(as_type<int>(as_type<uint>(sample) - as_type<uint>(pred)));
 }
 
+// what the folded residuals of a partition are reduced to: how many have each bit set, written as
+// counts[candidate][partition][bit]. Three ways of getting there, chosen by the partition's size.
+
+// sum(u >> k) for k = 0..31 in 32-bit lanes, the high half only where it is non-zero; the counts follow as
+// c[k] = s[k] - 2*s[k+1] when n * (OR of all u) fits 32 bits, which bounds every sum
+struct SumsAcc {
+    uint s[32];
+    uint ors;
+    uint n;
+    void init() {
+        for (int k = 0; k < 32; ++k) s[k] = 0;
+        ors = 0;
+        n = 0;
+    }
+    void add8(thread const uint* u) {
+        for (int t = 0; t < 8; ++t) add(u[t]);
+    }
+    void add(uint u) {
+        ors |= u;
+        for (int k = 0; k < 15; ++k) s[k] += u >> k;
+        if ((u >> 15) != 0) {
+            for (int k = 15; k < 32; ++k) s[k] += u >> k;
+        }
+        n += 1;
+    }
+    bool exact() const { return ulong(n) * ulong(ors) <= 0xFFFFFFFFul; }
+    void write(device ushort* out) const {
+        for (int k = 0; k < 31; ++k) out[k] = ushort(s[k] - 2 * s[k + 1]);
+        out[31] = ushort(s[31]);
+    }
+};
+
+// every bit counted directly, for when the sums could have wrapped
+struct BitsAcc {
+    uint c[32];
+    void init() {
+        for (int k = 0; k < 32; ++k) c[k] = 0;
+    }
+    void add8(thread const uint* u) {
+        for (int t = 0; t < 8; ++t) add(u[t]);
+    }
+    void add(uint u) {
+        for (int k = 0; k < 32; ++k) c[k] += (u >> k) & 1u;
+    }
+    void write(device ushort* out) const {
+        for (int k = 0; k < 32; ++k) out[k] = ushort(c[k]);
+    }
+};
+
+// 32 counters bit-sliced into M words, word l holding bit l of every bit position's count: adding u is a
+// ripple carry through M words. Exact for counts below 2^M, so M covers the partition's size.
+template <int M>
+struct SlicedAcc {
+    uint v[M];
+    void init() {
+        for (int l = 0; l < M; ++l) v[l] = 0;
+    }
+    void add(uint u) {
+        uint carry = u;
+        for (int l = 0; l < M; ++l) {
+            const uint t = v[l] & carry;
+            v[l] ^= carry;
+            carry = t;
+        }
+    }
+    // eight values at once: a carry-save tree turns them into a 4-bit count per bit position, which is
+    // then added into the counters with one carry chain
+    void add8(thread const uint* u) {
+        if (M < 4) {
+            for (int t = 0; t < 8; ++t) add(u[t]);
+            return;
+        }
+        uint x = u[0] ^ u[1];
+        const uint s0 = x ^ u[2];
+        const uint k0 = (u[0] & u[1]) | (x & u[2]);
+        x = u[3] ^ u[4];
+        const uint s1 = x ^ u[5];
+        const uint k1 = (u[3] & u[4]) | (x & u[5]);
+        x = s0 ^ s1;
+        const uint s2 = x ^ u[6];
+        const uint k2 = (s0 & s1) | (x & u[6]);
+        const uint b0 = s2 ^ u[7];
+        const uint k3 = s2 & u[7];
+        x = k0 ^ k1;
+        const uint t0 = x ^ k2;
+        const uint m0 = (k0 & k1) | (x & k2);
+        const uint b1 = t0 ^ k3;
+        const uint m1 = t0 & k3;
+        const uint b2 = m0 ^ m1;
+        const uint b3 = m0 & m1;
+        uint carry = v[0] & b0;
+        v[0] ^= b0;
+        const uint b[4] = {b0, b1, b2, b3};
+        for (int l = 1; l < 4; ++l) {
+            const uint y = v[l] ^ b[l];
+            const uint c2 = (v[l] & b[l]) | (y & carry);
+            v[l] = y ^ carry;
+            carry = c2;
+        }
+        for (int l = 4; l < M; ++l) {
+            const uint t = v[l] & carry;
+            v[l] ^= carry;
+            carry = t;
+        }
+    }
+    // four counts at a time, one per byte (a count stays below 2^M <= 256)
+    void write(device ushort* out) const {
+        for (int b = 0; b < 8; ++b) {
+            uint packed = 0;
+            for (int l = 0; l < M; ++l) packed += ((v[l] >> b) & 0x01010101u) << l;
+            out[b] = ushort(packed & 0xFFu);
+            out[b + 8] = ushort((packed >> 8) & 0xFFu);
+            out[b + 16] = ushort((packed >> 16) & 0xFFu);
+            out[b + 24] = ushort(packed >> 24);
+        }
+    }
+};
+
+// the folded residuals of samples [first, end) into acc: eight (then four, then one) at a time, the
+// coefficients from threadgroup memory. For eight, taps go four at a time over a window of samples indexed
+// statically: sliding a window through registers one tap at a time cost more than the multiplies
+template <typename Acc>
+static inline void scan(device const int* shifted, threadgroup const int (*taps)[32], uint lane, int ord,
+                        int shift, bool narrow, uint first, uint end, thread Acc& acc) {
+    uint i = first;
+    if (narrow) {
+        for (; i + 8 <= end; i += 8) {
+            int a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+            for (int j0 = 0; j0 < ord; j0 += 4) {
+                // x[m] = shifted[i - 1 - j0 - 3 + m]; below 0 only where the coefficient is 0
+                const int base = int(i) - 4 - j0;
+                int x[11];
+                for (int m = 0; m < 11; ++m) x[m] = shifted[max(base + m, 0)];
+                for (int d = 0; d < 4; ++d) {
+                    const int c = taps[j0 + d][lane];
+                    for (int t = 0; t < 8; ++t) a[t] += c * x[3 + t - d];
+                }
+            }
+            uint u[8];
+            for (int t = 0; t < 8; ++t) u[t] = fold_residual(shifted[i + t], a[t] >> shift);
+            acc.add8(u);
+        }
+        for (; i + 4 <= end; i += 4) {
+            int a[4] = {0, 0, 0, 0};
+            int w[4];
+            for (int t = 1; t < 4; ++t) w[t] = shifted[i - 1 + t];
+            for (int j = 0; j < ord; ++j) {
+                w[0] = shifted[i - 1 - j];
+                const int c = taps[j][lane];
+                for (int t = 0; t < 4; ++t) a[t] += c * w[t];
+                for (int t = 3; t > 0; --t) w[t] = w[t - 1];
+            }
+            for (int t = 0; t < 4; ++t) acc.add(fold_residual(shifted[i + t], a[t] >> shift));
+        }
+        for (; i < end; ++i) {
+            int a = 0;
+            for (int j = 0; j < ord; ++j) a += taps[j][lane] * shifted[i - 1 - j];
+            acc.add(fold_residual(shifted[i], a >> shift));
+        }
+    } else {
+        for (; i + 8 <= end; i += 8) {
+            long a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+            for (int j0 = 0; j0 < ord; j0 += 4) {
+                // x[m] = shifted[i - 1 - j0 - 3 + m]; below 0 only where the coefficient is 0
+                const int base = int(i) - 4 - j0;
+                int x[11];
+                for (int m = 0; m < 11; ++m) x[m] = shifted[max(base + m, 0)];
+                for (int d = 0; d < 4; ++d) {
+                    const long c = taps[j0 + d][lane];
+                    for (int t = 0; t < 8; ++t) a[t] += c * long(x[3 + t - d]);
+                }
+            }
+            uint u[8];
+            for (int t = 0; t < 8; ++t) {
+                u[t] = fold_residual(shifted[i + t], as_type<int>(uint(as_type<ulong>(a[t] >> shift))));
+            }
+            acc.add8(u);
+        }
+        for (; i + 4 <= end; i += 4) {
+            long a[4] = {0, 0, 0, 0};
+            int w[4];
+            for (int t = 1; t < 4; ++t) w[t] = shifted[i - 1 + t];
+            for (int j = 0; j < ord; ++j) {
+                w[0] = shifted[i - 1 - j];
+                const long c = taps[j][lane];
+                for (int t = 0; t < 4; ++t) a[t] += c * long(w[t]);
+                for (int t = 3; t > 0; --t) w[t] = w[t - 1];
+            }
+            for (int t = 0; t < 4; ++t) {
+                acc.add(fold_residual(shifted[i + t], as_type<int>(uint(as_type<ulong>(a[t] >> shift)))));
+            }
+        }
+        for (; i < end; ++i) {
+            long a = 0;
+            for (int j = 0; j < ord; ++j) a += long(taps[j][lane]) * long(shifted[i - 1 - j]);
+            acc.add(fold_residual(shifted[i], as_type<int>(uint(as_type<ulong>(a >> shift)))));
+        }
+    }
+}
+
+template <int M>
+static inline void sliced(device const int* shifted, threadgroup const int (*taps)[32], uint lane, int ord,
+                          int shift, bool narrow, uint first, uint end, device ushort* out) {
+    SlicedAcc<M> acc;
+    acc.init();
+    scan(shifted, taps, lane, ord, shift, narrow, first, end, acc);
+    acc.write(out);
+}
+
 // one thread per (candidate, finest partition), in threadgroups of 32 candidates by 8 partitions: the
-// candidates of a SIMD group sit side by side and read the same samples, their coefficients are staged
-// in threadgroup memory, and eight (then four) residuals are computed at a time, each tap's sample read
-// once for all of them. Writes how many of the partition's folded residuals have each bit set, into counts
-// [candidate][partition][bit]
+// candidates of a SIMD group sit side by side and read the same samples, their coefficients staged in
+// threadgroup memory
 kernel void lpc_counts(device const int* shifted [[buffer(0)]],
                        device const int* qc [[buffer(1)]],
                        device const CandidateInfo* info [[buffer(2)]],
@@ -62,110 +261,33 @@ kernel void lpc_counts(device const int* shifted [[buffer(0)]],
     const uint p_size = params.bsize >> ci.max_p;
     const uint end = (q + 1) * p_size;
     const uint first = max(q * p_size, uint(ci.order));
-    const int ord = ci.order;
-    const int shift = ci.shift;
-    const uint lane = tpos.x;
-
-    // sum(u >> k) for k = 0..31 in 32-bit lanes, the high half only where it is non-zero
-    uint s[32];
-    for (int k = 0; k < 32; ++k) s[k] = 0;
-    uint ors = 0;
-    uint i = first;
-    if (ci.narrow != 0) {
-        for (; i + 8 <= end; i += 8) {
-            int a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-            // w[t] = shifted[i - 1 - j + t], slid down one tap at a time
-            int w[8];
-            for (int t = 1; t < 8; ++t) w[t] = shifted[i - 1 + t];
-            for (int j = 0; j < ord; ++j) {
-                w[0] = shifted[i - 1 - j];
-                const int c = taps[j][lane];
-                for (int t = 0; t < 8; ++t) a[t] += c * w[t];
-                for (int t = 7; t > 0; --t) w[t] = w[t - 1];
-            }
-            for (int t = 0; t < 8; ++t) add_sums(fold_residual(shifted[i + t], a[t] >> shift), s, ors);
-        }
-        for (; i + 4 <= end; i += 4) {
-            int a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-            int w1 = shifted[i], w2 = shifted[i + 1], w3 = shifted[i + 2];
-            for (int j = 0; j < ord; ++j) {
-                const int w0 = shifted[i - 1 - j];
-                const int c = taps[j][lane];
-                a0 += c * w0;
-                a1 += c * w1;
-                a2 += c * w2;
-                a3 += c * w3;
-                w3 = w2;
-                w2 = w1;
-                w1 = w0;
-            }
-            add_sums(fold_residual(shifted[i], a0 >> shift), s, ors);
-            add_sums(fold_residual(shifted[i + 1], a1 >> shift), s, ors);
-            add_sums(fold_residual(shifted[i + 2], a2 >> shift), s, ors);
-            add_sums(fold_residual(shifted[i + 3], a3 >> shift), s, ors);
-        }
-        for (; i < end; ++i) {
-            int a = 0;
-            for (int j = 0; j < ord; ++j) a += taps[j][lane] * shifted[i - 1 - j];
-            add_sums(fold_residual(shifted[i], a >> shift), s, ors);
-        }
-    } else {
-        for (; i + 8 <= end; i += 8) {
-            long a[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-            int w[8];
-            for (int t = 1; t < 8; ++t) w[t] = shifted[i - 1 + t];
-            for (int j = 0; j < ord; ++j) {
-                w[0] = shifted[i - 1 - j];
-                const long c = taps[j][lane];
-                for (int t = 0; t < 8; ++t) a[t] += c * long(w[t]);
-                for (int t = 7; t > 0; --t) w[t] = w[t - 1];
-            }
-            for (int t = 0; t < 8; ++t) {
-                add_sums(fold_residual(shifted[i + t], as_type<int>(uint(as_type<ulong>(a[t] >> shift)))), s, ors);
-            }
-        }
-        for (; i + 4 <= end; i += 4) {
-            long a0 = 0, a1 = 0, a2 = 0, a3 = 0;
-            long w1 = shifted[i], w2 = shifted[i + 1], w3 = shifted[i + 2];
-            for (int j = 0; j < ord; ++j) {
-                const long w0 = shifted[i - 1 - j];
-                const long c = taps[j][lane];
-                a0 += c * w0;
-                a1 += c * w1;
-                a2 += c * w2;
-                a3 += c * w3;
-                w3 = w2;
-                w2 = w1;
-                w1 = w0;
-            }
-            add_sums(fold_residual(shifted[i], as_type<int>(uint(as_type<ulong>(a0 >> shift)))), s, ors);
-            add_sums(fold_residual(shifted[i + 1], as_type<int>(uint(as_type<ulong>(a1 >> shift)))), s, ors);
-            add_sums(fold_residual(shifted[i + 2], as_type<int>(uint(as_type<ulong>(a2 >> shift)))), s, ors);
-            add_sums(fold_residual(shifted[i + 3], as_type<int>(uint(as_type<ulong>(a3 >> shift)))), s, ors);
-        }
-        for (; i < end; ++i) {
-            long a = 0;
-            for (int j = 0; j < ord; ++j) a += long(taps[j][lane]) * long(shifted[i - 1 - j]);
-            add_sums(fold_residual(shifted[i], as_type<int>(uint(as_type<ulong>(a >> shift)))), s, ors);
-        }
-    }
+    const bool narrow = ci.narrow != 0;
     device ushort* out = counts + (ulong(cand) * kMaxParts + q) * 32;
-    if (ulong(end - first) * ulong(ors) <= 0xFFFFFFFFul) {
-        // the 32-bit sums held, and c[k] = s[k] - 2*s[k+1]
-        for (int k = 0; k < 31; ++k) out[k] = ushort(s[k] - 2 * s[k + 1]);
-        out[31] = ushort(s[31]);
-    } else {
-        // they may not have: count the bits directly, over the residuals again
-        uint bits[32];
-        for (int k = 0; k < 32; ++k) bits[k] = 0;
-        for (uint r = first; r < end; ++r) {
-            long a = 0;
-            for (int j = 0; j < ord; ++j) a += long(taps[j][lane]) * long(shifted[r - 1 - j]);
-            const uint u = fold_residual(shifted[r], as_type<int>(uint(as_type<ulong>(a >> shift))));
-            for (int k = 0; k < 32; ++k) bits[k] += (u >> k) & 1u;
-        }
-        for (int k = 0; k < 32; ++k) out[k] = ushort(bits[k]);
+
+    // bits enough for any count up to the partition's size
+    switch (32 - clz(p_size)) {
+        case 1: sliced<1>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        case 2: sliced<2>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        case 3: sliced<3>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        case 4: sliced<4>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        case 5: sliced<5>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        case 6: sliced<6>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        case 7: sliced<7>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        case 8: sliced<8>(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, out); return;
+        default: break;
     }
+    // a partition of 256 residuals or more (blocks that aren't a power of two)
+    SumsAcc sums;
+    sums.init();
+    scan(shifted, taps, tpos.x, ci.order, ci.shift, narrow, first, end, sums);
+    if (sums.exact()) {
+        sums.write(out);
+        return;
+    }
+    BitsAcc bits;
+    bits.init();
+    scan(shifted, taps, tpos.x, ci.order, ci.shift, false, first, end, bits);
+    bits.write(out);
 }
 
 // bits of one partition with 4-bit (method 0) and 5-bit (method 1) Rice parameters, escape included,
@@ -178,26 +300,29 @@ kernel void lpc_counts(device const int* shifted [[buffer(0)]],
 // The escape codes residuals verbatim at the width of the largest, unless that needs more than 31 bits;
 // the OR of the folded residuals has its highest bit at the highest b with c[b] != 0.
 static inline void partition_bits(uint n, thread const uint* c, thread uint& bits0, thread uint& bits1) {
-    ulong s = c[31];
+    // 32-bit throughout: s saturates at kSat, and past it every bits(k) from there down is above kCostCap
+    const uint kSat = 1u << 23;
+    uint s = min(c[31], kSat);
     int high = c[31] ? 31 : -1;
-    ulong best1 = ~0ul;
-    ulong best0 = ~0ul;
+    uint best1 = kCostCap;
+    uint best0 = kCostCap;
+    uint nk = n * 31;
     for (int k = 30; k >= 0; --k) {
-        s = 2 * s + c[k];
+        s = min(2 * s + c[k], kSat);
         if (high < 0 && c[k] != 0) high = k;
-        const ulong bits = ulong(n) * ulong(1 + k) + s;
+        const uint bits = nk + s;
+        nk -= n;
         best1 = min(best1, bits);
         if (k <= 14) best0 = min(best0, bits);
     }
     if (high <= 30) {
-        int escape_bps = high >= 1 ? high + 1 : 1;
-        if (high < 0) escape_bps = 0;
-        const ulong escape_bits = 5ul + ulong(escape_bps) * ulong(n);
+        const uint escape_bps = high < 0 ? 0u : uint(max(high + 1, 1));
+        const uint escape_bits = 5u + escape_bps * n;
         best0 = min(best0, escape_bits);
         best1 = min(best1, escape_bits);
     }
-    bits0 = uint(min(best0, ulong(kCostCap)));
-    bits1 = uint(min(best1, ulong(kCostCap)));
+    bits0 = best0;
+    bits1 = best1;
 }
 
 // one SIMD group per candidate: the cheapest Rice coding over every partition order. Levels with more than
