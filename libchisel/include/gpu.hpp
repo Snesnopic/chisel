@@ -6,8 +6,9 @@
  * @file gpu.hpp
  * @brief Work handed to the GPU when the caller asks for it (ProcessingOptions::use_gpu).
  *
- * Metal on Apple platforms that have it; elsewhere nothing is available and everything runs on the
- * CPU. Whatever runs here gives exactly the CPU's results, so the output never depends on it.
+ * Metal on Apple platforms that have it, OpenCL elsewhere (the library the GPU driver installs, opened
+ * at run time); without either everything runs on the CPU. Whatever runs here gives exactly the CPU's
+ * results, so the output never depends on it.
  */
 
 #ifndef CHISEL_GPU_HPP
