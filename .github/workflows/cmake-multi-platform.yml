@@ -414,6 +414,42 @@ jobs:
           done
           exit $missing
 
+      # runners have no GPU: --gpu runs the OpenCL kernels on pocl, which runs them on the processor.
+      # CHISEL_GPU_VERIFY logs an [ERROR] for any cost that differs from the CPU's, and the file must match too
+      - name: Check the OpenCL backend on pocl
+        if: matrix.asset_name == 'linux-x64-gcc'
+        run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y pocl-opencl-icd ocl-icd-libopencl1 flac
+          work="${{ runner.temp }}/opencl"
+          mkdir -p "$work/cpu" "$work/gpu"
+          # half a second of 16-bit stereo: two tones and some noise
+          python3 - "$work/tone.wav" <<'EOF'
+          import math, struct, sys, wave
+          seed = 12345
+          frames = bytearray()
+          for i in range(22050):
+              seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF
+              noise = (seed >> 16) % 2001 - 1000
+              left = int(9000 * math.sin(2 * math.pi * 440 * i / 44100)) + noise
+              right = int(7000 * math.sin(2 * math.pi * 660 * i / 44100)) - noise
+              frames += struct.pack('<hh', left, right)
+          with wave.open(sys.argv[1], 'wb') as w:
+              w.setnchannels(2)
+              w.setsampwidth(2)
+              w.setframerate(44100)
+              w.writeframes(bytes(frames))
+          EOF
+          flac -s -5 "$work/tone.wav" -o "$work/tone.flac"
+          "${{ env.BIN_DIR }}/chsl" --flac-exhaustive --threads 4 -o "$work/cpu" "$work/tone.flac"
+          CHISEL_OPENCL_DEVICE=portable CHISEL_GPU_VERIFY=1 "${{ env.BIN_DIR }}/chsl" --gpu --flac-exhaustive \
+            --threads 4 --log-level=ALL --log-file "$work/gpu.log" -o "$work/gpu" "$work/tone.flac"
+          grep -m1 'GPU: ' "$work/gpu.log"
+          grep -q 'GPU: .*(OpenCL)' "$work/gpu.log" || { echo "::error::chsl didn't use the OpenCL device"; exit 1; }
+          if grep '\[ERROR\]' "$work/gpu.log"; then echo "::error::the OpenCL costs differ from the CPU's"; exit 1; fi
+          cmp "$work/cpu/tone.flac" "$work/gpu/tone.flac"
+
       - name: Install test dependencies (Linux)
         if: runner.os == 'Linux'
         run: |

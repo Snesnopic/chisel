@@ -38,7 +38,7 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
                  "Search FLAC encodings exhaustively: smaller files, at many times the time.");
 
     app.add_flag("--gpu", settings.options.use_gpu,
-                 "Hand work to the GPU where there is one (Metal on Apple): same output, faster.");
+                 "Hand work to the GPU where there is one (Metal on Apple, OpenCL elsewhere): same output, faster.");
 
     app.add_flag("--break-signatures", settings.options.break_signatures,
                  "Optimize digitally signed files too, invalidating their signatures.");

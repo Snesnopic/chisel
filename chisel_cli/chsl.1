@@ -95,9 +95,14 @@ estimated: slightly smaller files, at many times the time.
 .B \-\-gpu
 Hand work to the GPU where there is one: today the pricing of
 .BR \-\-flac\-exhaustive 's
-candidates, on Metal (Apple platforms). The GPU works as one more worker next to
-the threads, so the output is the same with or without it; without a usable GPU
-a warning is printed and everything runs on the processor.
+candidates, on Metal (Apple platforms) or OpenCL (elsewhere, through the
+OpenCL library the GPU driver installs). The GPU works as one more worker next
+to the threads, so the output is the same with or without it; without a usable
+GPU a warning is printed and everything runs on the processor. With several
+OpenCL devices the fastest discrete GPU is used; the
+.B CHISEL_OPENCL_DEVICE
+environment variable picks the first device whose platform or device name
+contains its value instead.
 .TP
 .BI \-\-iterations " n"
 Iterations of zopfli, which compresses PNG data, PDF streams, gzip files and the
