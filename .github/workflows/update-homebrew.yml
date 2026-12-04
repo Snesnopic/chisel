@@ -4,12 +4,17 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag to package, e.g. v2.1.0
+        required: true
+        type: string
 
 jobs:
   update-tap:
     runs-on: ubuntu-latest
     env:
-      TAG_NAME: ${{ github.event.release.tag_name }}
+      TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - name: Checkout Homebrew Tap
         uses: actions/checkout@v6
@@ -20,6 +25,7 @@ jobs:
 
       - name: Update Formula
         run: |
+          [ -n "$TAG_NAME" ] || { echo "no release tag"; exit 1; }
           CLEAN_VER="${TAG_NAME#v}"
           echo "Updating Formula for version: $CLEAN_VER (Tag: $TAG_NAME)"
           
@@ -132,13 +138,18 @@ jobs:
     runs-on: windows-latest
     env:
       WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
-      TAG_NAME: ${{ github.event.release.tag_name }}
+      TAG_NAME: ${{ github.event.release.tag_name || inputs.tag }}
       PUBLISHED_AT: ${{ github.event.release.published_at }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Write the manifest
         shell: pwsh
         run: |
           if (-not $env:TAG_NAME) { throw 'no release tag' }
+          if (-not $env:PUBLISHED_AT) {
+            $env:PUBLISHED_AT = gh release view $env:TAG_NAME -R Snesnopic/chisel --json publishedAt --jq .publishedAt
+            if (-not $env:PUBLISHED_AT) { throw "release $env:TAG_NAME isn't published" }
+          }
           $version = $env:TAG_NAME.TrimStart('v')
           $base = "https://github.com/Snesnopic/chisel/releases/download/$env:TAG_NAME"
           # the installer's AppId (chisel_win/installer/chisel.iss) plus Inno's suffix
@@ -152,7 +163,9 @@ jobs:
           $dir = "manifest\$version"
           New-Item -ItemType Directory -Force $dir | Out-Null
 
+          # winget rejects a 1.10.0 manifest without this comment; the backtick keeps $schema literal
           @"
+          # yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.1.10.0.schema.json
           PackageIdentifier: Snesnopic.Chisel
           PackageVersion: $version
           DefaultLocale: en-US
@@ -161,6 +174,7 @@ jobs:
           "@ | Set-Content "$dir\Snesnopic.Chisel.yaml"
 
           @"
+          # yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
           PackageIdentifier: Snesnopic.Chisel
           PackageVersion: $version
           InstallerType: inno
@@ -183,6 +197,7 @@ jobs:
           "@ | Set-Content "$dir\Snesnopic.Chisel.installer.yaml"
 
           @"
+          # yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
           PackageIdentifier: Snesnopic.Chisel
           PackageVersion: $version
           PackageLocale: en-US
