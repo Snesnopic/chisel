@@ -108,6 +108,8 @@ inline const std::unordered_map<std::string, ContainerFormat> mime_to_format = {
     { "application/x-zstd",          ContainerFormat::Zstd },
     { "application/vnd.ms-package.3dmanufacturing-3dmodel+xml", ContainerFormat::Zip },
     { "application/vnd.google-earth.kmz",       ContainerFormat::Zip },
+    { "application/x-krita",                    ContainerFormat::Zip },
+    { "application/vnd.geogebra.file",          ContainerFormat::Zip },
     { "application/vsix",                       ContainerFormat::Zip },
     { "application/x-kanzi",                    ContainerFormat::Kanzi },
     { "text/vcard",                             ContainerFormat::Vcf },
@@ -213,7 +215,7 @@ inline std::optional<ContainerFormat> parse_container_format(const std::string &
     if (s == "cpio") return ContainerFormat::Cpio;
     if (s == "a" || s == "ar" || s == "lib") return ContainerFormat::Ar;
     if (s == "zst" || s == "zstd" || s == "tzst") return ContainerFormat::Zstd;
-    if (s == "3mf" || s == "kmz" || s == "vsix" || s == "nupkg" || s == "air" || s == "bsz" || s == "grs" || s == "ita" || s == "itz" || s == "nbk" || s == "notebook" || s == "oex" || s == "osk" || s == "pk3" || s == "stz" || s == "vlt" || s == "wba" || s == "wmz" || s == "wsz" || s == "xap" || s == "xmz" || s == "gallery" || s == "gallerycollection" || s == "galleryitem" || s == "appx" || s == "bar" || s == "rmskin" || s == "sldx" || s == "zipx") return ContainerFormat::Zip;
+    if (s == "3mf" || s == "kmz" || s == "vsix" || s == "nupkg" || s == "air" || s == "bsz" || s == "grs" || s == "ita" || s == "itz" || s == "nbk" || s == "notebook" || s == "oex" || s == "osk" || s == "pk3" || s == "stz" || s == "vlt" || s == "wba" || s == "wmz" || s == "wsz" || s == "xap" || s == "xmz" || s == "gallery" || s == "gallerycollection" || s == "galleryitem" || s == "appx" || s == "bar" || s == "rmskin" || s == "sldx" || s == "zipx" || s == "kra" || s == "ggb") return ContainerFormat::Zip;
     if (s == "war" || s == "ear") return ContainerFormat::Jar;
     if (s == "aab")   return ContainerFormat::Apk;
     if (s == "knz") return ContainerFormat::Kanzi;
@@ -356,6 +358,8 @@ static const std::unordered_map<std::string, std::string> ext_to_mime = {
     {".apk",    "application/vnd.android.package-archive"},
     {".3mf",    "application/vnd.ms-package.3dmanufacturing-3dmodel+xml"},
     {".kmz",    "application/vnd.google-earth.kmz"},
+    {".kra",    "application/x-krita"},
+    {".ggb",    "application/vnd.geogebra.file"},
     {".vsix",   "application/zip"},
     {".nupkg",  "application/zip"},
     {".war",    "application/java-archive"},

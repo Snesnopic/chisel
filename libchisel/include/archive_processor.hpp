@@ -34,7 +34,7 @@ public:
     }
 
     [[nodiscard]] std::span<const std::string_view> get_supported_mime_types() const noexcept override {
-        static constexpr std::array<std::string_view, 15> kMimes = {
+        static constexpr std::array<std::string_view, 17> kMimes = {
             "application/zip",
             "application/x-7z-compressed",
             "application/x-zip-compressed",
@@ -52,12 +52,14 @@ public:
             "application/x-archive",
             "image/openraster",
             "application/vnd.google-earth.kmz",
+            "application/x-krita",
+            "application/vnd.geogebra.file",
         };
         return {kMimes.data(), kMimes.size()};
     }
 
     [[nodiscard]] std::span<const std::string_view> get_supported_extensions() const noexcept override {
-        static constexpr std::array<std::string_view, 48> kExts = {
+        static constexpr std::array<std::string_view, 50> kExts = {
             ".zip", ".tar", ".tgz", ".iso", ".cpio", ".jar", ".xpi", ".apk",
             ".cbz", ".cbt", ".epub", ".a", ".ar", ".lib", ".7z", ".cb7",
             ".air", ".bsz", ".gallery", ".gallerycollection",
@@ -65,7 +67,7 @@ public:
             ".notebook", ".oex", ".osk", ".pk3", ".stz", ".vlt",
             ".wba", ".wsz", ".xap", ".xl", ".xmz",
             ".kmz", ".vsix", ".nupkg", ".appx", ".bar",
-            ".rmskin", ".zipx", ".deb", ".ipk", ".ora"
+            ".rmskin", ".zipx", ".deb", ".ipk", ".ora", ".kra", ".ggb"
             // .gz, .tgz handled via MIME; .svgz/.wmz/.emz handled by GzProcessor
         };
         return {kExts.data(), kExts.size()};
