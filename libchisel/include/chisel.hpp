@@ -134,6 +134,7 @@ public:
 
     /**
      * @brief Checks whether the input file is processable by any of the currently registered Processors.
+     * Matches as recompress() does: by detected MIME type, then by extension when no processor takes that type.
      * @param path File to check
      * @return True if the file is compatible with any of the processors, false otherwise
      */

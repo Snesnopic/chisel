@@ -142,7 +142,9 @@ bool Chisel::isCompatible(const std::filesystem::path& path) const {
     }
 
     try {
-        return impl_->registry.supports_mime(MimeDetector::detect(path));
+        // the executor falls back to the extension when no processor takes the detected type
+        return impl_->registry.supports_mime(MimeDetector::detect(path)) ||
+               !impl_->registry.find_by_extension(path.extension().string()).empty();
     } catch (const std::exception&) {
         // fallback for unreadable files or detection failures
         return false;
