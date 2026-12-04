@@ -1,7 +1,12 @@
 #include "../../include/woff_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
+#include "../../include/zopfli_compressor.hpp"
 #include <zlib.h>
+#include <atomic>
+#include <functional>
+#include <optional>
 #include <fstream>
 #include <vector>
 #include <stdexcept>
@@ -59,6 +64,33 @@ static std::vector<uint8_t> deflate_zlib(const std::vector<uint8_t>& uncompresse
     return compressed;
 }
 
+// the smaller of zlib 9 and zopfli, both zlib streams as woff wants them
+static std::vector<uint8_t> best_zlib(const std::vector<uint8_t>& raw, const ProcessingOptions& options) {
+    auto best = deflate_zlib(raw);
+    const auto iterations = static_cast<unsigned>(raw.size() < 200000 ? options.iterations : options.iterations_large);
+    if (auto z = ZopfliCompressor::compress(raw, iterations, ZopfliFormat::ZLIB); !z.empty() && z.size() < best.size()) {
+        best.assign(z.begin(), z.end());
+    }
+    return best;
+}
+
+namespace {
+
+struct WoffTable {
+    uint32_t tag = 0, orig_len = 0, checksum = 0;
+    std::vector<uint8_t> bytes; ///< as stored: zlib when shorter than orig_len, else the table itself
+};
+
+void run_parallel(const std::size_t n, const std::function<void(std::size_t)>& body) {
+    if (ThreadPool* pool = ThreadPool::current()) {
+        pool->parallel_for(n, body);
+    } else {
+        for (std::size_t i = 0; i < n; ++i) body(i);
+    }
+}
+
+} // namespace
+
 void WoffProcessor::recompress(const std::filesystem::path& input_path,
                                const std::filesystem::path& output_path, const ProcessingOptions& options) {
     Logger::log(LogLevel::Debug, "starting woff recompression for " + input_path.string(), get_name());
@@ -82,49 +114,63 @@ void WoffProcessor::recompress(const std::filesystem::path& input_path,
 
     auto current_offset = static_cast<uint32_t>(new_woff.size());
 
+    // a table that doesn't fit the file or doesn't inflate to its size is damage
+    const auto damaged = [&](const std::string& why) {
+        Logger::log(LogLevel::Warning, "Damaged WOFF (" + why + "), left as is: " + input_path.filename().string(), get_name());
+        if (!write_file(output_path, data)) throw std::runtime_error("can't write " + output_path.string());
+    };
+    std::vector<WoffTable> tables(num_tables);
+    for (uint16_t i = 0; i < num_tables; ++i) {
+        const std::size_t entry_pos = dir_offset + i * 20;
+        const uint32_t offset = read_be32(data.data() + entry_pos + 4);
+        const uint32_t comp_len = read_be32(data.data() + entry_pos + 8);
+        WoffTable& t = tables[i];
+        t.tag = read_be32(data.data() + entry_pos);
+        t.orig_len = read_be32(data.data() + entry_pos + 12);
+        t.checksum = read_be32(data.data() + entry_pos + 16);
+        if (static_cast<uint64_t>(offset) + comp_len > data.size() || comp_len > t.orig_len) {
+            damaged("table out of bounds");
+            return;
+        }
+        t.bytes.assign(data.begin() + offset, data.begin() + offset + comp_len);
+    }
+    std::atomic<bool> broken{false};
+    run_parallel(tables.size(), [&](const std::size_t i) {
+        WoffTable& t = tables[i];
+        std::vector<uint8_t> raw;
+        try {
+            raw = t.bytes.size() < t.orig_len ? inflate_zlib(t.bytes.data(), t.bytes.size(), t.orig_len) : t.bytes;
+        } catch (const std::runtime_error&) {
+            broken = true;
+            return;
+        }
+        // the stored bytes stay unless zlib 9 or zopfli beat them
+        if (auto z = best_zlib(raw, options); z.size() < t.bytes.size()) t.bytes = std::move(z);
+    });
+    if (broken) {
+        damaged("table doesn't inflate");
+        return;
+    }
+
     try {
         for (uint16_t i = 0; i < num_tables; ++i) {
-            std::size_t entry_pos = dir_offset + i * 20;
-            uint32_t tag = read_be32(data.data() + entry_pos);
-            uint32_t offset = read_be32(data.data() + entry_pos + 4);
-            uint32_t comp_len = read_be32(data.data() + entry_pos + 8);
-            uint32_t orig_len = read_be32(data.data() + entry_pos + 12);
-            uint32_t orig_checksum = read_be32(data.data() + entry_pos + 16);
+            const std::size_t entry_pos = dir_offset + i * 20;
+            const WoffTable& t = tables[i];
+            const auto final_comp_len = static_cast<uint32_t>(t.bytes.size());
+            const uint32_t padded_len = align4(final_comp_len);
 
-            if (offset + comp_len > data.size()) throw std::runtime_error("table offset out of bounds");
-
-            std::vector<uint8_t> table_data;
-            if (comp_len < orig_len) {
-                table_data = inflate_zlib(data.data() + offset, comp_len, orig_len);
-            } else {
-                table_data.assign(data.begin() + offset, data.begin() + offset + orig_len);
-            }
-
-            auto compressed = deflate_zlib(table_data);
-            
-            // if compression is worse or equal, store uncompressed to save CPU on client
-            if (compressed.size() >= table_data.size()) {
-                compressed = std::move(table_data);
-            }
-
-            auto final_comp_len = static_cast<uint32_t>(compressed.size());
-            uint32_t padded_len = align4(final_comp_len);
-
-            // write exact sizes to directory
             uint8_t entry[20];
-            write_be32(entry, tag);
+            write_be32(entry, t.tag);
             write_be32(entry + 4, current_offset);
             write_be32(entry + 8, final_comp_len);
-            write_be32(entry + 12, orig_len);
-            write_be32(entry + 16, orig_checksum);
+            write_be32(entry + 12, t.orig_len);
+            write_be32(entry + 16, t.checksum);
             memcpy(new_woff.data() + entry_pos, entry, 20);
 
-            new_woff.insert(new_woff.end(), compressed.begin(), compressed.end());
-            
+            new_woff.insert(new_woff.end(), t.bytes.begin(), t.bytes.end());
             if (padded_len > final_comp_len) {
                 new_woff.insert(new_woff.end(), padded_len - final_comp_len, 0);
             }
-            
             current_offset += padded_len;
         }
 
@@ -142,18 +188,25 @@ void WoffProcessor::recompress(const std::filesystem::path& input_path,
             write_be32(new_woff.data() + 36, 0); // privOffset
             write_be32(new_woff.data() + 40, 0); // privLength
         } else {
-            // metadata/private blocks are opaque (metadata already zlib-compressed, private
-            // data never compressed per spec) so they're copied verbatim; only their offsets
-            // change, since the table data preceding them has been resized by recompression
+            // the metadata block is zlib-compressed xml and gets the tables' treatment; private data is
+            // never compressed, so it's copied as it is
             if (orig_meta_offset != 0 && orig_meta_length != 0 &&
                 static_cast<uint64_t>(orig_meta_offset) + orig_meta_length <= data.size()) {
                 const uint32_t new_meta_offset = current_offset;
-                new_woff.insert(new_woff.end(), data.begin() + orig_meta_offset,
-                                 data.begin() + orig_meta_offset + orig_meta_length);
-                current_offset += orig_meta_length;
+                std::vector<uint8_t> meta(data.begin() + orig_meta_offset, data.begin() + orig_meta_offset + orig_meta_length);
+                try {
+                    if (auto z = best_zlib(inflate_zlib(meta.data(), meta.size(), orig_meta_orig_length), options);
+                        z.size() < meta.size()) {
+                        meta = std::move(z);
+                    }
+                } catch (const std::runtime_error&) {
+                    // metadata that doesn't inflate is kept as it was
+                }
+                new_woff.insert(new_woff.end(), meta.begin(), meta.end());
+                current_offset += static_cast<uint32_t>(meta.size());
 
                 write_be32(new_woff.data() + 24, new_meta_offset);
-                write_be32(new_woff.data() + 28, orig_meta_length);
+                write_be32(new_woff.data() + 28, static_cast<uint32_t>(meta.size()));
                 write_be32(new_woff.data() + 32, orig_meta_orig_length);
             } else {
                 write_be32(new_woff.data() + 24, 0);
@@ -235,6 +288,20 @@ bool WoffProcessor::raw_equal(const std::filesystem::path& a, const std::filesys
 
             if (table_a != table_b) return false;
         }
+
+        // metadata kept on both sides must say the same
+        const auto meta = [](const std::vector<uint8_t>& d) -> std::optional<std::vector<uint8_t>> {
+            const uint32_t offset = read_be32(d.data() + 24), length = read_be32(d.data() + 28);
+            if (offset == 0 || length == 0 || static_cast<uint64_t>(offset) + length > d.size()) return std::nullopt;
+            try {
+                return inflate_zlib(d.data() + offset, length, read_be32(d.data() + 32));
+            } catch (const std::runtime_error&) {
+                return std::nullopt;
+            }
+        };
+        const auto meta_a = meta(data_a);
+        const auto meta_b = meta(data_b);
+        if (meta_a && meta_b && *meta_a != *meta_b) return false;
 
         return true;
     } catch (...) {
