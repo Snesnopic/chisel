@@ -15,6 +15,7 @@
 #include <zlib.h>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <fstream>
@@ -39,6 +40,10 @@ constexpr std::uint16_t kZip64Extra = 0x0001;
 constexpr std::uint16_t kUnicodePathExtra = 0x7075;
 // office's growth hint: zeros that let it rewrite a part in place, nothing a reader needs
 constexpr std::uint16_t kGrowthHintExtra = 0xA220;
+// fields that only pad an entry's data to an alignment: usdzip's, and zipalign's and apksigner's
+constexpr std::uint16_t kUsdPaddingExtra = 0x1986;
+constexpr std::uint16_t kAlignmentExtra = 0xD935;
+constexpr std::uint64_t kMaxAlignment = 1 << 15;
 constexpr std::uint32_t k32 = 0xFFFFFFFFu;
 constexpr std::uint16_t k16 = 0xFFFF;
 constexpr std::uint16_t kStored = 0;
@@ -92,6 +97,98 @@ std::vector<std::uint8_t> without_padding(std::vector<std::uint8_t> header, cons
     header.erase(header.begin() + static_cast<std::ptrdiff_t>(*data - 4), header.begin() + static_cast<std::ptrdiff_t>(*data + n));
     put16(&header[name_at + 2], static_cast<std::uint16_t>(le16(&header[name_at + 2]) - 4 - n));
     return header;
+}
+
+/**
+ * @brief The local header without the fields that only pad its data to an alignment.
+ * @param id Set to the first such field's id, if it's still 0.
+ */
+std::vector<std::uint8_t> without_alignment(std::vector<std::uint8_t> local, std::uint16_t* id = nullptr) {
+    std::size_t at = 30 + le16(&local[26]);
+    std::size_t end = at + le16(&local[28]);
+    while (at + 4 <= end) {
+        const std::uint16_t field = le16(&local[at]);
+        const std::size_t n = 4 + std::size_t{le16(&local[at + 2])};
+        if (at + n > end) break;
+        if (field != kUsdPaddingExtra && field != kAlignmentExtra) {
+            at += n;
+            continue;
+        }
+        if (id && *id == 0) *id = field;
+        local.erase(local.begin() + static_cast<std::ptrdiff_t>(at), local.begin() + static_cast<std::ptrdiff_t>(at + n));
+        put16(&local[28], static_cast<std::uint16_t>(le16(&local[28]) - n));
+        end -= n;
+    }
+    return local;
+}
+
+/**
+ * @brief The alignment every stored entry's data has in the source, as usdz and zipalign require, and the padding
+ *        field that gives it.
+ */
+struct Alignment {
+    std::uint64_t bytes = 1;
+    std::uint16_t id = kAlignmentExtra;
+};
+
+Alignment stored_alignment(const ZipManifest& m) {
+    Alignment a{.bytes = kMaxAlignment};
+    std::size_t count = 0;
+    bool padded = false;
+    for (const ZipEntry& e : m.entries) {
+        if (e.method != kStored || e.compressed == 0) continue;
+        ++count;
+        while (a.bytes > 1 && e.data_at % a.bytes != 0) a.bytes >>= 1;
+        std::uint16_t id = 0;
+        without_alignment(e.local, &id);
+        if (id != 0) {
+            a.id = id;
+            padded = true;
+        }
+    }
+    // offsets line up by chance too: without a padding field it takes 16 bits of agreement
+    const auto bits = static_cast<std::size_t>(std::countr_zero(a.bytes));
+    if (count == 0 || a.bytes < 4 || (!padded && count * bits < 16)) a.bytes = 1;
+    return a;
+}
+
+/**
+ * @brief What one stored entry's data keeps: the archive's alignment, or the larger one apksigner's field states for
+ *        it, as for native libraries aligned to pages.
+ */
+std::uint64_t entry_alignment(const ZipEntry& e, const Alignment& a) {
+    std::size_t n = 0;
+    if (const auto at = find_extra(e.local, 30 + le16(&e.local[26]), le16(&e.local[28]), kAlignmentExtra, n); at && n >= 2) {
+        const std::uint64_t stated = le16(&e.local[*at]);
+        if (std::has_single_bit(stated) && stated > a.bytes && e.data_at % stated == 0) return stated;
+    }
+    return a.bytes;
+}
+
+/**
+ * @brief Pads a stored entry's local header so that its data, after the header written at `at`, keeps the alignment.
+ * @return False when the extra field would grow past its 16-bit length.
+ */
+bool align_local(std::vector<std::uint8_t>& local, const std::uint64_t at, const std::uint64_t alignment,
+                 const std::uint16_t default_id) {
+    if (alignment <= 1 || (at + local.size()) % alignment == 0) return true;
+    std::uint16_t id = 0;
+    local = without_alignment(std::move(local), &id);
+    if (id == 0) id = default_id;
+    std::uint64_t pad = (alignment - (at + local.size()) % alignment) % alignment;
+    if (pad == 0) return true;
+    // apksigner's field starts with the alignment itself
+    const std::uint64_t least = id == kAlignmentExtra ? 6 : 4;
+    while (pad < least) pad += alignment;
+    const std::uint64_t extra = le16(&local[28]) + pad;
+    if (extra > k16) return false;
+    std::vector<std::uint8_t> field(pad, 0);
+    put16(field.data(), id);
+    put16(field.data() + 2, static_cast<std::uint16_t>(pad - 4));
+    if (id == kAlignmentExtra) put16(field.data() + 4, static_cast<std::uint16_t>(alignment));
+    local.insert(local.end(), field.begin(), field.end());
+    put16(&local[28], static_cast<std::uint16_t>(extra));
+    return true;
 }
 
 /**
@@ -689,6 +786,11 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
     std::vector<char> buffer(kChunk);
     std::vector<Written> written(m.entries.size());
     const std::size_t first = m.order.empty() ? 0 : m.order.front();
+    const Alignment alignment = stored_alignment(m);
+    const auto outgrew = [&tag](const ZipEntry& e) {
+        Logger::log(LogLevel::Error, "Entry " + display_name(e) + " outgrew its header fields", tag);
+        return false;
+    };
     std::uint64_t at = 0;
     std::uint64_t copied_to = 0;
 
@@ -723,7 +825,8 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
             Written& w = written[index];
             w.offset = at - m.base;
             if (p.verbatim) {
-                const std::vector<std::uint8_t> local = without_padding(e.local, false);
+                std::vector<std::uint8_t> local = without_padding(e.local, false);
+                if (e.method == kStored && !align_local(local, at, entry_alignment(e, alignment), alignment.id)) return outgrew(e);
                 out.write(reinterpret_cast<const char*>(local.data()), static_cast<std::streamsize>(local.size()));
                 if (!copy_range(in, out, e.data_at, e.end(), buffer)) return false;
                 at += local.size() + (e.end() - e.data_at);
@@ -731,9 +834,8 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
                 w = {.offset = at - m.base, .rewritten = true, .method = p.method, .crc = p.crc,
                      .compressed = p.bytes.size(), .size = p.size};
                 std::vector<std::uint8_t> local;
-                if (!patch_local(e, w, local)) {
-                    Logger::log(LogLevel::Error, "Entry " + display_name(e) + " outgrew its header fields", tag);
-                    return false;
+                if (!patch_local(e, w, local) || (p.method == kStored && !align_local(local, at, entry_alignment(e, alignment), alignment.id))) {
+                    return outgrew(e);
                 }
                 out.write(reinterpret_cast<const char*>(local.data()), static_cast<std::streamsize>(local.size()));
                 out.write(reinterpret_cast<const char*>(p.bytes.data()), static_cast<std::streamsize>(p.bytes.size()));
@@ -815,12 +917,18 @@ std::string compare_zip_manifest(const fs::path& rebuilt, const ZipManifest& m) 
         return "different archive comment";
     }
     bool plain = true;
+    const Alignment alignment = stored_alignment(m);
     for (std::size_t i = 0; i < m.entries.size(); ++i) {
         const ZipEntry& a = m.entries[i];
         const ZipEntry& b = r->entries[i];
         const std::string name = display_name(a);
         if (masked(without_padding(a.central, true), true) != masked(b.central, true)) return name + ": different directory record";
-        if (masked(without_padding(a.local, false), false) != masked(b.local, false)) return name + ": different local header";
+        if (masked(without_alignment(without_padding(a.local, false)), false) != masked(without_alignment(b.local), false)) {
+            return name + ": different local header";
+        }
+        if (const std::uint64_t bytes = entry_alignment(a, alignment); b.method == kStored && b.compressed > 0 && b.data_at % bytes != 0) {
+            return name + ": data no longer aligned to " + std::to_string(bytes) + " bytes";
+        }
         if (a.descriptor != b.descriptor || a.descriptor_signature != b.descriptor_signature) return name + ": different data descriptor";
         plain = plain && (a.flags & 1) == 0 && (a.method == kStored || a.method == kDeflated);
         if (a.data.empty()) {
