@@ -10,6 +10,7 @@
 #ifndef CHISEL_PE_PROCESSOR_HPP
 #define CHISEL_PE_PROCESSOR_HPP
 
+#include <unordered_set>
 #include "processor.hpp"
 #include <vector>
 #include <string>
@@ -187,6 +188,7 @@ namespace chisel {
         static void traverse_rsrc(const std::vector<uint8_t>& data, uint32_t rsrc_base_offset,
                                   uint32_t dir_offset, std::vector<RsrcEntry>& rsrc_data,
                                   const std::vector<ImageSectionHeader>& sections,
+                                  std::unordered_set<uint64_t>& visited,
                                   const std::string &name = "", int depth = 0);
 
         /**

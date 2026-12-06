@@ -133,7 +133,8 @@ std::optional<ExtractedContent> PeProcessor::prepare_extraction(const std::files
     if (rsrc_raw_offset == 0) return std::nullopt;
 
     std::vector<RsrcEntry> all_entries;
-    traverse_rsrc(raw_data, rsrc_raw_offset, 0, all_entries, layout.sections);
+    std::unordered_set<uint64_t> visited;
+    traverse_rsrc(raw_data, rsrc_raw_offset, 0, all_entries, layout.sections, visited);
     if (all_entries.empty()) return std::nullopt;
 
     ExtractedContent content;
@@ -183,23 +184,27 @@ std::optional<ExtractedContent> PeProcessor::prepare_extraction(const std::files
 
 void PeProcessor::traverse_rsrc(const std::vector<uint8_t>& data, const uint32_t rsrc_base_offset, const uint32_t dir_offset,
                                std::vector<RsrcEntry>& rsrc_data, const std::vector<ImageSectionHeader>& sections,
-                               const std::string &name, const int depth) {
+                               std::unordered_set<uint64_t>& visited, const std::string &name, const int depth) {
     if (depth > 10) return; // prevent stack overflow on circular references
 
-    if (rsrc_base_offset + dir_offset + sizeof(ImageResourceDirectory) > data.size()) return;
+    // offsets add up in 64 bits: two 32-bit ones could wrap to a small sum that passes the bounds check
+    const uint64_t dir_pos = uint64_t{rsrc_base_offset} + dir_offset;
+    if (dir_pos + sizeof(ImageResourceDirectory) > data.size()) return;
+    // a tree whose directories loop or are shared would be walked again for every path to them
+    if (!visited.insert(dir_pos).second) return;
 
     ImageResourceDirectory dir;
-    std::memcpy(&dir, data.data() + rsrc_base_offset + dir_offset, sizeof(ImageResourceDirectory));
+    std::memcpy(&dir, data.data() + static_cast<std::size_t>(dir_pos), sizeof(ImageResourceDirectory));
 
-    const uint32_t entry_start = rsrc_base_offset + dir_offset + sizeof(ImageResourceDirectory);
+    const uint64_t entry_start = dir_pos + sizeof(ImageResourceDirectory);
     const int total_entries = dir.NumberOfNamedEntries + dir.NumberOfIdEntries;
 
     for (int i = 0; i < total_entries; ++i) {
-        const uint32_t current_entry_pos = entry_start + (i * sizeof(ImageResourceDirectoryEntry));
+        const uint64_t current_entry_pos = entry_start + static_cast<uint64_t>(i) * sizeof(ImageResourceDirectoryEntry);
         if (current_entry_pos + sizeof(ImageResourceDirectoryEntry) > data.size()) break;
 
         ImageResourceDirectoryEntry entry;
-        std::memcpy(&entry, data.data() + current_entry_pos, sizeof(ImageResourceDirectoryEntry));
+        std::memcpy(&entry, data.data() + static_cast<std::size_t>(current_entry_pos), sizeof(ImageResourceDirectoryEntry));
 
         const bool is_dir = (entry.OffsetToDataOrDirectory & 0x80000000) != 0;
         const uint32_t offset = entry.OffsetToDataOrDirectory & 0x7FFFFFFF;
@@ -217,12 +222,13 @@ void PeProcessor::traverse_rsrc(const std::vector<uint8_t>& data, const uint32_t
         }
 
         if (is_dir) {
-            traverse_rsrc(data, rsrc_base_offset, offset, rsrc_data, sections, name + "_" + std::to_string(i), depth + 1);
+            traverse_rsrc(data, rsrc_base_offset, offset, rsrc_data, sections, visited, name + "_" + std::to_string(i), depth + 1);
         } else {
-            if (rsrc_base_offset + offset + sizeof(ImageResourceDataEntry) <= data.size()) {
+            if (const uint64_t entry_pos = uint64_t{rsrc_base_offset} + offset;
+                entry_pos + sizeof(ImageResourceDataEntry) <= data.size() && visited.insert(entry_pos).second) {
                 RsrcEntry e;
-                std::memcpy(&e.data_entry, data.data() + rsrc_base_offset + offset, sizeof(ImageResourceDataEntry));
-                e.data_entry_offset = rsrc_base_offset + offset;
+                std::memcpy(&e.data_entry, data.data() + static_cast<std::size_t>(entry_pos), sizeof(ImageResourceDataEntry));
+                e.data_entry_offset = static_cast<std::size_t>(entry_pos);
                 e.name = name + "_" + std::to_string(i);
                 rsrc_data.push_back(e);
             }
@@ -304,9 +310,10 @@ std::filesystem::path PeProcessor::finalize_extraction(const ExtractedContent& c
 
     uint32_t rsrc_virtual_address = 0, rsrc_raw_offset = 0, rsrc_raw_size = 0;
     if (can_compact) {
-        rsrc_virtual_address = layout.sections[rsrc_idx].VirtualAddress;
-        rsrc_raw_offset = layout.sections[rsrc_idx].PointerToRawData;
-        rsrc_raw_size = layout.sections[rsrc_idx].SizeOfRawData;
+        const auto& rsrc_section = layout.sections[static_cast<std::size_t>(rsrc_idx)];
+        rsrc_virtual_address = rsrc_section.VirtualAddress;
+        rsrc_raw_offset = rsrc_section.PointerToRawData;
+        rsrc_raw_size = rsrc_section.SizeOfRawData;
     }
 
     // sort by original data RVA to determine physical layout order within the section
@@ -323,7 +330,7 @@ std::filesystem::path PeProcessor::finalize_extraction(const ExtractedContent& c
         for (const auto& p : payloads) {
             if (p.original_offset < rsrc_virtual_address ||
                 static_cast<uint64_t>(p.original_offset) + p.original_size >
-                    static_cast<uint64_t>(rsrc_virtual_address) + layout.sections[rsrc_idx].VirtualSize) {
+                    static_cast<uint64_t>(rsrc_virtual_address) + layout.sections[static_cast<std::size_t>(rsrc_idx)].VirtualSize) {
                 can_compact = false;
                 break;
             }
