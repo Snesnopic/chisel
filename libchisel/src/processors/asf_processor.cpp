@@ -132,7 +132,8 @@ private:
                 removed_within += child.total_size;
                 removed_count++;
             } else if (child.guid == kHeaderExtensionObject) {
-                scan_header_extension(in, child);
+                // padding removed inside the extension shrinks the Header Object too
+                removed_within += scan_header_extension(in, child);
             }
         }
 
@@ -150,7 +151,7 @@ private:
     }
 
     // Header Extension Object: [24B base header][16B Reserved1][2B Reserved2][4B Header Extension Data Size][children...]
-    void scan_header_extension(std::ifstream& in, const AsfObject& hdrext) {
+    uint64_t scan_header_extension(std::ifstream& in, const AsfObject& hdrext) {
         static constexpr uint64_t kFixedFields = 24 + 16 + 2 + 4;
         const uint64_t children_start = hdrext.start + kFixedFields;
         const auto children = parse_objects(in, children_start, hdrext.end());
@@ -167,6 +168,7 @@ private:
             field_patches.emplace_back(hdrext.start + 16, hdrext.total_size - removed_within, 8);
             field_patches.emplace_back(hdrext.start + 40, (hdrext.total_size - kFixedFields) - removed_within, 4);
         }
+        return removed_within;
     }
 };
 
