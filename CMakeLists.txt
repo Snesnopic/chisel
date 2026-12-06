@@ -32,6 +32,7 @@ else()
 endif()
 option(CHISEL_BUILD_GUI "Build the desktop GUI and its UI-independent core library chisel_app" ${CHISEL_BUILD_GUI_DEFAULT})
 option(CHISEL_BUILD_APP_HEADLESS "Build chisel_app_headless, a command-line driver of chisel_app for testing" OFF)
+option(CHISEL_BUILD_FUZZERS "Build chisel_fuzz, a libFuzzer harness for the processors (clang only)" OFF)
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT DEFINED CMAKE_INTERPROCEDURAL_OPTIMIZATION)
     set(CMAKE_UNITY_BUILD TRUE)
@@ -747,6 +748,10 @@ endif()
 if(CHISEL_BUILD_GUI AND WIN32)
     add_subdirectory(chisel_win)
     chisel_warnings(chisel_win)
+endif()
+
+if(CHISEL_BUILD_FUZZERS)
+    add_subdirectory(fuzz)
 endif()
 
 set(NON_UNITY_TARGETS
