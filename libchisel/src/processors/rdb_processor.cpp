@@ -18,10 +18,11 @@ std::optional<ExtractedContent> RdbProcessor::prepare_extraction(const std::file
     Logger::log(LogLevel::Debug, "starting rdb extraction for " + input_path.string(), get_name());
 
     const auto data = read_file(input_path);
-    if (data.size() <= 0x20) return std::nullopt;
+    // the header ends with the 8-byte content size at 0x1C
+    if (data.size() < 0x24) return std::nullopt;
 
     const uint8_t magic[] = { 0x35, 0x33, 0x31, 0x45, 0x39, 0x38, 0x32, 0x30, 0x34, 0x46, 0x38, 0x35, 0x34, 0x32, 0x46, 0x30 };
-    for (int i = 0; i < 16; i++) {
+    for (size_t i = 0; i < 16; i++) {
         if (data[i] != magic[i]) return std::nullopt;
     }
 
@@ -73,13 +74,17 @@ std::filesystem::path RdbProcessor::finalize_extraction(const ExtractedContent& 
     Logger::log(LogLevel::Debug, "starting rdb finalization for " + content.original_path.string(), get_name());
 
     const auto orig_data = read_file(content.original_path);
+    if (orig_data.size() < 0x24) throw std::runtime_error("RdbProcessor: original file is no longer an RDB");
     uint32_t file_num = read_le32(orig_data.data() + 0x10);
     uint64_t index_offset = read_le64(orig_data.data() + 0x14);
     uint64_t content_offset = index_offset + read_le64(orig_data.data() + 0x1C);
+    if (content_offset < index_offset || content_offset > orig_data.size()) {
+        throw std::runtime_error("RdbProcessor: rdb offsets out of bounds");
+    }
 
     // copy header and index section
     std::vector<uint8_t> new_rdb;
-    new_rdb.insert(new_rdb.end(), orig_data.begin(), orig_data.begin() + content_offset);
+    new_rdb.insert(new_rdb.end(), orig_data.begin(), orig_data.begin() + static_cast<std::ptrdiff_t>(content_offset));
 
     size_t p_index = index_offset;
     uint64_t current_write_offset = content_offset;
