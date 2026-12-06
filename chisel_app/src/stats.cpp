@@ -15,7 +15,7 @@ namespace chisel_app {
         // format version first, so the layout can change later
         constexpr std::string_view kHeader = "chisel-stats\t1";
 
-        std::string escape(const std::string_view text) {
+        std::string escape_field(const std::string_view text) {
             std::string out;
             for (const char c : text) {
                 switch (c) {
@@ -29,7 +29,7 @@ namespace chisel_app {
             return out;
         }
 
-        std::string unescape(const std::string_view text) {
+        std::string unescape_field(const std::string_view text) {
             std::string out;
             for (std::size_t i = 0; i < text.size(); ++i) {
                 if (text[i] != '\\' || i + 1 == text.size()) {
@@ -99,9 +99,9 @@ namespace chisel_app {
             StatRecord r;
             if (!parse_number(f[0], r.timestamp) || !parse_number(f[2], r.original_size) ||
                 !parse_number(f[3], r.compressed_size) || !parse_number(f[4], r.duration_ms)) continue;
-            r.extension = unescape(f[1]);
-            r.run_id = unescape(f[5]);
-            r.file_name = unescape(f[6]);
+            r.extension = unescape_field(f[1]);
+            r.run_id = unescape_field(f[5]);
+            r.file_name = unescape_field(f[6]);
             records.push_back(std::move(r));
         }
         return records;
@@ -116,9 +116,9 @@ namespace chisel_app {
         if (!out) return false;
         if (fresh) out << kHeader << '\n';
         for (const auto& r : records) {
-            out << r.timestamp << '\t' << escape(r.extension) << '\t' << r.original_size << '\t'
-                << r.compressed_size << '\t' << r.duration_ms << '\t' << escape(r.run_id) << '\t'
-                << escape(r.file_name) << '\n';
+            out << r.timestamp << '\t' << escape_field(r.extension) << '\t' << r.original_size << '\t'
+                << r.compressed_size << '\t' << r.duration_ms << '\t' << escape_field(r.run_id) << '\t'
+                << escape_field(r.file_name) << '\n';
         }
         out.close();
         return !out.fail();
