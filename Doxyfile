@@ -17,4 +17,3 @@ HAVE_DOT               = YES
 
 INCLUDE_GRAPH          = YES
 
-CLASS_DIAGRAMS         = YES
