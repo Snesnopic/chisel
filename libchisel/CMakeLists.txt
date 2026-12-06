@@ -1,3 +1,13 @@
+# kanzi's command-line sources are third-party code compiled into libchisel: their warnings aren't ours
+set(KANZI_APP_SOURCES
+        ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/BlockCompressor.cpp
+        ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/BlockDecompressor.cpp
+        ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/InfoPrinter.cpp
+)
+set_source_files_properties(${KANZI_APP_SOURCES} PROPERTIES
+        COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>"
+        SKIP_UNITY_BUILD_INCLUSION ON)
+
 set(LIBCHISEL_SOURCES
         include/ape_processor.hpp
         include/archive_processor.hpp
@@ -162,9 +172,7 @@ set(LIBCHISEL_SOURCES
         include/zarchive_processor.hpp
         src/processors/zarchive_processor.cpp
 
-        ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/BlockCompressor.cpp
-        ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/BlockDecompressor.cpp
-        ${CMAKE_SOURCE_DIR}/third_party/kanzi-cpp/src/app/InfoPrinter.cpp
+        ${KANZI_APP_SOURCES}
 )
 if(ENABLE_OPTIVORBIS)
     corrosion_import_crate(MANIFEST_PATH "rust_bridge/Cargo.toml")
@@ -186,7 +194,10 @@ target_include_directories(libchisel
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         PRIVATE
         src
-        SYSTEM PRIVATE
+)
+
+# SYSTEM only works right after the target name: third-party headers raise no warnings
+target_include_directories(libchisel SYSTEM PRIVATE
         ${libflac_SOURCE_DIR}/include
         ${libflac_BINARY_DIR}/include
         ${CMAKE_SOURCE_DIR}/third_party/flacoutcpp/include
@@ -203,6 +214,7 @@ target_include_directories(libchisel
         ${zopfli_SOURCE_DIR}/include
         ${zopfli_BINARY_DIR}/include
         ${zopfli_SOURCE_DIR}/src/zopflipng
+        ${zopfli_SOURCE_DIR}/src
         ${zopfli_SOURCE_DIR}/src/zopfli
         ${libmseed_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/third_party/MACLib/Shared

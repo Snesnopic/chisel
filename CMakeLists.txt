@@ -709,7 +709,22 @@ if(ENABLE_OPTIVORBIS)
     add_compile_definitions(HAVE_OPTIVORBIS=1)
 endif()
 
+# third-party code builds with warnings off (-w, /W0); chisel's own targets get them back
+function(chisel_warnings target)
+    get_target_property(options ${target} COMPILE_OPTIONS)
+    if(options)
+        list(REMOVE_ITEM options -w /W0)
+        set_target_properties(${target} PROPERTIES COMPILE_OPTIONS "${options}")
+    endif()
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Wshadow)
+    endif()
+endfunction()
+
 add_subdirectory(libchisel)
+chisel_warnings(libchisel)
 
 target_include_directories(libchisel SYSTEM PRIVATE
         "${CMAKE_SOURCE_DIR}/third_party/mseedout/include"
@@ -718,14 +733,20 @@ target_include_directories(libchisel SYSTEM PRIVATE
 
 if(CHISEL_BUILD_CLI)
     add_subdirectory(chisel_cli)
+    chisel_warnings(chisel)
 endif()
 
 if(CHISEL_BUILD_GUI OR CHISEL_BUILD_APP_HEADLESS)
     add_subdirectory(chisel_app)
+    chisel_warnings(chisel_app)
+    if(TARGET chisel_app_headless)
+        chisel_warnings(chisel_app_headless)
+    endif()
 endif()
 
 if(CHISEL_BUILD_GUI AND WIN32)
     add_subdirectory(chisel_win)
+    chisel_warnings(chisel_win)
 endif()
 
 set(NON_UNITY_TARGETS

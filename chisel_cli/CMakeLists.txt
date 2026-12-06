@@ -41,6 +41,9 @@ target_include_directories(chisel PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
+# the vendored CLI11 header is third-party code: included as <CLI11.hpp>, it raises no warnings
+target_include_directories(chisel SYSTEM PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/cli)
+
 if(WIN32)
     target_compile_definitions(chisel PRIVATE PLATFORM_WINDOWS)
 elseif(APPLE)

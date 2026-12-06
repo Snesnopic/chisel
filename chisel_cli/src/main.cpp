@@ -16,7 +16,7 @@
 #include <vector>
 #include <unordered_map>
 #include "utils/color.hpp"
-#include "cli/CLI11.hpp"
+#include <CLI11.hpp>
 #include "cli/cli_parser.hpp"
 #include "report/report_generator.hpp"
 #include "report/trace_recorder.hpp"

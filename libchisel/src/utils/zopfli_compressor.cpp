@@ -6,7 +6,8 @@
 #include "../../include/thread_pool.hpp"
 #include "zopfli.h"
 #include <cstdlib>
-#include "deflate.h"
+// zlib has a deflate.h of its own on the include path
+#include "zopfli/deflate.h"
 #include "gzip_container.h"
 #include "zlib_container.h"
 
