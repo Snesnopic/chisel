@@ -11,7 +11,7 @@ namespace chisel_app {
         static const std::unordered_set<std::string> image = {
             "jpg", "jpeg", "jpe", "jif", "jfif", "jfi", "thm", "png", "apng", "gif", "webp", "jxl", "tif", "tiff", "tga",
             "targa", "icb", "vda", "vst", "bmp", "dib", "ico", "cur", "icns", "gft", "pnm", "ppm", "pgm", "pbm", "jp2",
-            "j2k", "j2c", "mng", "jng", "pcx", "dcx", "pcc", "ora", "svg", "psd", "psb"};
+            "j2k", "j2c", "mng", "jng", "pcx", "dcx", "pcc", "ora", "kra", "svg", "psd", "psb"};
         static const std::unordered_set<std::string> audio = {
             "mp3", "m4a", "m4b", "wav", "flac", "ogg", "oga", "opus", "aif", "aiff", "aifc", "ape", "wv", "wvc", "wvp",
             "dsf", "dff", "mpc", "mp+", "tta"};
@@ -25,7 +25,7 @@ namespace chisel_app {
             "ods", "odp", "odg", "odf", "odb", "epub", "fb2", "cbz", "cbt", "vcf", "xps", "oxps", "exe", "dll", "ocx",
             "scr", "cpl", "sys", "drv", "bpl", "icl", "rll", "vbx", "dwfx", "3mf", "kmz", "xlam", "lua", "luac", "stl",
             "eml", "emlx", "msg", "mht", "mhtml", "mbx", "html", "htm", "css", "md", "markdown", "vcard", "xlsb", "ppam",
-            "sldm", "thmx", "vsdx", "vsdm", "vssx", "vssm", "vstx", "vstm"};
+            "sldm", "thmx", "vsdx", "vsdm", "vssx", "vssm", "vstx", "vstm", "ggb"};
         static const std::unordered_set<std::string> archive = {
             "zip", "air", "bsz", "cdr", "csl", "gallery", "gallerycollection", "galleryitem", "grs", "ita", "itz", "nbk",
             "notebook", "oex", "osk", "pk3", "puz", "stz", "vlt", "wal", "wba", "wmz", "wsz", "xap", "xl", "xmz", "xsn",
