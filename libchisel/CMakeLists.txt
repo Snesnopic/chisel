@@ -226,11 +226,6 @@ target_include_directories(libchisel
         ${CMAKE_SOURCE_DIR}/third_party/lz4/lib
 )
 
-if(ENABLE_MATROSKA)
-    target_include_directories(libchisel PRIVATE ${libebml_SOURCE_DIR}
-            ${libmatroska_SOURCE_DIR}
-            ${libmatroska_SOURCE_DIR}/src)
-endif()
 if(ENABLE_OPTIVORBIS)
     target_link_libraries(libchisel PRIVATE chisel_optivorbis_bridge)
 endif()

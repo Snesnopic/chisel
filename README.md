@@ -376,7 +376,6 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[libogg](https://github.com/xiph/ogg)**: Ogg container support.
 - **[libjxl](https://github.com/libjxl/libjxl)**: JPEG XL support.
 - **[wavpack](https://github.com/dbry/WavPack)**: WavPack lossless audio compressor.
-- **[libebml](https://github.com/Matroska-Org/libebml)** & **[libmatroska](https://github.com/Matroska-Org/libmatroska)**: EBML and Matroska container handling.
 - **[mkclean](https://github.com/Matroska-Org/libmkclean)**: Matroska/WebM optimization tool.
 - **[qpdf](https://github.com/qpdf/qpdf)**: PDF transformation and optimization.
 - **[zstd](https://github.com/facebook/zstd)**: ZSTD compression.
@@ -385,7 +384,7 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[brotli](https://github.com/google/brotli)**: Generic-purpose lossless compression.
 - **[sqlite3](https://www.sqlite.org/)**: SQLite database engine.
 - **[OptiVorbis](https://github.com/OptiVorbis/OptiVorbis)**: Ogg Vorbis recompression (Rust-based).
-- **[gifsicle](https://github.com/kohler/gifsicle)** & **[flexigif](https://create.stephan-brumme.com/flexigif-lossless-gif-lzw-optimization/)**: GIF optimization.
+- **[optigif](https://github.com/Snesnopic/optigif)**: Lossless GIF optimization.
 - **[libmseed](https://github.com/EarthScope/libmseed)**: miniSEED data format library.
 - **[pugixml](https://github.com/zeux/pugixml)**: Light-weight, simple and fast XML parser.
 - **[yyjson](https://github.com/ibireme/yyjson)**: High-performance JSON library.

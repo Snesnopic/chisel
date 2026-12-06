@@ -23,7 +23,7 @@ endmacro()
 
 option(CHISEL_BUILD_CLI "Build the chisel command-line executable" ON)
 option(ENABLE_OPTIVORBIS "Enable rust optivorbis bridge" ON)
-option(ENABLE_MATROSKA "Enable LibEBML and LibMatroska integration" ON)
+option(ENABLE_MATROSKA "Enable MKV/MKA/WebM support through libmkclean" ON)
 option(CHISEL_TSAN "Build with ThreadSanitizer instead of the Debug build's ASan/UBSan (not MSVC)" OFF)
 if(WIN32)
     set(CHISEL_BUILD_GUI_DEFAULT ON)
