@@ -6,7 +6,38 @@
 #include "cli_parser.hpp"
 #include <thread>
 #include <algorithm>
+#include <charconv>
+#include <limits>
 #include <map>
+
+namespace {
+
+// an option that takes a value takes the next argument too, so "--report --dry-run" would swallow the flag
+CLI::Validator not_a_flag(const bool pattern) {
+    return {[pattern](const std::string& value) {
+        if (value.size() < 2 || value.front() != '-') return std::string();
+        if (pattern) {
+            return "'" + value + "' looks like an option, not a pattern; write [-]" + value.substr(1) +
+                   " for a pattern that starts with a dash";
+        }
+        return "'" + value + "' looks like an option, not a file name; write ./" + value +
+               " for a file with that name";
+    }, ""};
+}
+
+CLI::Validator thread_count() {
+    return {[](const std::string& value) {
+        unsigned long long count = 0;
+        const char* end = value.data() + value.size();
+        const auto [last, ec] = std::from_chars(value.data(), end, count);
+        if (ec != std::errc() || last != end || count == 0 || count > std::numeric_limits<unsigned>::max()) {
+            return "must be a whole number of threads, at least 1, not '" + value + "'";
+        }
+        return std::string();
+    }, "POSITIVE"};
+}
+
+} // namespace
 
 void setup_cli_parser(CLI::App& app, Settings& settings) {
     // setup standard help and version flags
@@ -45,7 +76,8 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
                    "For stdin, PATH is the output file; so it is for a single input file, unless\n"
                    "PATH is an existing directory. Otherwise PATH is a directory mirroring the\n"
                    "inputs' folder structure. Files that can't be improved are copied unchanged,\n"
-                   "unless --only-improved is given.");
+                   "unless --only-improved is given.")
+                   ->check(not_a_flag(false));
 
     app.add_flag("--only-improved", [&](const int count) {
         settings.options.copy_unchanged = (count == 0);
@@ -53,10 +85,12 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
 
     app.add_option("--report", settings.report_path,
                    "CSV report export filename.")
+                   ->check(not_a_flag(false))
                    ->take_last(); // if used multiple times, take the last one
 
     app.add_option("--trace", settings.trace_path,
                    "Write a timeline of every task (Chrome trace JSON, for Perfetto) to FILE.")
+                   ->check(not_a_flag(false))
                    ->take_last();
 
     app.add_option("--iterations", settings.options.iterations,
@@ -72,7 +106,7 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
     app.add_option("--threads", settings.num_threads,
                    "Threads to use for parallel encoding.")
                    ->default_val(settings.num_threads)
-                   ->check(CLI::PositiveNumber);
+                   ->check(thread_count());
 
     app.add_option("--log-level", settings.log_level,
                    "Log level: ALL, DEBUG, INFO, WARNING, ERROR, OFF.")
@@ -80,7 +114,8 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
                    ->check(CLI::IsMember({"ALL", "DEBUG", "INFO", "WARNING", "ERROR", "OFF"}, CLI::ignore_case));
 
     app.add_option("--log-file", settings.log_file,
-                   "Write logs to a specific file (default: no file logging).");
+                   "Write logs to a specific file (default: no file logging).")
+                   ->check(not_a_flag(false));
 
     // encoding mode option with a map transformer
     app.add_option("--mode", settings.encode_mode, "Encoding mode: 'pipe' (default) or 'parallel'.")
@@ -92,10 +127,12 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
             }, CLI::ignore_case));
 
     app.add_option("--include", settings.include_patterns,
-                   "Process only files matching regex PATTERN. (Can be used multiple times).");
+                   "Process only files matching regex PATTERN. (Can be used multiple times).")
+                   ->check(not_a_flag(true));
 
     app.add_option("--exclude", settings.exclude_patterns,
-                   "Do not process files matching regex PATTERN. (Can be used multiple times).");
+                   "Do not process files matching regex PATTERN. (Can be used multiple times).")
+                   ->check(not_a_flag(true));
 
     // --- Positional Arguments ---
     app.add_option("inputs", settings.inputs, "One or more files or directories (use '-' for stdin)")
