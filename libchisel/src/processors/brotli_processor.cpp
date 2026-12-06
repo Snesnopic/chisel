@@ -139,7 +139,7 @@ std::filesystem::path BrotliProcessor::finalize_extraction(const ExtractedConten
     std::ofstream out_file(output_path, std::ios::binary);
     if (!out_file) throw std::runtime_error("Can't open output file: " + output_path.string());
 
-    out_file.write(reinterpret_cast<const char*>(output_data.data()), output_data.size());
+    out_file.write(reinterpret_cast<const char*>(output_data.data()), static_cast<std::streamsize>(output_data.size()));
     out_file.close();
 
     if (out_file.fail()) {

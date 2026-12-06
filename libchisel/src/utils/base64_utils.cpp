@@ -13,60 +13,47 @@ namespace {
 } // namespace
 
 std::vector<uint8_t> Base64Utils::decode(const std::string_view encoded_string) {
-    int in_len = encoded_string.size();
-    int i = 0, j = 0, in_ = 0;
-    unsigned char char_array_4[4], char_array_3[3];
     std::vector<uint8_t> ret;
-
-    while (in_len-- && (encoded_string[in_] != '=') && is_base64(encoded_string[in_])) {
-        char_array_4[i++] = encoded_string[in_]; in_++;
-        if (i == 4) {
-            for (i = 0; i < 4; i++)
-                char_array_4[i] = b64_chars.find(char_array_4[i]);
-            char_array_3[0] = (char_array_4[0] << 2) + ((char_array_4[1] & 0x30) >> 4);
-            char_array_3[1] = ((char_array_4[1] & 0xf) << 4) + ((char_array_4[2] & 0x3c) >> 2);
-            char_array_3[2] = ((char_array_4[2] & 0x3) << 6) + char_array_4[3];
-            for (i = 0; (i < 3); i++) ret.push_back(char_array_3[i]);
-            i = 0;
+    ret.reserve(encoded_string.size() / 4 * 3);
+    uint32_t group = 0;
+    int count = 0;
+    for (const char c : encoded_string) {
+        if (c == '=' || !is_base64(static_cast<unsigned char>(c))) break;
+        group = group << 6 | static_cast<uint32_t>(b64_chars.find(c));
+        if (++count == 4) {
+            ret.push_back(static_cast<uint8_t>(group >> 16));
+            ret.push_back(static_cast<uint8_t>(group >> 8));
+            ret.push_back(static_cast<uint8_t>(group));
+            group = 0;
+            count = 0;
         }
     }
-    if (i) {
-        for (j = i; j < 4; j++) char_array_4[j] = 0;
-        for (j = 0; j < 4; j++) char_array_4[j] = b64_chars.find(char_array_4[j]);
-        char_array_3[0] = (char_array_4[0] << 2) + ((char_array_4[1] & 0x30) >> 4);
-        char_array_3[1] = ((char_array_4[1] & 0xf) << 4) + ((char_array_4[2] & 0x3c) >> 2);
-        char_array_3[2] = ((char_array_4[2] & 0x3) << 6) + char_array_4[3];
-        for (j = 0; (j < i - 1); j++) ret.push_back(char_array_3[j]);
+    // a final group of two or three characters carries one or two bytes; a lone character carries none
+    if (count > 1) {
+        group <<= 6 * (4 - count);
+        ret.push_back(static_cast<uint8_t>(group >> 16));
+        if (count == 3) ret.push_back(static_cast<uint8_t>(group >> 8));
     }
     return ret;
 }
 
 std::string Base64Utils::encode(const std::vector<uint8_t>& bytes_to_encode) {
     std::string ret;
-    int i = 0, j = 0;
-    unsigned char char_array_3[3], char_array_4[4];
-    std::size_t in_len = bytes_to_encode.size();
-    const uint8_t* buf = bytes_to_encode.data();
-
-    while (in_len--) {
-        char_array_3[i++] = *(buf++);
-        if (i == 3) {
-            char_array_4[0] = (char_array_3[0] & 0xfc) >> 2;
-            char_array_4[1] = ((char_array_3[0] & 0x03) << 4) + ((char_array_3[1] & 0xf0) >> 4);
-            char_array_4[2] = ((char_array_3[1] & 0x0f) << 2) + ((char_array_3[2] & 0xc0) >> 6);
-            char_array_4[3] = char_array_3[2] & 0x3f;
-            for (i = 0; (i < 4); i++) ret += b64_chars[char_array_4[i]];
-            i = 0;
-        }
+    ret.reserve((bytes_to_encode.size() + 2) / 3 * 4);
+    const std::size_t size = bytes_to_encode.size();
+    std::size_t i = 0;
+    for (; i + 3 <= size; i += 3) {
+        const uint32_t group = uint32_t{bytes_to_encode[i]} << 16 | uint32_t{bytes_to_encode[i + 1]} << 8 |
+                               uint32_t{bytes_to_encode[i + 2]};
+        for (int shift = 18; shift >= 0; shift -= 6) ret += b64_chars[group >> shift & 0x3f];
     }
-    if (i) {
-        for (j = i; j < 3; j++) char_array_3[j] = '\0';
-        char_array_4[0] = (char_array_3[0] & 0xfc) >> 2;
-        char_array_4[1] = ((char_array_3[0] & 0x03) << 4) + ((char_array_3[1] & 0xf0) >> 4);
-        char_array_4[2] = ((char_array_3[1] & 0x0f) << 2) + ((char_array_3[2] & 0xc0) >> 6);
-        char_array_4[3] = char_array_3[2] & 0x3f;
-        for (j = 0; (j < i + 1); j++) ret += b64_chars[char_array_4[j]];
-        while ((i++ < 3)) ret += '=';
+    if (const std::size_t left = size - i) {
+        uint32_t group = uint32_t{bytes_to_encode[i]} << 16;
+        if (left == 2) group |= uint32_t{bytes_to_encode[i + 1]} << 8;
+        ret += b64_chars[group >> 18 & 0x3f];
+        ret += b64_chars[group >> 12 & 0x3f];
+        ret += left == 2 ? b64_chars[group >> 6 & 0x3f] : '=';
+        ret += '=';
     }
     return ret;
 }

@@ -79,7 +79,7 @@ public:
      * extraction and re-assembly.
      */
     void recompress(const std::filesystem::path&,
-                    const std::filesystem::path&, const ProcessingOptions &options) override {
+                    const std::filesystem::path&, const ProcessingOptions &) override {
         // intentionally empty: PDF recompression is handled in finalize_extraction
     }
 

@@ -89,7 +89,7 @@ void SwfProcessor::recompress(const std::filesystem::path& input_path,
         write_le32(size_bytes, static_cast<uint32_t>(uncompressed_payload.size() + 8));
         out.write(reinterpret_cast<const char*>(size_bytes), 4);
 
-        out.write(reinterpret_cast<const char*>(compressed_payload.data()), compressed_payload.size());
+        out.write(reinterpret_cast<const char*>(compressed_payload.data()), static_cast<std::streamsize>(compressed_payload.size()));
         out.close();
         if (out.fail()) throw std::runtime_error("can't write " + output_path.string());
 

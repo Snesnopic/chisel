@@ -344,7 +344,7 @@ std::vector<std::pair<int, pugi::xml_node>> flatten(pugi::xml_document& doc) {
 } // namespace
 
 void XmlProcessor::recompress(const std::filesystem::path& input_path,
-                              const std::filesystem::path& output_path, const ProcessingOptions &options) {
+                              const std::filesystem::path& output_path, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input_path.filename().string(), get_name());
 
     const auto text = read_text(input_path);
@@ -385,7 +385,7 @@ std::optional<ExtractedContent> XmlProcessor::prepare_extraction(const std::file
     return content;
 }
 
-std::filesystem::path XmlProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions &options) {
+std::filesystem::path XmlProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "Entering finalize_extraction for " + content.original_path.filename().string(), get_name());
 
     const auto* assets = std::any_cast<std::vector<DataUriAsset>>(&content.extras);

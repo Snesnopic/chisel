@@ -45,7 +45,7 @@ struct ChiselObserver {
      * @brief Called when processing of a file begins.
      * @param path Path to the file.
      */
-    virtual void onFileStart(const std::filesystem::path& path) {}
+    virtual void onFileStart([[maybe_unused]] const std::filesystem::path& path) {}
 
     /**
      * @brief Called when processing of a file finishes.
@@ -54,26 +54,26 @@ struct ChiselObserver {
      * @param size_after New file size.
      * @param replaced True if the file was updated/replaced.
      */
-    virtual void onFileFinish(const std::filesystem::path& path,
-                              uintmax_t size_before,
-                              uintmax_t size_after,
-                              bool replaced) {}
+    virtual void onFileFinish([[maybe_unused]] const std::filesystem::path& path,
+                              [[maybe_unused]] uintmax_t size_before,
+                              [[maybe_unused]] uintmax_t size_after,
+                              [[maybe_unused]] bool replaced) {}
 
     /**
      * @brief Called when an error occurs during processing.
      * @param path Path to the file.
      * @param error Error message.
      */
-    virtual void onFileError(const std::filesystem::path& path,
-                             const std::string& error) {}
+    virtual void onFileError([[maybe_unused]] const std::filesystem::path& path,
+                             [[maybe_unused]] const std::string& error) {}
 
     /**
      * @brief Called when a file is left untouched without being processed.
      * @param path Path to the file.
      * @param reason Why, e.g. "Digitally signed", "Empty file" or "Unsupported format".
      */
-    virtual void onFileSkipped(const std::filesystem::path& path,
-                               const std::string& reason) {}
+    virtual void onFileSkipped([[maybe_unused]] const std::filesystem::path& path,
+                               [[maybe_unused]] const std::string& reason) {}
 
     /**
      * @brief Called to log a message.
@@ -81,7 +81,8 @@ struct ChiselObserver {
      * @param msg Log message.
      * @param tag Log tag.
      */
-    virtual void onLog(int level, const std::string& msg, const std::string& tag) {}
+    virtual void onLog([[maybe_unused]] int level, [[maybe_unused]] const std::string& msg,
+                       [[maybe_unused]] const std::string& tag) {}
 };
 
 /**

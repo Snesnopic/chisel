@@ -395,7 +395,7 @@ namespace chisel {
 
         // output row buffer sized for the canvas, the largest any frame region can be
         const png_size_t out_channels = png_get_channels(wr.png, wr.info);
-        std::vector<unsigned char> out_rowbuf(static_cast<std::size_t>(width) * out_channels * (out_bit_depth / 8));
+        std::vector<unsigned char> out_rowbuf(static_cast<std::size_t>(width) * static_cast<std::size_t>(out_channels) * static_cast<std::size_t>(out_bit_depth / 8));
         png_bytep out_row = out_rowbuf.data();
 
         for (const auto& frame : decoded.frames) {
@@ -467,7 +467,7 @@ namespace chisel {
     }
 
 
-    std::string PngProcessor::get_raw_checksum(const std::filesystem::path &file_path) const {
+    std::string PngProcessor::get_raw_checksum(const std::filesystem::path &) const {
         // TODO: implement checksum of raw pixel data if needed
         return "";
     }

@@ -207,7 +207,7 @@ void ApeProcessor::recompress(const std::filesystem::path& input,
         if (blocks_retrieved <= 0) break;
 
         const std::size_t bytes_to_add = static_cast<std::size_t>(blocks_retrieved) * static_cast<std::size_t>(block_align);
-        const int add_rc = pCompress->AddData(block.data(), static_cast<APE::int64>(bytes_to_add));
+        const auto add_rc = pCompress->AddData(block.data(), static_cast<APE::int64>(bytes_to_add));
         if (add_rc != 0) {
             pCompress->Finish(nullptr, 0, 0);
             APE_SAFE_DELETE(pCompress)
@@ -247,7 +247,7 @@ std::optional<ExtractedContent> ApeProcessor::prepare_extraction(const std::file
     return AudioMetadataUtil::prepareCoverExtraction(input_path, "ape-processor", get_name());
 }
 
-std::filesystem::path ApeProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path ApeProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 
@@ -298,7 +298,7 @@ std::vector<int32_t> decode_ape_pcm(const std::filesystem::path& file,
     constexpr int block_frames_request = 16384;
 
     std::vector<int32_t> pcm;
-    std::vector<uint8_t> block(static_cast<std::size_t>(block_frames_request) * block_align);
+    std::vector<uint8_t> block(static_cast<std::size_t>(block_frames_request) * static_cast<std::size_t>(block_align));
 
     int64_t frames_processed = 0;
     while (frames_processed < total_blocks) {
@@ -310,7 +310,7 @@ std::vector<int32_t> decode_ape_pcm(const std::filesystem::path& file,
         }
         if (blocks_retrieved <= 0) break;
 
-        const std::size_t bytes_to_copy = static_cast<std::size_t>(blocks_retrieved) * block_align;
+        const std::size_t bytes_to_copy = static_cast<std::size_t>(blocks_retrieved) * static_cast<std::size_t>(block_align);
         const auto* src16 = reinterpret_cast<const int16_t*>(block.data());
         const auto* src32 = reinterpret_cast<const int32_t*>(block.data());
 

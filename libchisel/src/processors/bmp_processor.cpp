@@ -176,7 +176,8 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     }
 
     // Basic Setup
-    bmpwrite_set_dimensions(out.h, width, height, channels, bits);
+    bmpwrite_set_dimensions(out.h, static_cast<unsigned>(width), static_cast<unsigned>(height),
+                            static_cast<unsigned>(channels), static_cast<unsigned>(bits));
 
     // 64-bit Handling
     if (is_64bit) {

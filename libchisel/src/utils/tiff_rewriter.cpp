@@ -657,7 +657,7 @@ private:
     const std::set<uint16_t>& drop_;
 };
 
-std::string parse_file(const fs::path& path, Input& in, Tiff& t) {
+std::string parse_file(Input& in, Tiff& t) {
     if (!in.ok()) return "can't be read";
     return Parser(in, t).parse();
 }
@@ -721,8 +721,8 @@ std::string compare_stored(Input& ia, const Ifd& a, Input& ib, const Ifd& b, con
 std::string compare(const fs::path& pa, const fs::path& pb, const bool with_tags, const std::set<uint16_t>& ignore) {
     Input ia(pa), ib(pb);
     Tiff ta, tb;
-    if (auto err = parse_file(pa, ia, ta); !err.empty()) return "the original " + err;
-    if (auto err = parse_file(pb, ib, tb); !err.empty()) return "the rewritten file " + err;
+    if (auto err = parse_file(ia, ta); !err.empty()) return "the original " + err;
+    if (auto err = parse_file(ib, tb); !err.empty()) return "the rewritten file " + err;
     if (ta.order.big != tb.order.big || ta.big != tb.big) return "different byte order or layout";
     if (ta.chain.size() != tb.chain.size()) return std::to_string(ta.chain.size()) + " IFDs became " + std::to_string(tb.chain.size());
 
@@ -762,7 +762,7 @@ TiffRewriteResult rewrite_tiff(const fs::path& input, const fs::path& output, co
     TiffRewriteResult result;
     Input in(input);
     Tiff t;
-    if (auto err = parse_file(input, in, t); !err.empty()) {
+    if (auto err = parse_file(in, t); !err.empty()) {
         result.reason = err;
         return result;
     }

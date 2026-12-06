@@ -69,8 +69,8 @@ std::optional<PnmImage> decode_ascii_or_bitmap_pnm(const std::filesystem::path& 
     img.height = pnm_read_uint(is);
     if (img.width <= 0 || img.height <= 0) throw std::runtime_error("PnmProcessor: invalid dimensions");
 
-    const size_t pixel_count = static_cast<size_t>(img.width) * img.height;
-    img.pixels.resize(pixel_count * img.channels);
+    const size_t pixel_count = static_cast<size_t>(img.width) * static_cast<size_t>(img.height);
+    img.pixels.resize(pixel_count * static_cast<size_t>(img.channels));
 
     if (digit == '1') {
         // ASCII bitmap: whitespace-separated 0/1 tokens, 0=white(255) 1=black(0)
@@ -82,13 +82,13 @@ std::optional<PnmImage> decode_ascii_or_bitmap_pnm(const std::filesystem::path& 
         // binary bitmap: no maxval field, packed bits MSB-first, each row byte-padded
         pnm_skip_ws_and_comments(is);
         const int row_bytes = (img.width + 7) / 8;
-        std::vector<uint8_t> row(row_bytes);
+        std::vector<uint8_t> row(static_cast<size_t>(row_bytes));
         for (int y = 0; y < img.height; ++y) {
             is.read(reinterpret_cast<char*>(row.data()), row_bytes);
             if (!is) throw std::runtime_error("PnmProcessor: truncated P4 data");
             for (int x = 0; x < img.width; ++x) {
-                const int bit = (row[x / 8] >> (7 - (x % 8))) & 1;
-                img.pixels[static_cast<size_t>(y) * img.width + x] = bit ? 0 : 255;
+                const int bit = (row[static_cast<size_t>(x / 8)] >> (7 - (x % 8))) & 1;
+                img.pixels[static_cast<size_t>(y) * static_cast<size_t>(img.width) + static_cast<size_t>(x)] = bit ? 0 : 255;
             }
         }
     } else {
@@ -108,7 +108,7 @@ std::optional<PnmImage> decode_ascii_or_bitmap_pnm(const std::filesystem::path& 
 } // namespace
 
 void PnmProcessor::recompress(const std::filesystem::path& input,
-                              const std::filesystem::path& output, const ProcessingOptions &options) {
+                              const std::filesystem::path& output, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
 
     int width, height, channels, desired_channels;
@@ -157,7 +157,7 @@ void PnmProcessor::recompress(const std::filesystem::path& input,
     }
 
     // write raw binary data
-    const size_t data_size = static_cast<std::size_t>(width) * height * desired_channels;
+    const size_t data_size = static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * static_cast<std::size_t>(desired_channels);
     if (fwrite(data, 1, data_size, f_out) != data_size) {
         if (owned_pixels.empty()) stbi_image_free(data);
         fclose(f_out);
@@ -184,7 +184,7 @@ bool PnmProcessor::raw_equal(const std::filesystem::path& a,
             unsigned char* d = stbi_load_from_file(f, &w, &h, &c, 0);
             fclose(f);
             if (d) {
-                std::vector<uint8_t> out(d, d + static_cast<size_t>(w) * h * c);
+                std::vector<uint8_t> out(d, d + static_cast<size_t>(w) * static_cast<size_t>(h) * static_cast<size_t>(c));
                 stbi_image_free(d);
                 return out;
             }

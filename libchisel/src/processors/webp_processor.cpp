@@ -341,7 +341,7 @@ bool decode_webp_rgba8(const std::filesystem::path& path,
         return false;
     }
 
-    buffer.resize(static_cast<std::size_t>(width) * height * 4);
+    buffer.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4);
     const uint8_t* result = WebPDecodeRGBAInto(input_data.data(),
                                          input_data.size(),
                                          buffer.data(),

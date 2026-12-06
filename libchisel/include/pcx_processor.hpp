@@ -50,7 +50,7 @@ public:
     void recompress(const std::filesystem::path& input,
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
 
-    std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override { return std::nullopt; }
+    std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path&) override { return std::nullopt; }
 
     std::filesystem::path finalize_extraction(const ExtractedContent&, const ProcessingOptions &) override { return {}; }
 

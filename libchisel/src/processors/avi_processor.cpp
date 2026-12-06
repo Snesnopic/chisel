@@ -261,7 +261,7 @@ bool movi_bytes_equal(const fs::path& a, const fs::path& b) {
         fa.read(bufa.data(), chunk);
         fb.read(bufb.data(), chunk);
         if (!fa || !fb) return false;
-        if (std::memcmp(bufa.data(), bufb.data(), chunk) != 0) return false;
+        if (std::memcmp(bufa.data(), bufb.data(), static_cast<size_t>(chunk)) != 0) return false;
         left -= static_cast<uint64_t>(chunk);
     }
     return true;

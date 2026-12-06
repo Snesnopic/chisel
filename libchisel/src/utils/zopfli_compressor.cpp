@@ -5,6 +5,8 @@
 #include "../../include/zopfli_compressor.hpp"
 #include "../../include/thread_pool.hpp"
 #include "zopfli.h"
+#include <algorithm>
+#include <climits>
 #include <cstdlib>
 // zlib has a deflate.h of its own on the include path
 #include "zopfli/deflate.h"
@@ -22,7 +24,7 @@ namespace chisel {
         ZopfliInitOptions(&opts);
 
         // Set iterations (default 15 if == 0 passed)
-        opts.numiterations = (iterations != 0) ? iterations : 15;
+        opts.numiterations = iterations != 0 ? static_cast<int>(std::min(iterations, static_cast<unsigned>(INT_MAX))) : 15;
 
         // Default blocksplitting behavior
         opts.blocksplitting = 1;

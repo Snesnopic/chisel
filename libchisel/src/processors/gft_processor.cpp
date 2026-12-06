@@ -20,7 +20,7 @@ std::optional<ExtractedContent> GftProcessor::prepare_extraction(const std::file
     if (data.size() < 0x14) return std::nullopt;
 
     const uint8_t magic[] = { 0x54, 0x47, 0x46, 0x00, 0x00, 0x00, 0x00, 0x00 };
-    for (int i = 0; i < 8; i++) {
+    for (size_t i = 0; i < 8; i++) {
         if (data[i] != magic[i]) return std::nullopt;
     }
 
@@ -69,8 +69,8 @@ std::filesystem::path GftProcessor::finalize_extraction(const ExtractedContent& 
     std::ofstream out_file(output_path, std::ios::binary);
     if (!out_file) throw std::runtime_error("cannot open output gft file");
 
-    out_file.write(reinterpret_cast<const char*>(orig_data.data()), header_size);
-    out_file.write(reinterpret_cast<const char*>(opt_payload.data()), opt_payload.size());
+    out_file.write(reinterpret_cast<const char*>(orig_data.data()), static_cast<std::streamsize>(header_size));
+    out_file.write(reinterpret_cast<const char*>(opt_payload.data()), static_cast<std::streamsize>(opt_payload.size()));
     out_file.close();
 
     cleanup_temp_dir(content.temp_dir, get_name());

@@ -82,7 +82,7 @@ namespace chisel {
         std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
         // --- integrity check ---
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override { return ""; }
+        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path&) const override { return ""; }
 
         /**
          * @brief Compares two MP3 files by decoding them to raw PCM (via

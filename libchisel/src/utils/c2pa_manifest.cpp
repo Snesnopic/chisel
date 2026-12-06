@@ -167,8 +167,8 @@ bool id3_has_manifest(const fs::path& path) {
         return false;
     }
     // the manifest store is a GEOB frame typed by its mime, inside the tag that follows the header
-    const std::uint64_t tag_size = static_cast<std::uint64_t>(head[6] & 0x7F) << 21 | (head[7] & 0x7F) << 14 |
-                                   (head[8] & 0x7F) << 7 | (head[9] & 0x7F);
+    const std::uint64_t tag_size = static_cast<std::uint64_t>(head[6] & 0x7F) << 21 | static_cast<std::uint64_t>(head[7] & 0x7F) << 14 |
+                                   static_cast<std::uint64_t>(head[8] & 0x7F) << 7 | static_cast<std::uint64_t>(head[9] & 0x7F);
     return file_contains(path, {"application/c2pa", "application/x-c2pa-manifest-store"}, head.size() + tag_size);
 }
 

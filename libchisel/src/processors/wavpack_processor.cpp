@@ -88,7 +88,7 @@ void WavPackProcessor::recompress(const std::filesystem::path& input,
     config.xmode            = 6;
     config.flags &= ~CONFIG_HYBRID_FLAG;             // force lossless
 
-    if (!WavpackSetConfiguration(ctx_out, &config, -1)) {
+    if (!WavpackSetConfiguration(ctx_out, &config, static_cast<uint32_t>(-1))) {
         WavpackCloseFile(ctx_out);
         std::fclose(out);
         WavpackCloseFile(ctx_in);
@@ -108,7 +108,7 @@ void WavPackProcessor::recompress(const std::filesystem::path& input,
 
     uint32_t samples = 0;
     while ((samples = WavpackUnpackSamples(ctx_in, buffer.data(), block_size)) > 0) {
-        if (!WavpackPackSamples(ctx_out, buffer.data(), static_cast<int32_t>(samples))) {
+        if (!WavpackPackSamples(ctx_out, buffer.data(), samples)) {
             WavpackCloseFile(ctx_out);
             std::fclose(out);
             WavpackCloseFile(ctx_in);
@@ -168,7 +168,7 @@ std::optional<ExtractedContent> WavPackProcessor::prepare_extraction(const std::
     return AudioMetadataUtil::prepareCoverExtraction(input_path, "wavpack-processor", get_name());
 }
 
-std::filesystem::path WavPackProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path WavPackProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 
@@ -211,7 +211,7 @@ std::vector<int32_t> decode_wavpack_pcm(const std::filesystem::path& file,
 
     uint32_t samples = 0;
     while ((samples = WavpackUnpackSamples(ctx, buffer.data(), block_size)) > 0) {
-        pcm.insert(pcm.end(), buffer.begin(), buffer.begin() + samples * num_channels);
+        pcm.insert(pcm.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(samples) * num_channels);
     }
 
     WavpackCloseFile(ctx);

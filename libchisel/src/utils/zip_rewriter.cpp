@@ -878,7 +878,7 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
         out.write(reinterpret_cast<const char*>(rec.data()), static_cast<std::streamsize>(rec.size()));
     }
 
-    const std::uint64_t new_cd_size = out.tellp() - static_cast<std::streamoff>(new_cd_at);
+    const auto new_cd_size = static_cast<std::uint64_t>(out.tellp() - static_cast<std::streamoff>(new_cd_at));
     // the zip64 end records and the end record, with the directory's new place and size
     std::vector<std::uint8_t> tail(m.archive_end - (m.cd_at + m.cd_size));
     if (!read_at(in, m.cd_at + m.cd_size, tail.data(), tail.size())) return false;

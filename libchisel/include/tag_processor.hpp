@@ -110,7 +110,7 @@ namespace chisel {
          * dispatch does, per processor_executor.cpp), so this and the inherited
          * default raw_equal() are unreachable
          */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override { return ""; }
+        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path&) const override { return ""; }
 
         /**
          * @brief True when a WAV file carries a C2PA manifest (C2PA chunk).

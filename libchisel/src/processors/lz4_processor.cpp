@@ -48,7 +48,7 @@ static std::optional<std::vector<uint8_t>> decode_lz4(const std::vector<uint8_t>
         }
         
         if (dstSize > 0) {
-            decompressed.insert(decompressed.end(), dstBuf.begin(), dstBuf.begin() + dstSize);
+            decompressed.insert(decompressed.end(), dstBuf.begin(), dstBuf.begin() + static_cast<std::ptrdiff_t>(dstSize));
         }
         srcPtr += srcRemaining;
 
@@ -135,7 +135,7 @@ std::filesystem::path Lz4Processor::finalize_extraction(const ExtractedContent& 
     std::ofstream out_file(output_path, std::ios::binary);
     if (!out_file) throw std::runtime_error("CANNOT OPEN OUTPUT FILE: " + output_path.string());
 
-    out_file.write(reinterpret_cast<const char*>(compressed.data()), compressed.size());
+    out_file.write(reinterpret_cast<const char*>(compressed.data()), static_cast<std::streamsize>(compressed.size()));
     out_file.close();
 
     if (out_file.fail()) {

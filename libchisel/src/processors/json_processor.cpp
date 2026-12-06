@@ -14,7 +14,7 @@ namespace chisel {
 
 void JsonProcessor::recompress(const std::filesystem::path& input_path,
                                const std::filesystem::path& output_path,
-                               const ProcessingOptions &options) {
+                               const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input_path.string(), get_name());
 
     // read the input file

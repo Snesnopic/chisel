@@ -135,7 +135,7 @@ void write_markers(const j_decompress_ptr srcinfo, const j_compress_ptr dstinfo,
     // a segment repeating the previous one of its kind adds nothing
     std::array<const MarkerData*, 17> last{};
     for (const auto& m : markers) {
-        const MarkerData*& previous = last[m.marker == JPEG_COM ? 16 : m.marker - JPEG_APP0];
+        const MarkerData*& previous = last[static_cast<std::size_t>(m.marker == JPEG_COM ? 16 : m.marker - JPEG_APP0)];
         if (previous && previous->data == m.data) continue;
         previous = &m;
         jpeg_write_marker(dstinfo, m.marker, m.data.data(), static_cast<unsigned int>(m.data.size()));

@@ -53,8 +53,8 @@ public:
     [[nodiscard]] bool can_recompress() const noexcept override { return false; }
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
-    void recompress(const std::filesystem::path& input_path,
-                    const std::filesystem::path& output_path, const ProcessingOptions &options) override {}
+    void recompress(const std::filesystem::path&,
+                    const std::filesystem::path&, const ProcessingOptions &) override {}
 
     std::optional<ExtractedContent> prepare_extraction(
         const std::filesystem::path& input_path) override;

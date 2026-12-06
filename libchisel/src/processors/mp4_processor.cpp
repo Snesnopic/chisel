@@ -176,13 +176,13 @@ private:
         for (const auto& child : children) {
             if (child.fourcc == "minf") {
                 ancestors.push_back(child);
-                scan_minf(in, child, ancestors);
+                scan_minf(in, child);
                 ancestors.pop_back();
             }
         }
     }
 
-    void scan_minf(std::ifstream& in, const Box& minf, std::vector<Box>& ancestors) {
+    void scan_minf(std::ifstream& in, const Box& minf) {
         const auto children = parse_boxes(in, minf.payload_start(), minf.payload_start() + minf.payload_size());
         for (const auto& child : children) {
             if (child.fourcc == "stbl") {
@@ -243,7 +243,7 @@ void apply_patches(const fs::path& output, const Mp4CleanupPlan& plan) {
     for (const auto& stco : plan.stco_list) {
         const int width = stco.is64 ? 8 : 4;
         for (uint32_t i = 0; i < stco.entry_count; ++i) {
-            const uint64_t entry_pos = stco.entries_pos + static_cast<uint64_t>(i) * width;
+            const uint64_t entry_pos = stco.entries_pos + static_cast<uint64_t>(i) * static_cast<uint64_t>(width);
             out.seekg(static_cast<std::streamoff>(SparseRewriteUtil::shift(plan.removed_ranges, entry_pos)));
             uint8_t buf[8];
             out.read(reinterpret_cast<char*>(buf), width);
@@ -394,7 +394,7 @@ std::optional<ExtractedContent> Mp4Processor::prepare_extraction(const fs::path&
     return AudioMetadataUtil::prepareCoverExtraction(input_path, "mp4-processor", get_name());
 }
 
-fs::path Mp4Processor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+fs::path Mp4Processor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 

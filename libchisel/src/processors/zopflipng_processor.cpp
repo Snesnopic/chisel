@@ -9,7 +9,9 @@
 #include "zopflipng_lib.h"
 #include "lodepng/lodepng.h"
 #include "zlib_container.h"
+#include <algorithm>
 #include <array>
+#include <climits>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -180,8 +182,8 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
         opts.lossy_transparent = false;
         opts.lossy_8bit = false;
         opts.use_zopfli = true;
-        opts.num_iterations = options.iterations;
-        opts.num_iterations_large = options.iterations_large;
+        opts.num_iterations = static_cast<int>(std::min<std::size_t>(options.iterations, INT_MAX));
+        opts.num_iterations_large = static_cast<int>(std::min<std::size_t>(options.iterations_large, INT_MAX));
         apply_filter_strategy_search(options, opts);
 
         // chunks such as bKGD or sBIT are written in terms of the source's color type, and a container may declare it

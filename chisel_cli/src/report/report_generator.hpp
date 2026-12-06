@@ -37,13 +37,6 @@ struct ContainerResult {
     std::string inside;
 };
 
-void print_console_report(const std::vector<Result>& results,
-                          const std::vector<ContainerResult>& container_results,
-                          unsigned num_threads,
-                          double total_seconds,
-                          chisel::EncodeMode mode
-                          );
-
 void export_csv_report(const std::vector<Result>& results,
                        const std::vector<ContainerResult>& container_results,
                        const std::filesystem::path& output_path,

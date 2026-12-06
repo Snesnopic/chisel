@@ -319,7 +319,7 @@ std::filesystem::path IcoProcessor::finalize_extraction(const ExtractedContent& 
     std::ofstream out_file(output_path, std::ios::binary);
     if (!out_file) throw std::runtime_error("CANNOT OPEN OUTPUT FILE: " + output_path.string());
 
-    out_file.write(reinterpret_cast<const char*>(new_ico.data()), new_ico.size());
+    out_file.write(reinterpret_cast<const char*>(new_ico.data()), static_cast<std::streamsize>(new_ico.size()));
     out_file.close();
 
     if (out_file.fail()) {

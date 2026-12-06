@@ -75,7 +75,7 @@ namespace chisel {
          * @brief BMP is not a container format.
          * @return Empty path.
          */
-        std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &options) override { return {}; }
+        std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &) override { return {}; }
 
         // --- integrity check ---
 

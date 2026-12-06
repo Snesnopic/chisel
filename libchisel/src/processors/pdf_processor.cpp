@@ -1262,7 +1262,8 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
                     std::ifstream ifs(info.file, std::ios::binary | std::ios::ate);
                     if (!ifs) continue;
                     auto sz = ifs.tellg(); ifs.seekg(0);
-                    job.data.resize(sz);
+                    if (sz < 0) continue;
+                    job.data.resize(static_cast<std::size_t>(sz));
                     ifs.read(reinterpret_cast<char*>(job.data.data()), sz);
                     job.kind = unfiltered ? StreamJob::Kind::Unfiltered : StreamJob::Kind::Optimized;
                     job.deflate = is_flate;

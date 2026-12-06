@@ -162,7 +162,7 @@ std::optional<LayerInfo> parse_layer_info(const View d, const std::size_t start,
     info.start = start;
     info.end = end;
     const auto count = static_cast<int16_t>(read_be(d, start, 2));
-    const std::size_t layers = count < 0 ? -static_cast<int32_t>(count) : count;
+    const auto layers = static_cast<std::size_t>(count < 0 ? -static_cast<int32_t>(count) : static_cast<int32_t>(count));
     const unsigned channel_length = length_size(big);
     std::size_t p = start + 2;
     for (std::size_t i = 0; i < layers; ++i) {
@@ -693,7 +693,7 @@ std::size_t hash_of(const View d, const std::size_t at, const uint64_t size) {
 } // namespace psd_format
 
 void PsdProcessor::recompress(const std::filesystem::path& input_path, const std::filesystem::path& output_path,
-                              const ProcessingOptions& options) {
+                              const ProcessingOptions&) {
     using namespace psd_format;
     Logger::log(LogLevel::Debug, "Entering recompress for " + input_path.filename().string(), get_name());
 
@@ -737,7 +737,7 @@ std::optional<ExtractedContent> PsdProcessor::prepare_extraction(const std::file
     return content;
 }
 
-std::filesystem::path PsdProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) {
+std::filesystem::path PsdProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions&) {
     using namespace psd_format;
     Logger::log(LogLevel::Debug, "Entering finalize_extraction for " + content.original_path.filename().string(), get_name());
 

@@ -27,7 +27,7 @@ void OptigifProcessor::recompress(const std::filesystem::path& input,
     // optigif's own threads would come on top of the pool's: on a pool worker its frames and searches share the pool
     opts.search.threads = 1;
     if (ThreadPool* pool = ThreadPool::current()) {
-        opts.search.threads = pool->size();
+        opts.search.threads = static_cast<unsigned>(pool->size());
         opts.search.parallel_for = [pool](const std::size_t n, const std::function<void(std::size_t)>& body) {
             pool->parallel_for(n, body);
         };
@@ -54,8 +54,8 @@ static std::vector<unsigned char> read_file_to_buffer_optigif(const std::filesys
         fclose(f);
         return {};
     }
-    std::vector<unsigned char> buf(size);
-    const std::size_t read_count = fread(buf.data(), 1, size, f);
+    std::vector<unsigned char> buf(static_cast<std::size_t>(size));
+    const std::size_t read_count = fread(buf.data(), 1, buf.size(), f);
     fclose(f);
 
     if (std::cmp_not_equal(read_count, size)) {

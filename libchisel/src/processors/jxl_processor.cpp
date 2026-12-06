@@ -294,7 +294,7 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
     JxlEncoderStatus enc_status;
     while ((enc_status = JxlEncoderProcessOutput(enc, &next_out, &avail_out))
            == JXL_ENC_NEED_MORE_OUTPUT) {
-        std::size_t offset = next_out - out_buf.data();
+        std::size_t offset = static_cast<std::size_t>(next_out - out_buf.data());
         out_buf.resize(out_buf.size() * 2);
         next_out = out_buf.data() + offset;
         avail_out = out_buf.size() - offset;
@@ -304,7 +304,7 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
         if (pool && pool->stop_requested()) throw Interrupted{};
         throw std::runtime_error("JxlProcessor: encode failed");
     }
-    std::size_t out_size = next_out - out_buf.data();
+    std::size_t out_size = static_cast<std::size_t>(next_out - out_buf.data());
     out_buf.resize(out_size);
     if (!chisel::write_file(output, out_buf)) {
         JxlEncoderDestroy(enc);

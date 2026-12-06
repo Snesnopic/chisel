@@ -86,7 +86,7 @@ namespace chisel {
     }
 
     uint32_t align4(const uint32_t v) {
-        return (v + 3) & ~3;
+        return (v + 3) & ~3u;
     }
 
     // format zero-padded index for sorting
@@ -283,8 +283,9 @@ namespace chisel {
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         if (!file) throw std::runtime_error("cannot open file: " + path.string());
         const auto size = file.tellg();
+        if (size < 0) throw std::runtime_error("cannot read the size of " + path.string());
         file.seekg(0, std::ios::beg);
-        std::vector<uint8_t> buffer(size);
+        std::vector<uint8_t> buffer(static_cast<std::size_t>(size));
         if (!file.read(reinterpret_cast<char*>(buffer.data()), size)) {
             throw std::runtime_error("error reading file: " + path.string());
         }

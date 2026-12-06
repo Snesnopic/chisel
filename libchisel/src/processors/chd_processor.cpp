@@ -106,7 +106,7 @@ class BitWriter {
 public:
     void put(const uint64_t v, const int bits) {
         for (int i = bits - 1; i >= 0; --i) {
-            acc_ = static_cast<uint8_t>(acc_ << 1 | ((v >> i) & 1));
+            acc_ = static_cast<uint8_t>(acc_ << 1 | static_cast<uint8_t>((v >> i) & 1u));
             if (++n_ == 8) { out.push_back(acc_); acc_ = 0; n_ = 0; }
         }
     }
@@ -126,32 +126,33 @@ int huffman_build(const uint32_t* histo, const int n, const uint32_t total, cons
     struct Node { int parent; uint32_t weight, symbol; };
     std::vector<Node> nodes(static_cast<size_t>(n) * 2, Node{-1, 0, 0});
     std::vector<int> list;
+    auto node = [&nodes](const int i) -> Node& { return nodes[static_cast<size_t>(i)]; };
     for (int c = 0; c < n; ++c) {
         if (!histo[c]) continue;
         const auto w = static_cast<uint32_t>(static_cast<uint64_t>(histo[c]) * weight / total);
-        nodes[c] = {-1, w ? w : 1, static_cast<uint32_t>(c)};
+        node(c) = {-1, w ? w : 1, static_cast<uint32_t>(c)};
         list.push_back(c);
     }
     std::sort(list.begin(), list.end(), [&](const int a, const int b) {
-        return nodes[a].weight != nodes[b].weight ? nodes[a].weight > nodes[b].weight : nodes[a].symbol < nodes[b].symbol;
+        return node(a).weight != node(b).weight ? node(a).weight > node(b).weight : node(a).symbol < node(b).symbol;
     });
     int next = n;
     while (list.size() > 1) {
         const int n1 = list.back(); list.pop_back();
         const int n0 = list.back(); list.pop_back();
         const int nn = next++;
-        nodes[nn] = {-1, nodes[n0].weight + nodes[n1].weight, 0};
-        nodes[n0].parent = nodes[n1].parent = nn;
+        node(nn) = {-1, node(n0).weight + node(n1).weight, 0};
+        node(n0).parent = node(n1).parent = nn;
         size_t at = 0;
-        while (at < list.size() && nodes[nn].weight <= nodes[list[at]].weight) ++at;
+        while (at < list.size() && node(nn).weight <= node(list[at]).weight) ++at;
         list.insert(list.begin() + static_cast<std::ptrdiff_t>(at), nn);
     }
     int maxbits = 0;
     for (int c = 0; c < n; ++c) {
         len[c] = 0;
-        if (!nodes[c].weight) continue;
+        if (!node(c).weight) continue;
         int d = 0;
-        for (int k = c; nodes[k].parent >= 0; k = nodes[k].parent) ++d;
+        for (int k = c; node(k).parent >= 0; k = node(k).parent) ++d;
         len[c] = static_cast<uint8_t>(d ? d : 1);
         maxbits = std::max(maxbits, static_cast<int>(len[c]));
     }
@@ -747,11 +748,11 @@ struct Layout {
         if (n > UINT32_MAX) throw Damaged("bad logical size");
         hunks = static_cast<uint32_t>(n);
         slot.fill(-1);
-        for (int k = 0; k < 4; ++k) {
+        for (size_t k = 0; k < 4; ++k) {
             kind[k] = kOther;
             const std::string_view tag(reinterpret_cast<const char*>(h + 16 + 4 * k), 4);
-            for (int j = 0; j < 7; ++j)
-                if (tag == kTags[j]) { kind[k] = j; slot[j] = k; }
+            for (size_t j = 0; j < 7; ++j)
+                if (tag == kTags[j]) { kind[k] = static_cast<int>(j); slot[j] = static_cast<int>(k); }
         }
         cd = slot[kCdlz] >= 0 || slot[kCdzl] >= 0 || slot[kCdfl] >= 0;
         if (cd && hunkbytes % kFrameSize) throw Damaged("cd hunk size not a whole number of frames");
@@ -1092,7 +1093,7 @@ void ChdProcessor::recompress(const fs::path& input_path, const fs::path& output
                     const uint32_t i = first + k;
                     if (map.type[i] > kTypeNone) { newoff[i] = map.offset[i]; continue; }
                     const bytes& data = results[k].data.empty() ? stored[k] : results[k].data;
-                    if (!results[k].data.empty()) newtype[i] = static_cast<uint8_t>(l.slot[results[k].kind]);
+                    if (!results[k].data.empty()) newtype[i] = static_cast<uint8_t>(l.slot[static_cast<size_t>(results[k].kind)]);
                     newlen[i] = static_cast<uint32_t>(data.size());
                     newoff[i] = cur;
                     cur += data.size();

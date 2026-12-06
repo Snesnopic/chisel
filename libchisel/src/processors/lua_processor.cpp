@@ -112,7 +112,7 @@ public:
     uint64_t read_u64() {
         if (pos_ + 8 > buf_.size()) throw std::runtime_error("LuaProcessor: unexpected end of file");
         uint64_t v = 0;
-        for (int i = 0; i < 8; ++i)
+        for (size_t i = 0; i < 8; ++i)
             v |= (static_cast<uint64_t>(buf_[pos_+i]) << (8*i));
         pos_ += 8;
         return v;

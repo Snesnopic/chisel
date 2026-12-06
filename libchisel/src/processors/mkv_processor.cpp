@@ -25,7 +25,7 @@ extern "C" int mkclean_optimize_ex(int argc, char* argv[], char* messages, size_
 namespace chisel {
 
 void MkvProcessor::recompress(const std::filesystem::path& input,
-                              const std::filesystem::path& output, const ProcessingOptions &options) {
+                              const std::filesystem::path& output, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "entering recompress for " + input.string(), get_name());
 #ifdef HAVE_MATROSKA
     std::vector<std::string> args;
@@ -134,7 +134,7 @@ std::optional<ExtractedContent> MkvProcessor::prepare_extraction(const std::file
     return content;
 }
 
-std::filesystem::path MkvProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path MkvProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "entering finalize_extraction for " + content.original_path.string(), get_name());
 
     const auto* state_ptr = std::any_cast<AudioExtractionState>(&content.extras);
@@ -180,7 +180,7 @@ std::filesystem::path MkvProcessor::finalize_extraction(const ExtractedContent &
     return final_temp_path;
 }
 
-std::string MkvProcessor::get_raw_checksum(const std::filesystem::path& file_path) const {
+std::string MkvProcessor::get_raw_checksum(const std::filesystem::path&) const {
     return "";
 }
 

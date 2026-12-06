@@ -87,7 +87,7 @@ std::optional<std::pair<std::uintmax_t, std::filesystem::file_time_type>> stamp_
 } // namespace
 
 void SqliteProcessor::recompress(const std::filesystem::path& input,
-                                 const std::filesystem::path& output, const ProcessingOptions &options) {
+                                 const std::filesystem::path& output, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
 
     const auto passthrough = [&](const std::string& reason, const LogLevel level = LogLevel::Warning) {

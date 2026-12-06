@@ -419,7 +419,7 @@ namespace chisel {
 
 void CfbfProcessor::recompress(const std::filesystem::path& input,
                                const std::filesystem::path& output,
-                               const ProcessingOptions &options) {
+                               const ProcessingOptions &) {
 #ifdef _WIN32
     Logger::log(LogLevel::Debug, "entering recompress for CFBF optimization", get_name());
 
@@ -446,16 +446,16 @@ void CfbfProcessor::recompress(const std::filesystem::path& input,
 #endif
 }
 
-std::optional<ExtractedContent> CfbfProcessor::prepare_extraction(const std::filesystem::path& input_path) {
+std::optional<ExtractedContent> CfbfProcessor::prepare_extraction(const std::filesystem::path&) {
     // we only support container recompression for CFBF
     return std::nullopt;
 }
 
-std::filesystem::path CfbfProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path CfbfProcessor::finalize_extraction(const ExtractedContent &, const ProcessingOptions &) {
     return {};
 }
 
-bool CfbfProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
+bool CfbfProcessor::raw_equal([[maybe_unused]] const std::filesystem::path& a, [[maybe_unused]] const std::filesystem::path& b) const {
 #ifdef _WIN32
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     bool coInit = SUCCEEDED(hr) || hr == S_FALSE;

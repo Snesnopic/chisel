@@ -86,7 +86,7 @@ private:
             failed_ = (u == nullptr);
             return false;
         }
-        const std::size_t stride = static_cast<std::size_t>(g_.w) * g_.h * 4;
+        const std::size_t stride = static_cast<std::size_t>(g_.w) * static_cast<std::size_t>(g_.h) * 4;
         back2_.swap(back1_);
         back1_.assign(u, u + stride);
         cur_.assign(u, u + stride);

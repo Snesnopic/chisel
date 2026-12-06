@@ -163,7 +163,7 @@ void write_pcx_internal(std::ostream& os, const PcxHeader& orig_header, const st
 
     if (!palette.empty()) {
         os.put(0x0C);
-        os.write(reinterpret_cast<const char*>(palette.data()), palette.size());
+        os.write(reinterpret_cast<const char*>(palette.data()), static_cast<std::streamsize>(palette.size()));
     }
 }
 

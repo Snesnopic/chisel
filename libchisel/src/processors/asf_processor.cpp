@@ -28,7 +28,7 @@ using Guid = std::array<uint8_t, 16>;
 Guid parse_guid(const std::string_view s) {
     // "XXXXXXXX-XXXX-XXXX-YYYY-ZZZZZZZZZZZZ": Data4 is split by a dash after
     // its first 2 bytes (position 19-22), then continues unbroken (24-35).
-    auto hex = [&](const size_t pos, const int len) {
+    auto hex = [&](const size_t pos, const size_t len) {
         return static_cast<uint32_t>(std::stoul(std::string(s.substr(pos, len)), nullptr, 16));
     };
     Guid g{};
@@ -38,10 +38,10 @@ Guid parse_guid(const std::string_view s) {
     g[0] = d1 & 0xFF; g[1] = (d1 >> 8) & 0xFF; g[2] = (d1 >> 16) & 0xFF; g[3] = (d1 >> 24) & 0xFF;
     g[4] = d2 & 0xFF; g[5] = (d2 >> 8) & 0xFF;
     g[6] = d3 & 0xFF; g[7] = (d3 >> 8) & 0xFF;
-    g[8] = hex(19, 2);
-    g[9] = hex(21, 2);
-    for (int i = 0; i < 6; ++i) {
-        g[10 + i] = hex(24 + i * 2, 2);
+    g[8] = static_cast<uint8_t>(hex(19, 2));
+    g[9] = static_cast<uint8_t>(hex(21, 2));
+    for (size_t i = 0; i < 6; ++i) {
+        g[10 + i] = static_cast<uint8_t>(hex(24 + i * 2, 2));
     }
     return g;
 }
@@ -217,7 +217,7 @@ bool data_object_bytes_equal(const fs::path& a, const fs::path& b) {
         fa.read(bufa.data(), chunk);
         fb.read(bufb.data(), chunk);
         if (!fa || !fb) return false;
-        if (std::memcmp(bufa.data(), bufb.data(), chunk) != 0) return false;
+        if (std::memcmp(bufa.data(), bufb.data(), static_cast<size_t>(chunk)) != 0) return false;
         left -= static_cast<uint64_t>(chunk);
     }
     return true;
@@ -258,7 +258,7 @@ std::optional<ExtractedContent> AsfProcessor::prepare_extraction(const fs::path&
     return AudioMetadataUtil::prepareCoverExtraction(input_path, "asf-processor", get_name());
 }
 
-fs::path AsfProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+fs::path AsfProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 

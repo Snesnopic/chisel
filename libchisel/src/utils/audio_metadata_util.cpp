@@ -451,11 +451,12 @@ bool rebuildOggPictures(TagLib::Ogg::File& file, const OggCodec codec, const std
         pos += length;
         // the same fields TagLib reads as pictures, in the same order as the extracted covers
         if (const int sep = field.find('='); sep >= 1) {
-            const TagLib::String key = TagLib::String(field.mid(0, sep), TagLib::String::UTF8).upper();
+            const auto at = static_cast<unsigned int>(sep);
+            const TagLib::String key = TagLib::String(field.mid(0, at), TagLib::String::UTF8).upper();
             const bool block = key == "METADATA_BLOCK_PICTURE";
             TagLib::FLAC::Picture parsed;
             if (block || key == "COVERART") {
-                const TagLib::ByteVector old = TagLib::ByteVector::fromBase64(field.mid(sep + 1));
+                const TagLib::ByteVector old = TagLib::ByteVector::fromBase64(field.mid(at + 1));
                 if (!old.isEmpty() && (!block || parsed.parse(old))) {
                     const TagLib::ByteVector data =
                         picture < covers.size() ? readFileToByteVector(covers[picture].temp_file_path) : TagLib::ByteVector();
@@ -464,7 +465,7 @@ bool rebuildOggPictures(TagLib::Ogg::File& file, const OggCodec codec, const std
                             parsed.setData(data);
                             setPictureProps(parsed, covers[picture]);
                         }
-                        field = field.mid(0, sep + 1) + (block ? parsed.render() : data).toBase64();
+                        field = field.mid(0, at + 1) + (block ? parsed.render() : data).toBase64();
                     }
                     ++picture;
                 }
@@ -492,7 +493,7 @@ bool rebuildOggPictures(TagLib::Ogg::File& file, const OggCodec codec, const std
     }
     if (added > 0) {
         const TagLib::ByteVector total = TagLib::ByteVector::fromUInt(count + added, false);
-        for (unsigned int i = 0; i < 4; ++i) rebuilt[static_cast<unsigned int>(countPos) + i] = total[i];
+        for (int i = 0; i < 4; ++i) rebuilt[static_cast<int>(countPos) + i] = total[i];
     }
     TagLib::ByteVector rest = packet.mid(static_cast<unsigned int>(pos), static_cast<unsigned int>(size - pos));
     if (codec == OggCodec::Opus) {
@@ -549,8 +550,8 @@ bool replaceId3Chunk(const std::filesystem::path& file, const TagLib::ByteVector
     if (!in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()))) return false;
     const bool le = std::memcmp(head.data(), "RIFF", 4) == 0;
     const auto get32 = [le](const uint8_t* b) {
-        return le ? b[0] | b[1] << 8 | b[2] << 16 | static_cast<uint32_t>(b[3]) << 24
-                  : static_cast<uint32_t>(b[0]) << 24 | b[1] << 16 | b[2] << 8 | b[3];
+        const uint32_t b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
+        return le ? b0 | b1 << 8 | b2 << 16 | b3 << 24 : b0 << 24 | b1 << 16 | b2 << 8 | b3;
     };
     const auto put32 = [le](uint8_t* b, const uint32_t v) {
         for (int i = 0; i < 4; ++i) b[i] = static_cast<uint8_t>(v >> (le ? 8 * i : 8 * (3 - i)));
@@ -734,8 +735,9 @@ void extractApeV2Covers(TagLib::APE::Tag* tag,
             int nullPos = val.find(0);
             if (nullPos < 0) continue;
 
-            TagLib::ByteVector imgData = val.mid(nullPos + 1);
-            TagLib::String desc = TagLib::String(val.mid(0, nullPos), TagLib::String::UTF8);
+            const auto at = static_cast<unsigned int>(nullPos);
+            TagLib::ByteVector imgData = val.mid(at + 1);
+            TagLib::String desc = TagLib::String(val.mid(0, at), TagLib::String::UTF8);
 
             // apev2 stores no mime type
             const std::string mime = detectMime(imgData);

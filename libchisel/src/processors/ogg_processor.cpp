@@ -707,7 +707,7 @@ std::optional<ExtractedContent> OggProcessor::prepare_extraction(const fs::path&
     return AudioMetadataUtil::prepareCoverExtraction(input_path, "ogg-processor", get_name());
 }
 
-std::filesystem::path OggProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path OggProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 

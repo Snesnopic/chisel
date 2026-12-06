@@ -10,7 +10,7 @@ namespace chisel {
 namespace fs = std::filesystem;
 
 void TagProcessor::recompress(const fs::path& input,
-                              const fs::path& output, const ProcessingOptions &options) {
+                              const fs::path& output, const ProcessingOptions &) {
     AudioMetadataUtil::placeholderCopyRecompress(input, output, get_name());
 }
 
@@ -18,7 +18,7 @@ std::optional<ExtractedContent> TagProcessor::prepare_extraction(const fs::path&
     return AudioMetadataUtil::prepareCoverExtraction(input_path, "tag-processor", get_name());
 }
 
-std::filesystem::path TagProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path TagProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 

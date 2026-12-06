@@ -43,7 +43,7 @@ extern "C" void record_handler_c(char *record, const int reclen, void *userdata)
         return;
     }
     const auto outfile = static_cast<FILE*>(userdata);
-    if (fwrite(record, 1, reclen, outfile) != static_cast<std::size_t>(reclen)) {
+    if (fwrite(record, 1, static_cast<std::size_t>(reclen), outfile) != static_cast<std::size_t>(reclen)) {
         Logger::log(LogLevel::Error, "RECORD_HANDLER_C: ERROR WRITING RECORD TO OUTPUT", "MseedProcessor");
     }
 }
@@ -57,9 +57,10 @@ int MseedProcessor::choose_reclen(const uint8_t original_version,
     if (original_version == 3) return MAX_COMPROMISE_RECLEN;
 
     std::size_t estimated_data_size = 0;
-    if (sampleType == 'i' || sampleType == 'f') estimated_data_size = sample_count * 4;
-    else if (sampleType == 'd') estimated_data_size = sample_count * 8;
-    else estimated_data_size = sample_count;
+    const auto samples = static_cast<std::size_t>(std::max<int64_t>(sample_count, 0));
+    if (sampleType == 'i' || sampleType == 'f') estimated_data_size = samples * 4;
+    else if (sampleType == 'd') estimated_data_size = samples * 8;
+    else estimated_data_size = samples;
 
     const std::size_t total_estimated_size = estimated_data_size + 128;
     if (total_estimated_size <= MIN_RECLEN) return MIN_RECLEN;
@@ -71,7 +72,7 @@ int MseedProcessor::choose_reclen(const uint8_t original_version,
 }
 
 void MseedProcessor::recompress(const std::filesystem::path& input,
-                                const std::filesystem::path& output, const ProcessingOptions &options) {
+                                const std::filesystem::path& output, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "ENTERING RECOMPRESS FOR " + input.string(), get_name());
 
     bool success = false;
@@ -146,7 +147,7 @@ bool MseedProcessor::raw_equal(const std::filesystem::path &a,
                     if (std::fabs(samples_a[i] - samples_b[i]) > std::max(1e-9, std::fabs(samples_a[i]) * 1e-9)) return false;
                 }
             } else if (seg_a->sampletype == 't') {
-                if (memcmp(seg_a->datasamples, seg_b->datasamples, seg_a->samplecnt) != 0) return false;
+                if (memcmp(seg_a->datasamples, seg_b->datasamples, static_cast<size_t>(seg_a->samplecnt)) != 0) return false;
             } else {
                 return false;
             }

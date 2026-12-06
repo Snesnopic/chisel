@@ -174,7 +174,7 @@ std::optional<ExtractedContent> MpegProcessor::prepare_extraction(const fs::path
     return content;
 }
 
-std::filesystem::path MpegProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path MpegProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "Entering finalize_extraction for " + content.original_path.string(), get_name());
 
     const AudioExtractionState* state_ptr = std::any_cast<AudioExtractionState>(&content.extras);

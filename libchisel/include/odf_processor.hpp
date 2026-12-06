@@ -72,7 +72,7 @@ namespace chisel {
          * @brief (Not Implemented) Direct recompression is not supported.
          */
         void recompress(const std::filesystem::path&,
-                        const std::filesystem::path&, const ProcessingOptions &options) override {}
+                        const std::filesystem::path&, const ProcessingOptions &) override {}
 
         /**
          * @brief Extracts all files from the ODF (ZIP) container.

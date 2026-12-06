@@ -189,7 +189,7 @@ void FlacoutProcessor::recompress(const std::filesystem::path &input,
     // flacoutcpp would otherwise start a thread per core for every file, whatever --threads says
     cfg.max_threads = 1;
     if (ThreadPool* pool = ThreadPool::current()) {
-        cfg.max_threads = pool->size();
+        cfg.max_threads = static_cast<unsigned>(pool->size());
         cfg.parallel_for = [pool](const std::size_t n, const std::function<void(std::size_t)>& body) {
             pool->parallel_for(n, body);
         };
@@ -214,7 +214,7 @@ std::optional<ExtractedContent> FlacoutProcessor::prepare_extraction(const std::
     return AudioMetadataUtil::prepareCoverExtraction(input_path, "flacout-processor", get_name());
 }
 
-std::filesystem::path FlacoutProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
+std::filesystem::path FlacoutProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 

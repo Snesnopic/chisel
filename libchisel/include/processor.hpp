@@ -157,7 +157,7 @@ public:
      * Signed files are left untouched unless ProcessingOptions::break_signatures is set.
      * @param file_path Path to the file.
      */
-    [[nodiscard]] virtual bool is_signed(const std::filesystem::path& file_path) const {
+    [[nodiscard]] virtual bool is_signed([[maybe_unused]] const std::filesystem::path& file_path) const {
         return false;
     }
 

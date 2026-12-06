@@ -26,7 +26,7 @@ namespace {
         const auto it = std::search(haystack.begin() + pos, haystack.end(),
                               needle.begin(), needle.end(), ci_compare);
         if (it == haystack.end()) return std::string_view::npos;
-        return std::distance(haystack.begin(), it);
+        return static_cast<std::size_t>(std::distance(haystack.begin(), it));
     }
 }
 

@@ -222,7 +222,7 @@ std::optional<ExtractedContent> MimeProcessor::prepare_extraction(const std::fil
     return content;
 }
 
-std::filesystem::path MimeProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions &options) {
+std::filesystem::path MimeProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions &) {
     Logger::log(LogLevel::Debug, "Entering finalize_extraction", get_name());
 
     const auto* state_ptr = std::any_cast<std::shared_ptr<MimeState>>(&content.extras);

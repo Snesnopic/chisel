@@ -42,7 +42,7 @@ std::optional<ExtractedContent> IcnsProcessor::prepare_extraction(const std::fil
 
     std::vector<uint32_t> ostypes;
     size_t offset = 8;
-    int index = 0;
+    size_t index = 0;
 
     const uint8_t png_magic[] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
     const uint8_t jp2_magic[] = {0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20, 0x0D, 0x0A, 0x87, 0x0A};
@@ -173,7 +173,7 @@ bool block_payload_equal(const std::vector<uint8_t>& a, const std::vector<uint8_
     }
 
     bool equal = (wA == wB && hA == hB &&
-                  std::memcmp(dataA, dataB, static_cast<std::size_t>(wA) * hA * 4) == 0);
+                  std::memcmp(dataA, dataB, static_cast<std::size_t>(wA) * static_cast<std::size_t>(hA) * 4) == 0);
     stbi_image_free(dataA);
     stbi_image_free(dataB);
     return equal;

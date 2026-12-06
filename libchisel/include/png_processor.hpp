@@ -60,7 +60,7 @@ namespace chisel {
          * @brief This format cannot be extracted.
          * @return Empty path.
          */
-        std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &options) override {return {};}
+        std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &) override {return {};}
 
         // --- operations ---
 
