@@ -47,8 +47,7 @@ void print_console_report(const std::vector<Result>& results,
 void export_csv_report(const std::vector<Result>& results,
                        const std::vector<ContainerResult>& container_results,
                        const std::filesystem::path& output_path,
-                       double total_seconds,
-                       chisel::EncodeMode mode);
+                       double total_seconds);
 
 unsigned get_terminal_width();
 

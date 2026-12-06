@@ -33,7 +33,6 @@ struct Chisel::Impl {
 
     bool dryRun = false;
     unsigned numThreads = std::thread::hardware_concurrency() / 2;
-    EncodeMode encodeMode = EncodeMode::PIPE;
     std::filesystem::path outputDir;
 
     ChiselObserver* observer = nullptr;
@@ -41,15 +40,6 @@ struct Chisel::Impl {
 
     Impl() {
         if (numThreads == 0) numThreads = 1;
-    }
-
-    // map public enum to internal global enum
-    EncodeMode getInternalMode() const {
-        switch (encodeMode) {
-            case EncodeMode::PIPE: return EncodeMode::PIPE;
-            case EncodeMode::PARALLEL: return EncodeMode::PARALLEL;
-            default: return EncodeMode::PIPE;
-        }
     }
 
     bool bridged = false;
@@ -181,11 +171,6 @@ std::string_view Chisel::version() {
     return CHISEL_VERSION;
 }
 
-Chisel& Chisel::mode(const EncodeMode m) {
-    impl_->encodeMode = m;
-    return *this;
-}
-
 Chisel& Chisel::outputDirectory(const std::filesystem::path& dir) {
     impl_->outputDir = dir;
     return *this;
@@ -229,7 +214,6 @@ void Chisel::recompress(const std::vector<std::filesystem::path>& paths) const {
     ProcessorExecutor executor(
         impl_->registry,
         impl_->options,
-        static_cast<EncodeMode>(impl_->getInternalMode()),
         impl_->dryRun,
         impl_->outputDir,
         impl_->eventBus,

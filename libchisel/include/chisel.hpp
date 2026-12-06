@@ -160,12 +160,6 @@ public:
      */
     [[nodiscard]] static std::string_view version();
     /**
-     * @brief Set the encoding strategy.
-     * Default: PIPE.
-     */
-    Chisel& mode(EncodeMode m);
-
-    /**
      * @brief Set a separate output directory, mirroring the inputs' folder structure.
      * A single input file is written to this path as a file, unless it's an existing directory.
      * Files that can't be improved are copied unchanged, unless copyUnchanged(false).

@@ -212,11 +212,6 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
 -   `--iterations-large <N>`
     Number of iterations for Zopfli on large images (default: 5).
 
--   `--mode <MODE>`
-    Select how multiple encoders are applied to a file (`pipe` or `parallel`).
-    `pipe` (default): Encoders are chained; output of one is input to the next.
-    `parallel`: All encoders run on the original file; the smallest result is chosen.
-
 
 **Examples:**
 -   `./chsl file.jpg dir/ --recursive --threads 4`
@@ -236,10 +231,7 @@ The system identifies files whose compatible `Processor`s are flagged as contain
 **Phase 2: Recompression**
 All discovered and extracted files are delegated to a thread pool. The worker thread will invoke the `recompress` function of the file's designated `Processor` (if available;not all formats are compressible, just like not all formats are containers).
 
-If multiple processors are registered for the same file type, two modes of operation can occur, depending on the `--mode` flag:
-
-* **PIPE (Default):** Processors are chained sequentially. The optimized output of the first processor becomes the input for the next one, in the exact order they are registered in `processor_registry.cpp`.
-* **PARALLEL:** Every processor runs its `recompress` function simultaneously on a fresh copy of the original file, and the smallest resulting file is chosen. *(Note: This behavior is likely to be deprecated soon, as PIPE mode typically yields better cumulative results, and scenarios with multiple encoders for the exact same format are rare).*
+If multiple processors are registered for the same file type, they are chained: the optimized output of the first processor becomes the input for the next one, in the exact order they are registered in `processor_registry.cpp`.
 
 If, at the end of this phase, the recompressed file is not strictly smaller than its original counterpart, the new file is discarded and the original is preserved.
 

@@ -196,7 +196,6 @@ namespace chisel {
 
     ProcessorExecutor::ProcessorExecutor(ProcessorRegistry &registry,
                                          const ProcessingOptions &options,
-                                         const EncodeMode mode,
                                          const bool dry_run,
                                          fs::path output_dir,
                                          EventBus &bus,
@@ -206,7 +205,6 @@ namespace chisel {
           output_dir_(std::move(output_dir)),
           event_bus_(bus),
           registry_(registry),
-          mode_(mode),
           dry_run_(dry_run),
           has_output_dir_(!output_dir_.empty())
            {
@@ -712,169 +710,105 @@ namespace chisel {
                     uintmax_t new_size = 0;
                     bool success = false;
 
-                    if (mode_ == EncodeMode::PIPE) {
-                        fs::path current = file;
-                        fs::path last_tmp;
-                        bool pipeline_ok = true;
-                        struct LastTmpGuard {
-                            fs::path& path;
+                    fs::path current = file;
+                    fs::path last_tmp;
+                    bool pipeline_ok = true;
+                    struct LastTmpGuard {
+                        fs::path& path;
+                        bool release = false;
+                        ~LastTmpGuard() {
+                            if (!release && !path.empty()) {
+                                std::error_code ec;
+                                fs::remove(path, ec);
+                            }
+                        }
+                    } last_tmp_guard{.path=last_tmp, .release=false};
+
+                    for (std::size_t i = 0; i < candidates.size(); ++i) {
+                        if (st.stop_requested()) {
+                            pipeline_ok = false;
+                            break;
+                        }
+
+                        fs::path tmp = temp_dir_for(file, nested) / (short_name(file) += "_" + job_suffix + ".pipe." + std::to_string(i) + ".tmp");
+                        struct TempFileGuard {
+                            fs::path path;
                             bool release = false;
-                            ~LastTmpGuard() {
+                            ~TempFileGuard() {
                                 if (!release && !path.empty()) {
                                     std::error_code ec;
                                     fs::remove(path, ec);
                                 }
                             }
-                        } last_tmp_guard{.path=last_tmp, .release=false};
+                        } tmp_guard{.path=tmp, .release=false};
 
-                        for (std::size_t i = 0; i < candidates.size(); ++i) {
-                            if (st.stop_requested()) {
+                        bool stage_ok;
+                        try {
+                            candidates[i]->recompress(current, tmp, options);
+                            stage_ok = safe_size(tmp) > 0;
+                        } catch (const Interrupted&) {
+                            throw;
+                        } catch (const std::exception& e) {
+                            Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
+                                        std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
+                                        ": " + e.what(), "Executor");
+                            stage_ok = false;
+                        } catch (...) {
+                            Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
+                                        std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
+                                        " with a non-standard exception", "Executor");
+                            stage_ok = false;
+                        }
+
+                        if (!stage_ok) {
+                            // a later stage failing still leaves the previous stage's
+                            // (already smaller) output usable; only bail out entirely
+                            // if nothing has succeeded yet
+                            if (last_tmp.empty()) {
                                 pipeline_ok = false;
-                                break;
-                            }
-
-                            fs::path tmp = temp_dir_for(file, nested) / (short_name(file) += "_" + job_suffix + ".pipe." + std::to_string(i) + ".tmp");
-                            struct TempFileGuard {
-                                fs::path path;
-                                bool release = false;
-                                ~TempFileGuard() {
-                                    if (!release && !path.empty()) {
-                                        std::error_code ec;
-                                        fs::remove(path, ec);
-                                    }
-                                }
-                            } tmp_guard{.path=tmp, .release=false};
-
-                            bool stage_ok;
-                            try {
-                                candidates[i]->recompress(current, tmp, options);
-                                stage_ok = safe_size(tmp) > 0;
-                            } catch (const Interrupted&) {
-                                throw;
-                            } catch (const std::exception& e) {
-                                Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
-                                            std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
-                                            ": " + e.what(), "Executor");
-                                stage_ok = false;
-                            } catch (...) {
-                                Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
-                                            std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
-                                            " with a non-standard exception", "Executor");
-                                stage_ok = false;
-                            }
-
-                            if (!stage_ok) {
-                                // a later stage failing still leaves the previous stage's
-                                // (already smaller) output usable; only bail out entirely
-                                // if nothing has succeeded yet
-                                if (last_tmp.empty()) {
-                                    pipeline_ok = false;
-                                } else {
-                                    Logger::log(LogLevel::Debug, "Falling back to stage " + std::to_string(i - 1) +
-                                                "'s output for " + file.string(), "Executor");
-                                }
-                                break;
-                            }
-
-                            tmp_guard.release = true; // file is good, don't delete yet
-                            if (current != file) {
-                                std::error_code ec;
-                                fs::remove(current, ec);
-                            }
-                            current = tmp;
-                            last_tmp = tmp;
-                        }
-
-                        if (pipeline_ok && !last_tmp.empty()) {
-                            new_size = safe_size(last_tmp);
-                            // accept the recompressed file only if it is smaller than the original
-                            // and, if checksum verification is enabled, the raw checksums match
-                            const bool size_improved = (new_size > 0 && new_size < orig_size);
-                            // only a result that gets kept needs checking
-                            const bool checksum_ok = !size_improved || !m_options.verify_checksums ||
-                                candidates[0]->raw_equal(file, last_tmp);
-
-                            if (size_improved && checksum_ok) {
-                                final_temp_path = last_tmp;
-                                success = true;
-                                last_tmp_guard.release = true; // ownership transferred to final_temp_path
                             } else {
-                                std::error_code ec;
-                                fs::remove(last_tmp, ec);
-                                if (!checksum_ok) {
-                                    event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="INTEGRITY CHECK FAILED: Data corruption detected", .is_container=item.is_container});
-                                } else {
-                                    Logger::log(LogLevel::Debug, "No size improvement, keeping original: " + file.string(), "Executor");
-                                    event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::NoImprovement, .message="No size improvement", .is_container=item.is_container});
-                                }
+                                Logger::log(LogLevel::Debug, "Falling back to stage " + std::to_string(i - 1) +
+                                            "'s output for " + file.string(), "Executor");
                             }
-                        } else if (!st.stop_requested()) {
-                            auto err = std::error_code{};
-                            if (!last_tmp.empty()) fs::remove(last_tmp, err);
-                            event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Pipeline failed", .is_container=item.is_container});
-                        }
-                    } else {
-                        // parallel
-                        struct Result {
-                            fs::path tmp;
-                            uintmax_t size{};
-                            bool success{false};
-                        };
-                        std::vector<Result> results;
-
-                        for (std::size_t i = 0; i < candidates.size(); ++i) {
-                            if (st.stop_requested()) break;
-
-                            fs::path tmp = temp_dir_for(file, nested) / (short_name(file) += "_" + job_suffix + ".pipe." + std::to_string(i) + ".tmp");
-                            Result r{.tmp=tmp, .size=0, .success=false};
-                            try {
-                                candidates[i]->recompress(file, tmp, options);
-                                auto sz = safe_size(tmp);
-                                if (sz > 0) {
-                                    r.size = sz;
-                                    r.success = true;
-                                } else {
-                                    std::error_code ec;
-                                    fs::remove(tmp, ec);
-                                }
-                            } catch (const Interrupted&) {
-                                std::error_code ec;
-                                fs::remove(tmp, ec);
-                                for (const auto& done : results) fs::remove(done.tmp, ec);
-                                throw;
-                            } catch (...) {
-                                std::error_code ec;
-                                fs::remove(tmp, ec);
-                            }
-                            results.push_back(r);
+                            break;
                         }
 
-                        auto best_it = std::min_element(results.begin(), results.end(),
-                                                        [](const Result &a, const Result &b) {
-                                                            if (a.success != b.success) return a.success && !b.success;
-                                                            return a.size < b.size;
-                                                        });
+                        tmp_guard.release = true; // file is good, don't delete yet
+                        if (current != file) {
+                            std::error_code ec;
+                            fs::remove(current, ec);
+                        }
+                        current = tmp;
+                        last_tmp = tmp;
+                    }
 
-                        if (best_it != results.end() && best_it->success && best_it->size < orig_size) {
-                            final_temp_path = best_it->tmp;
-                            new_size = best_it->size;
+                    if (pipeline_ok && !last_tmp.empty()) {
+                        new_size = safe_size(last_tmp);
+                        // accept the recompressed file only if it is smaller than the original
+                        // and, if checksum verification is enabled, the raw checksums match
+                        const bool size_improved = (new_size > 0 && new_size < orig_size);
+                        // only a result that gets kept needs checking
+                        const bool checksum_ok = !size_improved || !m_options.verify_checksums ||
+                            candidates[0]->raw_equal(file, last_tmp);
+
+                        if (size_improved && checksum_ok) {
+                            final_temp_path = last_tmp;
                             success = true;
-                            for (const auto &r: results) {
-                                if (r.tmp != final_temp_path) {
-                                    std::error_code ec2;
-                                    fs::remove(r.tmp, ec2);
-                                }
-                            }
+                            last_tmp_guard.release = true; // ownership transferred to final_temp_path
                         } else {
-                            for (const auto &r: results) {
-                                std::error_code ec;
-                                fs::remove(r.tmp, ec);
-                            }
-                            if (!st.stop_requested()) {
+                            std::error_code ec;
+                            fs::remove(last_tmp, ec);
+                            if (!checksum_ok) {
+                                event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="INTEGRITY CHECK FAILED: Data corruption detected", .is_container=item.is_container});
+                            } else {
                                 Logger::log(LogLevel::Debug, "No size improvement, keeping original: " + file.string(), "Executor");
                                 event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::NoImprovement, .message="No size improvement", .is_container=item.is_container});
                             }
                         }
+                    } else if (!st.stop_requested()) {
+                        auto err = std::error_code{};
+                        if (!last_tmp.empty()) fs::remove(last_tmp, err);
+                        event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Pipeline failed", .is_container=item.is_container});
                     }
 
                     auto end = std::chrono::steady_clock::now();

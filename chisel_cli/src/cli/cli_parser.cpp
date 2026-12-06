@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <charconv>
 #include <limits>
-#include <map>
 
 namespace {
 
@@ -116,15 +115,6 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
     app.add_option("--log-file", settings.log_file,
                    "Write logs to a specific file (default: no file logging).")
                    ->check(not_a_flag(false));
-
-    // encoding mode option with a map transformer
-    app.add_option("--mode", settings.encode_mode, "Encoding mode: 'pipe' (default) or 'parallel'.")
-        ->default_val(chisel::EncodeMode::PIPE)
-        ->transform(CLI::CheckedTransformer(
-            std::map<std::string, chisel::EncodeMode>{
-                {"pipe", chisel::EncodeMode::PIPE},
-                {"parallel", chisel::EncodeMode::PARALLEL}
-            }, CLI::ignore_case));
 
     app.add_option("--include", settings.include_patterns,
                    "Process only files matching regex PATTERN. (Can be used multiple times).")

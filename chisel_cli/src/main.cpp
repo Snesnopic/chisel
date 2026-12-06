@@ -538,7 +538,6 @@ int main(int argc, char* argv[]) {
     // build executor
     ProcessorExecutor executor(registry,
                                settings.options,
-                               settings.encode_mode,
                                settings.dry_run,
                                executor_output_dir,
                                bus,
@@ -619,8 +618,7 @@ int main(int argc, char* argv[]) {
         export_csv_report(results,
                           container_results,
                           settings.report_path,
-                          total_seconds,
-                          settings.encode_mode);
+                          total_seconds);
     }
 
     if (executor.is_stopped()) {

@@ -745,7 +745,7 @@ namespace chisel_app {
                 {
                     chisel::EventBus bus;
                     subscribe(bus, group);
-                    chisel::ProcessorExecutor current(*registry, plan.options, chisel::EncodeMode::PIPE, dry_run,
+                    chisel::ProcessorExecutor current(*registry, plan.options, dry_run,
                                                       group.output_dir, bus, plan.threads);
                     {
                         std::lock_guard lock(exec_mtx);

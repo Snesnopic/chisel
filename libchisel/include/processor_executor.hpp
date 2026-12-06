@@ -31,27 +31,13 @@
 #include "thread_pool.hpp"
 
 namespace chisel {
-    /**
-     * @brief Defines the strategy for applying multiple processors to a single file.
-     */
-    enum class EncodeMode {
-        /**
-         * @brief Chain processors: output of one is input to the next.
-         * (e.g., PngProcessor -> ZopfliPngProcessor)
-         */
-        PIPE,
-        /**
-         * @brief Run all processors on the original file and pick the smallest result.
-         */
-        PARALLEL                 [[deprecated("Use PIPE instead. PARALLEL mode is no longer recommended and will be removed in the future.")]]
-    };
 /**
  * @brief Orchestrates the analysis, processing, and finalization of files.
  *
  * @details ProcessorExecutor coordinates the three main phases of chisel:
  * - Phase 1: Analysis of input files and of the containers found in them, on the ThreadPool.
- * - Phase 2: Recompression of eligible files (in PIPE or PARALLEL mode)
- * using the ThreadPool.
+ * - Phase 2: Recompression of eligible files on the ThreadPool, every processor of a format
+ * chained in registration order (the output of one is the input of the next).
  * - Phase 3: Finalization (re-assembly) of containers, on the same ThreadPool
  * and overlapping Phase 2: each container is rebuilt as soon as the files and
  * containers found inside it, and its own recompression, are done.
@@ -66,7 +52,6 @@ public:
      *
      * @param registry Reference to a ProcessorRegistry with available processors.
      * @param options Processing options, such as metadata preservation, checksum verification and specific Processor settings.
-     * @param mode Encoding mode (PIPE or PARALLEL).
      * @param dry_run If true, do not write or replace files.
      * @param output_dir If set, write optimized files here instead of in-place.
      * @param bus EventBus used to publish progress and results.
@@ -74,7 +59,6 @@ public:
      */
     explicit ProcessorExecutor(ProcessorRegistry& registry,
                                const ProcessingOptions &options,
-                               EncodeMode mode,
                                bool dry_run,
                                std::filesystem::path output_dir,
                                EventBus& bus,
@@ -157,7 +141,7 @@ private:
      * @brief Phases 2 and 3: recompress all files in work_list_ and rebuild every container in
      * containers_ on the ThreadPool, waiting for both.
      *
-     * Recompression follows the specified EncodeMode (PIPE or PARALLEL), the files that the most
+     * Files are recompressed through their processors in registration order, the files that the most
      * rebuilding work waits on first. A container is rebuilt as soon as it has nothing left to wait
      * for, ahead of the files still waiting.
      */
@@ -251,7 +235,7 @@ private:
      * file, keyed by its pre-recompression path.
      *
      * For "mixed" processors (can_recompress() && can_extract_contents(), e.g.
-     * FlacProcessor, ApeProcessor, OggProcessor, MkvProcessor, XmlProcessor),
+     * FlacoutProcessor, ApeProcessor, OggProcessor, MkvProcessor, XmlProcessor),
      * Phase 3's finalize_extraction() rebuilds on Phase 2's result, which waits in kept_files_
      * instead of replacing the original: only what Phase 3 makes of it, read back and smaller
      * than the original, may replace it. Without this map, Phase 3 would rebuild from the
@@ -266,7 +250,6 @@ private:
     std::filesystem::path output_base_;           ///< Folder the output directory mirrors
     EventBus& event_bus_;                         ///< Bus for publishing events
     ProcessorRegistry& registry_;                 ///< Reference to the processor registry
-    EncodeMode mode_;                             ///< (Phase 2) Strategy for recompression
     bool dry_run_;                                ///< If true, no files are written
     bool has_output_dir_;                         ///< Convenience flag for !output_dir_.empty()
     bool output_is_directory_ = true;             ///< True if the output path refers to a directory

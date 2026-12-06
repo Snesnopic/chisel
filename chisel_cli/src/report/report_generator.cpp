@@ -217,8 +217,7 @@ void print_console_report(const std::vector<Result>& results,
 void export_csv_report(const std::vector<Result>& results,
                        const std::vector<ContainerResult>& container_results,
                        const std::filesystem::path& output_path,
-                       const double total_seconds,
-                       const chisel::EncodeMode mode) {
+                       const double total_seconds) {
     std::ofstream out(output_path);
     if (!out) return;
 
@@ -270,7 +269,6 @@ void export_csv_report(const std::vector<Result>& results,
         }
     }
 
-    out << "\n\nTotal amount of time,Encoding mode used\n";
-    out << std::fixed << std::setprecision(2) << total_seconds << " seconds,"
-        << (mode == chisel::EncodeMode::PIPE ? "PIPE" : "PARALLEL") << "\n";
+    out << "\n\nTotal amount of time\n";
+    out << std::fixed << std::setprecision(2) << total_seconds << " seconds\n";
 }
