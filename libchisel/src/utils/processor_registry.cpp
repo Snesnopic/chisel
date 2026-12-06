@@ -8,7 +8,6 @@
 #include "asf_processor.hpp"
 #include "avi_processor.hpp"
 #include "bmp_processor.hpp"
-#include "flac_processor.hpp"
 #include "jpeg_processor.hpp"
 #include "jxl_processor.hpp"
 #include "mkv_processor.hpp"
@@ -68,7 +67,6 @@
 namespace chisel {
 
 ProcessorRegistry::ProcessorRegistry() {
-    //processors_.push_back(std::make_unique<FlacProcessor>());
     processors_.push_back(std::make_unique<WavPackProcessor>());
     processors_.push_back(std::make_unique<ApeProcessor>());
     processors_.push_back(std::make_unique<JpegProcessor>());

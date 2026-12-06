@@ -6,7 +6,6 @@ set(LIBCHISEL_SOURCES
         include/event_bus.hpp
         include/events.hpp
         include/file_type.hpp
-        include/flac_processor.hpp
         include/flacout_processor.hpp
         include/gif_animation_compare.hpp
         include/jpeg_processor.hpp
@@ -46,7 +45,6 @@ set(LIBCHISEL_SOURCES
         src/processors/archive_processor.cpp
         src/processors/asf_processor.cpp
         src/processors/avi_processor.cpp
-        src/processors/flac_processor.cpp
         src/processors/flacout_processor.cpp
         src/processors/jpeg_processor.cpp
         src/processors/jxl_processor.cpp

@@ -93,7 +93,7 @@ namespace chisel {
     /**
      * @brief Recursively removes a directory and logs any errors.
      * @param dir The path to the directory to be removed.
-     * @param tag The logger tag (e.g., "flac_processor").
+     * @param tag The logger tag (e.g., "FlacoutProcessor").
      */
     void cleanup_temp_dir(const std::filesystem::path &dir,
                           std::string_view tag = "file_utils");

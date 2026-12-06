@@ -33,7 +33,7 @@ public:
      * @brief Construct and register all built-in processors.
      *
      * The constructor instantiates all known IProcessor implementations
-     * (e.g. PngProcessor, JpegProcessor, FlacProcessor) and stores
+     * (e.g. PngProcessor, JpegProcessor, FlacoutProcessor) and stores
      * them internally.
      */
     ProcessorRegistry();
