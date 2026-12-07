@@ -51,7 +51,7 @@ std::optional<ExtractedContent> IcnsProcessor::prepare_extraction(const std::fil
         uint32_t ostype = read_be32(data.data() + offset);
         uint32_t block_size = read_be32(data.data() + offset + 4);
 
-        if (block_size < 8 || offset + block_size > data.size()) break;
+        if (block_size < 8 || block_size > data.size() - offset) break;
 
         size_t payload_size = block_size - 8;
         const uint8_t* payload = data.data() + offset + 8;
@@ -149,7 +149,7 @@ std::optional<std::vector<IcnsBlock>> parse_icns_blocks(const std::filesystem::p
     while (offset + 8 <= file_size && offset + 8 <= data.size()) {
         const uint32_t ostype = read_be32(data.data() + offset);
         const uint32_t block_size = read_be32(data.data() + offset + 4);
-        if (block_size < 8 || offset + block_size > data.size()) break;
+        if (block_size < 8 || block_size > data.size() - offset) break;
 
         blocks.push_back({.ostype=ostype, .payload=std::vector<uint8_t>(data.data() + offset + 8, data.data() + offset + block_size)});
         offset += block_size;
