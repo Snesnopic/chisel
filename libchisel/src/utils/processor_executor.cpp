@@ -903,7 +903,13 @@ namespace chisel {
         if (procs.empty()) {
             procs = registry_.find_by_extension(content.original_path.extension().string());
         }
+        // a container that fails to rebuild still has its extracted files in temp, which nothing else removes
+        const auto discard_temp_dir = [&content] {
+            std::error_code ec;
+            if (!content.temp_dir.empty()) fs::remove_all(content.temp_dir, ec);
+        };
         if (procs.empty()) {
+            discard_temp_dir();
             Logger::log(LogLevel::Warning, "No processor to finalize: " + content.original_path.string(), "Executor");
             event_bus_.publish(ContainerFinalizeErrorEvent{.path=content.original_path, .parent_container=parent_container, .error_message="Unsupported format"});
             return;
@@ -1021,10 +1027,12 @@ namespace chisel {
             node.finalized = false;
         } catch (const std::exception &e) {
             drop_kept(content.original_path);
+            discard_temp_dir();
             Logger::log(LogLevel::Error, "Finalize error: " + content.original_path.string() + " - " + std::string(e.what()), "Executor");
             event_bus_.publish(ContainerFinalizeErrorEvent{.path=content.original_path, .parent_container=parent_container, .error_message=e.what()});
         } catch (...) {
             drop_kept(content.original_path);
+            discard_temp_dir();
             Logger::log(LogLevel::Error, "Unknown finalize error: " + content.original_path.string(), "Executor");
             event_bus_.publish(ContainerFinalizeErrorEvent{.path=content.original_path, .parent_container=parent_container, .error_message="Unknown non-standard exception"});
         }
