@@ -510,6 +510,12 @@ void OggProcessor::recompress(const fs::path& input,
             Logger::log(LogLevel::Error, msg, get_name());
             throw std::runtime_error(msg);
         }
+        // nothing to write means no page of the input was readable
+        if (std::error_code ec; fs::file_size(output, ec) == 0 && !ec) {
+            Logger::log(LogLevel::Warning, "Damaged Ogg (no readable page), left as is: " + input.string(), get_name());
+            copy_as_is(input, output);
+            return;
+        }
         Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
         return;
     }
