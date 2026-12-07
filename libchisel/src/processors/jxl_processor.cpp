@@ -194,7 +194,8 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
             }
 
             uint64_t box_size;
-            if (JXL_DEC_SUCCESS != JxlDecoderGetBoxSizeContents(dec, &box_size)) {
+            // a box's contents come from the file, so a size past its end is a damaged header
+            if (JXL_DEC_SUCCESS != JxlDecoderGetBoxSizeContents(dec, &box_size) || box_size > input_buf.size()) {
                 ok = false;
                 break;
             }
