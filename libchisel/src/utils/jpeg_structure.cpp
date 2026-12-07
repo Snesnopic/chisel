@@ -305,10 +305,11 @@ std::optional<Layout> parse_layout(const std::span<const uint8_t> data) {
             const std::size_t size = read32(data, entry + 4, idx.little_endian);
             const std::size_t offset = read32(data, entry + 8, idx.little_endian);
             if (offset == 0) continue;
-            const std::size_t start = idx.base + offset;
-            if (start < *end || size < 4 || start + size > data.size() || data[start] != 0xFF || data[start + 1] != 0xD8) {
-                return std::nullopt;
-            }
+            // in 64 bits, so a 32-bit build can't wrap the sums past the bounds checks
+            const std::uint64_t start64 = std::uint64_t{idx.base} + offset;
+            if (start64 < *end || size < 4 || start64 + size > data.size()) return std::nullopt;
+            const auto start = static_cast<std::size_t>(start64);
+            if (data[start] != 0xFF || data[start + 1] != 0xD8) return std::nullopt;
             layout.images.push_back({k, start, size});
         }
         std::ranges::sort(layout.images, {}, &SecondaryImage::start);
