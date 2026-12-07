@@ -157,7 +157,7 @@ struct Span {
  * given by the CFDATA.cbUncomp field.
  */
 std::vector<uint8_t> mszip_decompress(const uint8_t* src, const std::size_t src_len, const std::size_t uncomp_len) {
-    if (src_len < 2 || src[0] != 'C' || src[1] != 'K')
+    if (src_len < 2 || src[0] != kMszipMagic[0] || src[1] != kMszipMagic[1])
         throw std::runtime_error("CabProcessor: missing MSZIP 'CK' magic");
 
     libdeflate_decompressor* dec = libdeflate_alloc_decompressor();
@@ -188,8 +188,8 @@ std::vector<uint8_t> mszip_compress(libdeflate_compressor* comp,
                                     const uint8_t* src, const std::size_t src_len) {
     const std::size_t bound = libdeflate_deflate_compress_bound(comp, src_len);
     std::vector<uint8_t> out(2 + bound);
-    out[0] = 'C';
-    out[1] = 'K';
+    out[0] = kMszipMagic[0];
+    out[1] = kMszipMagic[1];
     const std::size_t actual = libdeflate_deflate_compress(comp, src, src_len, out.data() + 2, bound);
     if (actual == 0)
         throw std::runtime_error("CabProcessor: libdeflate_deflate_compress failed");
