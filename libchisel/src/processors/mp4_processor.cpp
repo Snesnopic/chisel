@@ -70,7 +70,8 @@ std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, cons
             box.total_size = size32;
         }
 
-        if (box.total_size < box.header_size || pos + box.total_size > range_end) {
+        // compared without adding: a 64-bit largesize could wrap pos around and loop forever
+        if (box.total_size < box.header_size || box.total_size > range_end - pos) {
             throw std::runtime_error("mp4: box '" + box.fourcc + "' size out of range");
         }
 
