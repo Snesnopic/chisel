@@ -139,6 +139,12 @@ void ApeProcessor::recompress(const std::filesystem::path& input,
     if (pDecompress == nullptr || err != ERROR_SUCCESS) {
         delete pDecompress;
         delete[] pMacString;
+        // a header MACLib can't read is a damaged file, left as it is
+        if (err == ERROR_IO_READ || err == ERROR_INVALID_INPUT_FILE || err == ERROR_INPUT_FILE_TOO_SMALL) {
+            Logger::log(LogLevel::Warning, "Damaged APE (MACLib error " + std::to_string(err) + "), left as is: " + input.string(), get_name());
+            std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+            return;
+        }
         throw std::runtime_error("ApeProcessor: cannot create APE decompress (err: " + std::to_string(err) + ")");
     }
 
