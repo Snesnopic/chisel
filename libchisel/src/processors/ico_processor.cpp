@@ -19,28 +19,12 @@
 
 namespace {
 
-// ICO/CUR DIB entries store biHeight as *double* the true image height: the
-// first half is the XOR (color) data, the second half is a 1bpp AND mask.
-// A plain BMP reader (biHeight taken literally) has no idea about this and
-// will expect twice as many color rows as actually exist, running past the
-// real pixel data into the mask bytes -- so a naive "wrap the DIB in a BMP
-// file header" conversion is only valid for entries where we account for it.
+// only PNG entries are extracted: a DIB entry can't shrink without breaking the icon (a 32-bit one keeps its
+// alpha in the byte a BMP leaves unused, and Windows reads no compressed icon bitmap), so it goes back as it is
 struct IcoEntryMeta {
-    enum class Kind { Png, BmpFixedUp, Opaque } kind = Kind::Opaque;
-    std::vector<uint8_t> trailing;    // BmpFixedUp: AND mask + padding after the color data
-    std::vector<uint8_t> raw_payload; // Opaque: original bytes, re-embedded verbatim
+    bool png = false;
+    std::vector<uint8_t> raw_payload; // a DIB entry's original bytes
 };
-
-uint64_t bmp_row_size(const uint64_t width, const uint64_t bitcount) {
-    return ((width * bitcount + 31) / 32) * 4;
-}
-
-// a BITMAPINFOHEADER-family header whose sizes can't overflow the arithmetic below
-bool plausible_dib(const uint32_t header_size, const uint32_t width, const uint32_t height, const uint16_t bitcount) {
-    constexpr uint32_t kMaxSide = 1u << 16;
-    const bool known_depth = bitcount == 1 || bitcount == 4 || bitcount == 8 || bitcount == 16 || bitcount == 24 || bitcount == 32;
-    return header_size >= 40 && width != 0 && width <= kMaxSide && height != 0 && height <= kMaxSide && known_depth;
-}
 
 } // namespace
 
@@ -83,105 +67,18 @@ std::optional<ExtractedContent> IcoProcessor::prepare_extraction(const std::file
         }
 
         const uint8_t* payload = data.data() + image_offset;
-        bool is_png = (bytes_in_res > 8 && std::memcmp(payload, png_magic, 8) == 0);
-
         IcoEntryMeta meta;
-        std::string ext;
-
-        if (is_png) {
-            meta.kind = IcoEntryMeta::Kind::Png;
-            ext = ".png";
-        } else if (bytes_in_res < 40) {
-            Logger::log(LogLevel::Warning, "Invalid BMP payload in ICO (too small)", get_name());
-            meta.kind = IcoEntryMeta::Kind::Opaque;
+        meta.png = bytes_in_res > 8 && std::memcmp(payload, png_magic, 8) == 0;
+        if (!meta.png) {
             meta.raw_payload.assign(payload, payload + bytes_in_res);
-            ext = ".bin";
-        } else {
-            const uint32_t biSize = read_le32(payload);
-            const uint32_t width = read_le32(payload + 4);
-            const uint32_t doubled_height = read_le32(payload + 8);
-            const uint16_t biBitCount = read_le16(payload + 14);
-            const uint32_t biClrUsed = read_le32(payload + 32);
-
-            uint64_t palette_colors = 0;
-            if (biBitCount <= 8) {
-                palette_colors = (biClrUsed == 0) ? (1u << biBitCount) : biClrUsed;
-            }
-            const uint64_t palette_size = palette_colors * 4;
-            const uint32_t true_height = doubled_height / 2;
-            const uint64_t xor_data_size = bmp_row_size(width, biBitCount) * true_height;
-
-            // sanity check: only attempt the fix-up if the math is internally
-            // consistent (even height, non-zero dimensions, color data actually
-            // fits within the payload); otherwise this isn't the layout we
-            // expect, and guessing further risks corrupting it instead
-            const bool plausible = doubled_height % 2 == 0 && plausible_dib(biSize, width, true_height, biBitCount) &&
-                (biBitCount > 8 || palette_colors <= (1u << biBitCount)) &&
-                (static_cast<uint64_t>(biSize) + palette_size + xor_data_size <= bytes_in_res);
-
-            if (!plausible) {
-                Logger::log(LogLevel::Warning,
-                    "ICO entry " + std::to_string(i) + " has an unexpected DIB layout, leaving it untouched",
-                    get_name());
-                meta.kind = IcoEntryMeta::Kind::Opaque;
-                meta.raw_payload.assign(payload, payload + bytes_in_res);
-                ext = ".bin";
-            } else {
-                meta.kind = IcoEntryMeta::Kind::BmpFixedUp;
-                const uint64_t color_data_end = biSize + palette_size + xor_data_size;
-                meta.trailing.assign(payload + color_data_end, payload + bytes_in_res);
-                // kept as a fallback in finalize_extraction, in case the pipeline's
-                // optimization ends up using a compression method that isn't safe
-                // to embed in an ICO/CUR container (see the check there)
-                meta.raw_payload.assign(payload, payload + bytes_in_res);
-                ext = ".bmp";
-            }
+            metas->push_back(std::move(meta));
+            continue;
         }
 
-        std::filesystem::path out_path = content.temp_dir / (format_index(i) + ext);
+        const std::filesystem::path out_path = content.temp_dir / (format_index(i) + ".png");
         std::ofstream out_file(out_path, std::ios::binary);
         if (!out_file) throw std::runtime_error("CANNOT CREATE FILE: " + out_path.string());
-
-        if (meta.kind == IcoEntryMeta::Kind::Png) {
-            out_file.write(reinterpret_cast<const char*>(payload), bytes_in_res);
-        } else if (meta.kind == IcoEntryMeta::Kind::Opaque) {
-            out_file.write(reinterpret_cast<const char*>(meta.raw_payload.data()), static_cast<std::streamsize>(meta.raw_payload.size()));
-        } else {
-            // rebuild a standalone BMP: file header + DIB header (with biHeight
-            // corrected to the true, un-doubled value) + color data only,
-            // omitting the AND mask/padding preserved separately in meta.trailing
-            const uint32_t biSize = read_le32(payload);
-            const uint32_t width = read_le32(payload + 4);
-            const uint32_t true_height = read_le32(payload + 8) / 2;
-            const uint16_t biBitCount = read_le16(payload + 14);
-            const uint32_t biClrUsed = read_le32(payload + 32);
-            uint32_t palette_colors = 0;
-            if (biBitCount <= 8) palette_colors = (biClrUsed == 0) ? (1u << biBitCount) : biClrUsed;
-            const uint32_t palette_size = palette_colors * 4;
-            const auto xor_data_size = static_cast<uint32_t>(bmp_row_size(width, biBitCount) * true_height);
-
-            std::vector<uint8_t> dib_header(payload, payload + biSize);
-            write_le32(dib_header.data() + 8, true_height);
-            if (biSize >= 24) { // biSizeImage field, if present
-                if (read_le32(dib_header.data() + 20) != 0) {
-                    write_le32(dib_header.data() + 20, xor_data_size);
-                }
-            }
-
-            const uint32_t pixel_offset = 14 + biSize + palette_size;
-            const uint32_t file_size = pixel_offset + xor_data_size;
-
-            uint8_t bmp_header[14] = {0};
-            bmp_header[0] = 'B';
-            bmp_header[1] = 'M';
-            write_le32(bmp_header + 2, file_size);
-            write_le32(bmp_header + 10, pixel_offset);
-
-            out_file.write(reinterpret_cast<const char*>(bmp_header), 14);
-            out_file.write(reinterpret_cast<const char*>(dib_header.data()), static_cast<std::streamsize>(dib_header.size()));
-            out_file.write(reinterpret_cast<const char*>(payload + biSize), static_cast<std::streamsize>(palette_size));
-            out_file.write(reinterpret_cast<const char*>(payload + biSize + palette_size), xor_data_size);
-        }
+        out_file.write(reinterpret_cast<const char*>(payload), bytes_in_res);
         out_file.close();
         if (out_file.fail()) {
             cleanup_temp_dir(content.temp_dir, get_name());
@@ -190,6 +87,12 @@ std::optional<ExtractedContent> IcoProcessor::prepare_extraction(const std::file
 
         content.extracted_files.push_back(out_path);
         metas->push_back(std::move(meta));
+    }
+
+    if (content.extracted_files.empty()) {
+        Logger::log(LogLevel::Debug, "No PNG entry to optimize in " + input_path.string(), get_name());
+        cleanup_temp_dir(content.temp_dir, get_name());
+        return std::nullopt;
     }
 
     content.extras = metas;
@@ -205,25 +108,16 @@ std::filesystem::path IcoProcessor::finalize_extraction(const ExtractedContent& 
 
     const uint16_t count = read_le16(orig_data.data() + 4);
 
-    // gather optimized files
-    std::vector<std::filesystem::path> optimized_files;
-    for (const auto& p : std::filesystem::directory_iterator(content.temp_dir)) {
-        if (p.is_regular_file()) optimized_files.push_back(p.path());
-    }
-
-    // ensure order matches original index
-    std::sort(optimized_files.begin(), optimized_files.end());
-
-    if (optimized_files.size() != count) {
-        throw std::runtime_error("MISMATCH BETWEEN EXTRACTED FILES AND ICO DIRECTORY");
-    }
-
     std::shared_ptr<std::vector<IcoEntryMeta>> metas;
     if (content.extras.has_value()) {
         metas = std::any_cast<std::shared_ptr<std::vector<IcoEntryMeta>>>(content.extras);
     }
     if (!metas || metas->size() != count) {
         throw std::runtime_error("MISSING OR MISMATCHED ICO ENTRY METADATA");
+    }
+    const auto png_entries = static_cast<std::size_t>(std::ranges::count_if(*metas, [](const IcoEntryMeta& m) { return m.png; }));
+    if (png_entries != content.extracted_files.size()) {
+        throw std::runtime_error("MISMATCH BETWEEN EXTRACTED FILES AND ICO DIRECTORY");
     }
 
     std::vector<uint8_t> new_ico;
@@ -238,63 +132,10 @@ std::filesystem::path IcoProcessor::finalize_extraction(const ExtractedContent& 
 
     auto current_offset = static_cast<uint32_t>(new_ico.size());
 
+    std::size_t next_png = 0;
     for (uint16_t i = 0; i < count; ++i) {
         const IcoEntryMeta& meta = (*metas)[i];
-        std::vector<uint8_t> payload;
-
-        if (meta.kind == IcoEntryMeta::Kind::Opaque) {
-            payload = meta.raw_payload;
-        } else if (meta.kind == IcoEntryMeta::Kind::Png) {
-            payload = read_file(optimized_files[i]);
-        } else {
-            // BmpFixedUp: pull the (possibly re-encoded) color data back out of
-            // the standalone BMP using its own header fields (bfOffBits, and the
-            // DIB header's own width/height/bitcount, which are at fixed offsets
-            // across all BITMAPINFOHEADER-family variants), then re-double the
-            // height and re-attach the original AND mask/padding. Falls back to
-            // the untouched original bytes if anything looks off, or if the
-            // pipeline picked a compression method (e.g. bmplib's OS/2-dialect
-            // RLE24, which reuses Windows' BI_JPEG code point) that standard
-            // ICO/BMP readers wouldn't recognize inside an icon resource.
-            bool fallback = true;
-            const auto bmp = read_file(optimized_files[i]);
-            if (bmp.size() >= 14 + 40 && bmp[0] == 'B' && bmp[1] == 'M') {
-                const uint32_t bf_off_bits = read_le32(bmp.data() + 10);
-                const uint32_t dib_size = read_le32(bmp.data() + 14);
-                const uint32_t width = read_le32(bmp.data() + 14 + 4);
-                const uint32_t true_height = read_le32(bmp.data() + 14 + 8);
-                const uint16_t bitcount = read_le16(bmp.data() + 14 + 14);
-                const uint32_t compression = dib_size >= 20 ? read_le32(bmp.data() + 14 + 16) : 0;
-                const uint64_t xor_data_size = bmp_row_size(width, bitcount) * true_height;
-
-                // only BI_RGB/BI_RLE8/BI_RLE4/BI_BITFIELDS are safe inside an ICO
-                const bool compression_safe = compression <= 3;
-                const bool layout_ok = plausible_dib(dib_size, width, true_height, bitcount) &&
-                    14ull + dib_size <= bf_off_bits && bf_off_bits + xor_data_size <= bmp.size();
-
-                if (compression_safe && layout_ok) {
-                    std::vector<uint8_t> dib_header(bmp.data() + 14, bmp.data() + 14 + dib_size);
-                    write_le32(dib_header.data() + 8, true_height * 2); // restore ICO's doubled-height convention
-                    if (dib_size >= 24 && read_le32(dib_header.data() + 20) != 0) {
-                        write_le32(dib_header.data() + 20, static_cast<uint32_t>(xor_data_size) + static_cast<uint32_t>(meta.trailing.size()));
-                    }
-
-                    payload.insert(payload.end(), dib_header.begin(), dib_header.end());
-                    payload.insert(payload.end(), bmp.data() + 14 + dib_size, bmp.data() + bf_off_bits); // palette, if any
-                    payload.insert(payload.end(), bmp.data() + bf_off_bits, bmp.data() + bf_off_bits + xor_data_size);
-                    payload.insert(payload.end(), meta.trailing.begin(), meta.trailing.end());
-                    fallback = false;
-                } else {
-                    Logger::log(LogLevel::Warning,
-                        "ICO entry " + std::to_string(i) + " optimization used an incompatible BMP compression "
-                        "method, keeping the original bytes", get_name());
-                }
-            }
-
-            if (fallback) {
-                payload = meta.raw_payload;
-            }
-        }
+        const std::vector<uint8_t> payload = meta.png ? read_file(content.extracted_files[next_png++]) : meta.raw_payload;
 
         // copy original 16-byte entry to preserve width/height/planes/bpp metadata
         const size_t orig_dir_offset = 6 + i * 16;
