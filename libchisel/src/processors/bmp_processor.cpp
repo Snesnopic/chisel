@@ -9,6 +9,8 @@
 #include <vector>
 #include <cstdio>
 #include <string>
+#include <cstdint>
+#include <filesystem>
 
 extern "C" {
 #include "bmplib.h"
@@ -29,6 +31,27 @@ namespace {
             case BMP_RESULT_ARRAY:     return "OS/2 Bitmap Array (unsupported)";
             default:                   return "Unknown result code (" + std::to_string(res) + ")";
         }
+    }
+
+    // a 32-bit BI_RGB pixel's 4th byte is unused for BMP, but Chrome and Firefox read it as alpha unless it's all 0
+    bool unused_byte_carries_alpha(const std::filesystem::path& path) {
+        using chisel::read_le16, chisel::read_le32;
+        const auto data = chisel::read_file(path);
+        if (data.size() < 34 || data[0] != 'B' || data[1] != 'M' || read_le32(data.data() + 14) < 40) return false;
+        const uint32_t pixel_offset = read_le32(data.data() + 10);
+        const auto width = static_cast<int32_t>(read_le32(data.data() + 18));
+        const auto height = static_cast<int32_t>(read_le32(data.data() + 22));
+        if (read_le16(data.data() + 28) != 32 || read_le32(data.data() + 30) != 0 || width <= 0 || height == 0) return false;
+        const uint64_t rows = height < 0 ? static_cast<uint64_t>(-static_cast<int64_t>(height)) : static_cast<uint64_t>(height);
+        const uint64_t size = static_cast<uint64_t>(width) * 4 * rows;
+        if (pixel_offset > data.size() || size > data.size() - pixel_offset) return false;
+        // all 0 or all 255 shows opaque, as the 24-bit rewrite does
+        const uint8_t first = data[pixel_offset + 3];
+        if (first != 0 && first != 255) return true;
+        for (std::size_t i = pixel_offset + 3; i < pixel_offset + size; i += 4) {
+            if (data[i] != first) return true;
+        }
+        return false;
     }
 
     // RAII wrapper for bmphandle to ensure free
@@ -57,6 +80,12 @@ namespace chisel {
 void BmpProcessor::recompress(const std::filesystem::path& input,
                               const std::filesystem::path& output, const ProcessingOptions &options) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
+
+    if (unused_byte_carries_alpha(input)) {
+        Logger::log(LogLevel::Info, "32-bit BMP whose unused byte holds alpha, kept as it is: " + input.string(), get_name());
+        std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+        return;
+    }
 
     // 1. READ
     ScopedBmp in(input, "rb");
