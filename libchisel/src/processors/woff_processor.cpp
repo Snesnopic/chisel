@@ -8,6 +8,7 @@
 #include <functional>
 #include <optional>
 #include <fstream>
+#include <algorithm>
 #include <vector>
 #include <stdexcept>
 #include <cstring>
@@ -16,6 +17,8 @@
 namespace chisel {
 
 static std::vector<uint8_t> inflate_zlib(const uint8_t* src, const std::size_t src_len, const std::size_t expected_len) {
+    // deflate expands at most about 1032 to 1, so a larger size is a damaged header, not a buffer to allocate
+    if (expected_len / 1032 > src_len) throw std::runtime_error("size beyond what the zlib data can inflate to");
     std::vector<uint8_t> uncompressed(expected_len);
     auto dest_len = static_cast<uLongf>(expected_len);
     
@@ -261,6 +264,9 @@ bool WoffProcessor::raw_equal(const std::filesystem::path& a, const std::filesys
         const uint16_t num_tables_b = read_be16(data_b.data() + 12);
         
         if (num_tables_a != num_tables_b) return false;
+        // a damaged file is copied as it is, so the directory and tables may run past its end
+        const uint64_t directory_end = 44 + uint64_t{num_tables_a} * 20;
+        if (directory_end > data_a.size() || directory_end > data_b.size()) return false;
 
         // compare uncompressed tables one by one
         for (uint16_t i = 0; i < num_tables_a; ++i) {
@@ -277,6 +283,9 @@ bool WoffProcessor::raw_equal(const std::filesystem::path& a, const std::filesys
             const uint32_t comp_len_b = read_be32(data_b.data() + entry_b + 8);
             const uint32_t offset_a = read_be32(data_a.data() + entry_a + 4);
             const uint32_t offset_b = read_be32(data_b.data() + entry_b + 4);
+
+            const auto stored_a = std::min(comp_len_a, orig_len_a), stored_b = std::min(comp_len_b, orig_len_b);
+            if (uint64_t{offset_a} + stored_a > data_a.size() || uint64_t{offset_b} + stored_b > data_b.size()) return false;
 
             std::vector<uint8_t> table_a;
             if (comp_len_a < orig_len_a) table_a = inflate_zlib(data_a.data() + offset_a, comp_len_a, orig_len_a);
