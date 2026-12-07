@@ -7,8 +7,10 @@
 #include "../../include/file_utils.hpp"
 #include <woff2/decode.h>
 #include <woff2/encode.h>
+#include <woff2/output.h>
 #include <brotli/decode.h>
 #include <fstream>
+#include <string>
 #include <vector>
 #include <stdexcept>
 
@@ -21,13 +23,14 @@ static std::vector<uint8_t> decode_to_ttf(const std::vector<uint8_t>& woff2_data
     if (ttf_size == 0) {
         throw std::runtime_error("Invalid WOFF2 container");
     }
-    std::vector<uint8_t> ttf_data(ttf_size);
-    if (!woff2::ConvertWOFF2ToTTF(ttf_data.data(), ttf_size, woff2_data.data(), woff2_data.size())) {
+    // the header's size isn't checked against the data: grow with what decodes, as woff2_decompress does
+    std::string ttf;
+    woff2::WOFF2StringOut out(&ttf);
+    out.SetMaxSize(ttf_size);
+    if (!woff2::ConvertWOFF2ToTTF(woff2_data.data(), woff2_data.size(), &out)) {
         throw std::runtime_error("Decoding WOFF2 to TTF failed");
     }
-
-    ttf_data.resize(ttf_size);
-    return ttf_data;
+    return std::vector<uint8_t>(ttf.begin(), ttf.begin() + static_cast<std::ptrdiff_t>(out.Size()));
 }
 
 // extracts the WOFF2 extended metadata block (WOFF-spec XML: license/credits/description),
