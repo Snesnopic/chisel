@@ -201,11 +201,6 @@ set(libdeflate_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third_party/libdeflate")
 set(libdeflate_BINARY_DIR "${CMAKE_BINARY_DIR}/third_party/libdeflate-build")
 add_subdirectory(${libdeflate_SOURCE_DIR} ${libdeflate_BINARY_DIR} EXCLUDE_FROM_ALL)
 
-# force libtiff to use our libdeflate
-set(DEFLATE_FOUND TRUE CACHE BOOL "" FORCE)
-set(DEFLATE_LIBRARY libdeflate_static CACHE STRING "" FORCE)
-set(DEFLATE_INCLUDE_DIR "${libdeflate_SOURCE_DIR}" CACHE PATH "" FORCE)
-
 # qadmimes
 add_subdirectory(third_party/qadmimes EXCLUDE_FROM_ALL)
 
@@ -569,6 +564,7 @@ set(lerc OFF CACHE BOOL "" FORCE)
 set(webp OFF CACHE BOOL "" FORCE)
 set(zstd OFF CACHE BOOL "" FORCE)
 set(lzma OFF CACHE BOOL "" FORCE)
+# libtiff only decodes here, through zlib; on, its FindDeflate would take a system libdeflate (Homebrew's is dynamic)
 set(libdeflate OFF CACHE BOOL "" FORCE)
 set(libtiff_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third_party/libtiff")
 set(libtiff_BINARY_DIR "${CMAKE_BINARY_DIR}/third_party/libtiff-build")
