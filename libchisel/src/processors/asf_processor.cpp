@@ -80,7 +80,8 @@ std::vector<AsfObject> parse_objects(std::ifstream& in, const uint64_t range_sta
         std::memcpy(obj.guid.data(), hdr, 16);
         obj.total_size = read_le64(hdr + 16);
 
-        if (obj.total_size < 24 || pos + obj.total_size > range_end) {
+        // compared without adding: a huge size would wrap pos around and loop forever
+        if (obj.total_size < 24 || obj.total_size > range_end - pos) {
             throw std::runtime_error("asf: object size out of range");
         }
 
