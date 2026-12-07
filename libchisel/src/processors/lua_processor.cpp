@@ -9,6 +9,7 @@
 #include <vector>
 #include <stdexcept>
 #include <cstring>
+#include <cstdint>
 
 /**
  * @file lua_processor.cpp
@@ -118,9 +119,10 @@ public:
         return v;
     }
 
-    void skip(const std::size_t n) {
-        if (pos_ + n > buf_.size()) throw std::runtime_error("LuaProcessor: unexpected end of file");
-        pos_ += n;
+    // compared without adding: a size near 2^64 would wrap pos_ back into the buffer
+    void skip(const std::uint64_t n) {
+        if (n > buf_.size() - pos_) throw std::runtime_error("LuaProcessor: unexpected end of file");
+        pos_ += static_cast<std::size_t>(n);
     }
 
     /**
@@ -131,10 +133,10 @@ public:
      * corrupted or desynced size field fails cleanly here instead of driving an
      * out-of-bounds read in the caller.
      */
-    const uint8_t* take(const std::size_t n) {
-        if (pos_ + n > buf_.size()) throw std::runtime_error("LuaProcessor: unexpected end of file");
+    const uint8_t* take(const std::uint64_t n) {
+        if (n > buf_.size() - pos_) throw std::runtime_error("LuaProcessor: unexpected end of file");
         const uint8_t* p = buf_.data() + pos_;
-        pos_ += n;
+        pos_ += static_cast<std::size_t>(n);
         return p;
     }
 
@@ -189,7 +191,7 @@ void write_sized(ByteWriter& w, const uint64_t v, const int size_t_width) {
  */
 void skip_lua_string_51(ByteReader& r, const int size_t_width) {
     const uint64_t len = read_sized(r, size_t_width);
-    if (len > 0) r.skip(static_cast<std::size_t>(len));
+    if (len > 0) r.skip(len);
 }
 
 /**
@@ -199,7 +201,7 @@ void skip_lua_string_53(ByteReader& r, const int size_t_width) {
     uint64_t size = r.read_u8();
     if (size == 0xFF) size = read_sized(r, size_t_width);
     if (size == 0) return; // nil string
-    r.skip(static_cast<std::size_t>(size - 1)); // encoded value is length+1
+    r.skip(size - 1); // encoded value is length+1
 }
 
 /**
@@ -209,8 +211,8 @@ void copy_lua_string_51(ByteReader& r, ByteWriter& w, const int size_t_width) {
     const uint64_t len = read_sized(r, size_t_width);
     write_sized(w, len, size_t_width);
     if (len > 0) {
-        const auto n = static_cast<std::size_t>(len);
-        w.write_bytes(r.take(n), n);
+        const uint8_t* bytes = r.take(len); // checked in 64 bits before narrowing
+        w.write_bytes(bytes, static_cast<std::size_t>(len));
     }
 }
 
@@ -225,13 +227,17 @@ void copy_lua_string_53(ByteReader& r, ByteWriter& w, const int size_t_width) {
         write_sized(w, size, size_t_width);
     }
     if (size == 0) return; // nil string
-    const auto n = static_cast<std::size_t>(size - 1); // encoded value is length+1
-    w.write_bytes(r.take(n), n);
+    const uint8_t* bytes = r.take(size - 1); // encoded value is length+1
+    w.write_bytes(bytes, static_cast<std::size_t>(size - 1));
 }
+
+// luac's parser stops at 200 nested C levels, so functions nested deeper mean a damaged file
+constexpr int kMaxProtoDepth = 1000;
 
 // ─── Lua 5.1 prototype parser ─────────────────────────────────────────────────
 
-void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width) {
+void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
+    if (depth > kMaxProtoDepth) throw std::runtime_error("LuaProcessor: functions nested too deeply");
     // source name → zero it out (write empty string, still size_t_width bytes)
     skip_lua_string_51(r, size_t_width);
     write_sized(w, 0, size_t_width);
@@ -248,7 +254,7 @@ void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width) {
     // instruction list
     const uint32_t size_code = r.read_u32();
     w.write_u32(size_code);
-    w.write_bytes(r.take(static_cast<std::size_t>(size_code) * 4), static_cast<std::size_t>(size_code) * 4);
+    w.write_bytes(r.take(std::uint64_t{size_code} * 4), std::size_t{size_code} * 4);
 
     // constant list
     const uint32_t size_const = r.read_u32();
@@ -274,14 +280,14 @@ void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width) {
     const uint32_t size_proto = r.read_u32();
     w.write_u32(size_proto);
     for (uint32_t i = 0; i < size_proto; ++i) {
-        parse_proto_51(r, w, size_t_width);
+        parse_proto_51(r, w, size_t_width, depth + 1);
     }
 
     // --- debug section — strip entirely ---
 
     // lineinfo: int32 count + count*int32
     const uint32_t size_lineinfo = r.read_u32();
-    r.skip(static_cast<std::size_t>(size_lineinfo) * 4);
+    r.skip(std::uint64_t{size_lineinfo} * 4);
     w.write_u32(0); // stripped
 
     // locvars: int32 count + per entry: string + int32 + int32
@@ -302,7 +308,8 @@ void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width) {
 
 // ─── Lua 5.2 prototype parser ─────────────────────────────────────────────────
 
-void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width) {
+void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
+    if (depth > kMaxProtoDepth) throw std::runtime_error("LuaProcessor: functions nested too deeply");
     // NOTE: unlike 5.1/5.3, 5.2's LoadFunction does NOT read a source name
     // first -- that field was moved into LoadDebug (it's the first thing in
     // the debug section instead), a format change specific to this version
@@ -318,7 +325,7 @@ void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width) {
     // instruction list
     const uint32_t size_code = r.read_u32();
     w.write_u32(size_code);
-    w.write_bytes(r.take(static_cast<std::size_t>(size_code) * 4), static_cast<std::size_t>(size_code) * 4);
+    w.write_bytes(r.take(std::uint64_t{size_code} * 4), std::size_t{size_code} * 4);
 
     // constant list
     const uint32_t size_const = r.read_u32();
@@ -342,7 +349,7 @@ void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width) {
     const uint32_t size_proto = r.read_u32();
     w.write_u32(size_proto);
     for (uint32_t i = 0; i < size_proto; ++i) {
-        parse_proto_52(r, w, size_t_width);
+        parse_proto_52(r, w, size_t_width, depth + 1);
     }
 
     // upvalue descriptors (instack + idx, NOT names) -- comes after constants/protos
@@ -359,7 +366,7 @@ void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width) {
 
     // lineinfo
     const uint32_t size_lineinfo = r.read_u32();
-    r.skip(static_cast<std::size_t>(size_lineinfo) * 4);
+    r.skip(std::uint64_t{size_lineinfo} * 4);
     w.write_u32(0);
 
     // locvars
@@ -380,7 +387,8 @@ void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width) {
 
 // ─── Lua 5.3 prototype parser ─────────────────────────────────────────────────
 
-void parse_proto_53(ByteReader& r, ByteWriter& w, const int size_t_width) {
+void parse_proto_53(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
+    if (depth > kMaxProtoDepth) throw std::runtime_error("LuaProcessor: functions nested too deeply");
     // source name → zero (5.3 uses length-prefixed string without NUL)
     skip_lua_string_53(r, size_t_width);
     w.write_u8(0); // nil string
@@ -395,7 +403,7 @@ void parse_proto_53(ByteReader& r, ByteWriter& w, const int size_t_width) {
     // instruction list
     const uint32_t size_code = r.read_u32();
     w.write_u32(size_code);
-    w.write_bytes(r.take(static_cast<std::size_t>(size_code) * 4), static_cast<std::size_t>(size_code) * 4);
+    w.write_bytes(r.take(std::uint64_t{size_code} * 4), std::size_t{size_code} * 4);
 
     // constant list — 5.3 uses different tags
     const uint32_t size_const = r.read_u32();
@@ -429,12 +437,12 @@ void parse_proto_53(ByteReader& r, ByteWriter& w, const int size_t_width) {
     const uint32_t size_proto = r.read_u32();
     w.write_u32(size_proto);
     for (uint32_t i = 0; i < size_proto; ++i) {
-        parse_proto_53(r, w, size_t_width);
+        parse_proto_53(r, w, size_t_width, depth + 1);
     }
 
     // --- debug section — strip ---
     const uint32_t size_lineinfo = r.read_u32();
-    r.skip(static_cast<std::size_t>(size_lineinfo) * 4);
+    r.skip(std::uint64_t{size_lineinfo} * 4);
     w.write_u32(0);
 
     const uint32_t size_locvars = r.read_u32();
