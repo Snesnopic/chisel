@@ -30,8 +30,9 @@ std::optional<ExtractedContent> RdbProcessor::prepare_extraction(const std::file
     uint64_t index_offset = read_le64(data.data() + 0x14);
     uint64_t content_offset = index_offset + read_le64(data.data() + 0x1C);
 
-    if (content_offset < index_offset || content_offset > data.size()) {
-        Logger::log(LogLevel::Warning, "rdb offsets out of bounds", get_name());
+    // the index can't start inside the header: a rebuild from it would hold nothing
+    if (index_offset < 0x24 || content_offset < index_offset || content_offset > data.size()) {
+        Logger::log(LogLevel::Warning, "Damaged RDB (index offsets out of bounds), left as is: " + input_path.string(), get_name());
         return std::nullopt;
     }
 
