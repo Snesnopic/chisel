@@ -110,6 +110,12 @@ bool is_ascii_stl(const std::vector<uint8_t>& data) {
     return true;
 }
 
+// a file that doesn't parse as STL: left as it is with a warning
+class DamagedStl final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 /**
  * @brief Parse an ASCII STL into a list of triangles.
  *
@@ -147,38 +153,52 @@ std::string to_lower(std::string s) {
 void expect_keyword(std::istringstream& ss, const char* expected) {
     std::string token;
     if (!(ss >> token) || to_lower(token) != expected)
-        throw std::runtime_error(std::string("StlProcessor: expected '") + expected + "', got '" + token + "'");
+        throw DamagedStl(std::string("expected '") + expected + "', got '" + token + "'");
 }
 
 std::vector<StlTriangle> parse_ascii_stl(const std::vector<uint8_t>& data) {
-    std::string text(reinterpret_cast<const char*>(data.data()), data.size());
+    // is_ascii_stl() accepts a UTF-8 BOM before "solid"
+    const std::size_t bom = data.size() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF ? 3 : 0;
+    std::string text(reinterpret_cast<const char*>(data.data()) + bom, data.size() - bom);
     std::istringstream ss(text);
     std::string token;
 
     // Consume "solid [name]"
     if (!(ss >> token) || to_lower(token) != "solid")
-        throw std::runtime_error("StlProcessor: ASCII STL does not start with 'solid'");
+        throw DamagedStl("ASCII STL does not start with 'solid'");
 
     // Skip remainder of "solid" line (name)
     std::string line;
     std::getline(ss, line);
 
     std::vector<StlTriangle> triangles;
+    bool ended = false;
 
     while (ss >> token) {
         const std::string lower = to_lower(token);
 
-        if (lower == "endsolid") break;
+        if (lower == "endsolid") {
+            // exporters write one solid per part, one after another: every one of them is geometry
+            ended = true;
+            std::getline(ss, line);
+            if (!(ss >> token)) break;
+            const std::string next = to_lower(token);
+            if (next == "facet") throw DamagedStl("facet after endsolid");
+            if (next != "solid") break;
+            std::getline(ss, line);
+            ended = false;
+            continue;
+        }
 
         if (lower != "facet")
-            throw std::runtime_error("StlProcessor: expected 'facet', got '" + token + "'");
+            throw DamagedStl("expected 'facet', got '" + token + "'");
 
         StlTriangle tri{};
 
         // "normal nx ny nz"
         expect_keyword(ss, "normal");
         ss >> tri.normal[0] >> tri.normal[1] >> tri.normal[2];
-        if (!ss) throw std::runtime_error("StlProcessor: malformed normal in ASCII STL");
+        if (!ss) throw DamagedStl("malformed normal in ASCII STL");
 
         // "outer loop"
         expect_keyword(ss, "outer");
@@ -189,7 +209,7 @@ std::vector<StlTriangle> parse_ascii_stl(const std::vector<uint8_t>& data) {
             float* dst = (v == 0) ? tri.v1 : (v == 1) ? tri.v2 : tri.v3;
             expect_keyword(ss, "vertex");
             ss >> dst[0] >> dst[1] >> dst[2];
-            if (!ss) throw std::runtime_error("StlProcessor: malformed vertex in ASCII STL");
+            if (!ss) throw DamagedStl("malformed vertex in ASCII STL");
         }
 
         // "endloop", "endfacet"
@@ -200,8 +220,8 @@ std::vector<StlTriangle> parse_ascii_stl(const std::vector<uint8_t>& data) {
         triangles.push_back(tri);
     }
 
-    if (!ss && triangles.empty())
-        throw std::runtime_error("StlProcessor: failed to parse any triangles from ASCII STL");
+    if (!ended && !ss && triangles.empty())
+        throw DamagedStl("failed to parse any triangles from ASCII STL");
 
     return triangles;
 }
@@ -244,14 +264,14 @@ std::vector<uint8_t> write_binary_stl(const std::vector<StlTriangle>& triangles,
  */
 std::vector<StlTriangle> read_binary_triangles(const std::vector<uint8_t>& data) {
     if (data.size() < kBinaryHeaderSize + 4)
-        throw std::runtime_error("StlProcessor: binary STL too small");
+        throw DamagedStl("binary STL too small");
 
     uint32_t n_tri;
     std::memcpy(&n_tri, data.data() + kBinaryHeaderSize, 4);
 
     const std::size_t expected = kBinaryHeaderSize + 4 + static_cast<size_t>(n_tri) * kBinaryTriangleSize;
     if (data.size() < expected)
-        throw std::runtime_error("StlProcessor: truncated binary STL");
+        throw DamagedStl("truncated binary STL");
 
     std::vector<StlTriangle> out(n_tri);
     std::memcpy(out.data(), data.data() + kBinaryHeaderSize + 4, n_tri * kBinaryTriangleSize);
@@ -297,7 +317,15 @@ void StlProcessor::recompress(const std::filesystem::path& input_path,
 
     if (is_ascii_stl(in_data)) {
         Logger::log(LogLevel::Debug, "Detected ASCII STL, converting to binary", get_name());
-        const auto triangles = parse_ascii_stl(in_data);
+        std::vector<StlTriangle> triangles;
+        try {
+            triangles = parse_ascii_stl(in_data);
+        } catch (const DamagedStl& e) {
+            Logger::log(LogLevel::Warning, "Damaged STL (" + std::string(e.what()) + "), left as is: " + input_path.string(), get_name());
+            if (!write_file(output_path, in_data))
+                throw std::runtime_error("StlProcessor: failed to write output");
+            return;
+        }
         const auto out_data = write_binary_stl(triangles, nullptr, false);
 
         if (!write_file(output_path, out_data))
@@ -311,7 +339,10 @@ void StlProcessor::recompress(const std::filesystem::path& input_path,
     } else {
         // Already binary — optionally zero the header metadata field
         if (in_data.size() < kBinaryHeaderSize + 4) {
-            throw std::runtime_error("StlProcessor: binary STL is too small to be valid");
+            Logger::log(LogLevel::Warning, "Damaged STL (shorter than a binary STL's header), left as is: " + input_path.string(), get_name());
+            if (!write_file(output_path, in_data))
+                throw std::runtime_error("StlProcessor: failed to write output");
+            return;
         }
 
         auto out_data = in_data;
