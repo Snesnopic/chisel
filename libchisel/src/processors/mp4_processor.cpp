@@ -40,6 +40,12 @@ struct Box {
     }
 };
 
+// a file whose boxes don't fit inside it: left as it is with a warning
+class DamagedMp4 final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, const uint64_t range_end) {
     std::vector<Box> boxes;
     uint64_t pos = range_start;
@@ -48,7 +54,7 @@ std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, cons
         uint8_t hdr[16];
         in.seekg(static_cast<std::streamoff>(pos));
         in.read(reinterpret_cast<char*>(hdr), 8);
-        if (!in) throw std::runtime_error("mp4: truncated box header");
+        if (!in) throw DamagedMp4("truncated box header");
 
         Box box;
         box.start = pos;
@@ -56,9 +62,9 @@ std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, cons
         box.fourcc.assign(reinterpret_cast<char*>(hdr + 4), 4);
 
         if (size32 == 1) {
-            if (pos + 16 > range_end) throw std::runtime_error("mp4: truncated largesize box header");
+            if (pos + 16 > range_end) throw DamagedMp4("truncated largesize box header");
             in.read(reinterpret_cast<char*>(hdr + 8), 8);
-            if (!in) throw std::runtime_error("mp4: truncated largesize box header");
+            if (!in) throw DamagedMp4("truncated largesize box header");
             box.header_size = 16;
             box.total_size = read_be64(hdr + 8);
         } else if (size32 == 0) {
@@ -72,7 +78,7 @@ std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, cons
 
         // compared without adding: a 64-bit largesize could wrap pos around and loop forever
         if (box.total_size < box.header_size || box.total_size > range_end - pos) {
-            throw std::runtime_error("mp4: box '" + box.fourcc + "' size out of range");
+            throw DamagedMp4("box '" + box.fourcc + "' size out of range");
         }
 
         boxes.push_back(box);
@@ -200,12 +206,16 @@ private:
             uint8_t hdr[8];
             in.seekg(static_cast<std::streamoff>(child.payload_start()));
             in.read(reinterpret_cast<char*>(hdr), 8);
-            if (!in) throw std::runtime_error("mp4: truncated " + child.fourcc + " header");
+            if (!in || child.payload_size() < 8) throw DamagedMp4("truncated " + child.fourcc + " header");
 
             StcoInfo info;
             info.entries_pos = child.payload_start() + 8;
             info.entry_count = read_be32(hdr + 4);
             info.is64 = (child.fourcc == "co64");
+            // every entry is patched one by one: a count the box can't hold would run billions of reads
+            if (info.entry_count > (child.payload_size() - 8) / (info.is64 ? 8 : 4)) {
+                throw DamagedMp4(child.fourcc + " entries past the end of the box");
+            }
             stco_list.push_back(info);
         }
     }
@@ -367,7 +377,16 @@ void Mp4Processor::recompress(const fs::path& input,
     in.seekg(0);
 
     Mp4CleanupPlan plan;
-    plan.scan(in, file_size, options.preserve_metadata);
+    try {
+        plan.scan(in, file_size, options.preserve_metadata);
+        uint64_t removed = 0;
+        for (const auto& [start, length] : plan.removed_ranges) removed += length;
+        if (removed >= file_size) throw DamagedMp4("nothing but padding or metadata");
+    } catch (const DamagedMp4& e) {
+        Logger::log(LogLevel::Warning, "Damaged MP4 (" + std::string(e.what()) + "), left as is: " + input.string(), get_name());
+        fs::copy_file(input, output, fs::copy_options::overwrite_existing);
+        return;
+    }
 
     if (plan.has_fragments) {
         Logger::log(LogLevel::Warning, "Fragmented MP4, skipping container cleanup: " + input.string(), get_name());

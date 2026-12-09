@@ -53,6 +53,12 @@ const Guid kPaddingObject = parse_guid("1806D474-CADF-4509-A4BA-9AABCB96AAE8");
 const Guid kContentDescriptionObject = parse_guid("75B22633-668E-11CF-A6D9-00AA0062CE6C");
 const Guid kExtendedContentDescriptionObject = parse_guid("D2D0A440-E307-11D2-97F0-00A0C95EA850");
 
+// a file whose objects don't fit inside it: left as it is with a warning
+class DamagedAsf final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // ASF object: [16B GUID][8B QWORD size][payload]. Object Size includes this
 // 24-byte header. Both container types this processor descends into (Header
 // Object, Header Extension Object) have extra fixed fields between this base
@@ -73,7 +79,7 @@ std::vector<AsfObject> parse_objects(std::ifstream& in, const uint64_t range_sta
         uint8_t hdr[24];
         in.seekg(static_cast<std::streamoff>(pos));
         in.read(reinterpret_cast<char*>(hdr), 24);
-        if (!in) throw std::runtime_error("asf: truncated object header");
+        if (!in) throw DamagedAsf("truncated object header");
 
         AsfObject obj;
         obj.start = pos;
@@ -82,7 +88,7 @@ std::vector<AsfObject> parse_objects(std::ifstream& in, const uint64_t range_sta
 
         // compared without adding: a huge size would wrap pos around and loop forever
         if (obj.total_size < 24 || obj.total_size > range_end - pos) {
-            throw std::runtime_error("asf: object size out of range");
+            throw DamagedAsf("object size out of range");
         }
 
         objects.push_back(obj);
@@ -145,7 +151,7 @@ private:
             uint8_t buf[4];
             in.seekg(static_cast<std::streamoff>(header.start + 24));
             in.read(reinterpret_cast<char*>(buf), 4);
-            if (!in) throw std::runtime_error("asf: truncated Number of Header Objects field");
+            if (!in) throw DamagedAsf("truncated Number of Header Objects field");
             const uint32_t original_count = read_le32(buf);
             field_patches.emplace_back(header.start + 24, original_count - removed_count, 4);
         }
@@ -239,7 +245,13 @@ void AsfProcessor::recompress(const fs::path& input,
     in.seekg(0);
 
     AsfCleanupPlan plan;
-    plan.scan(in, file_size, options.preserve_metadata);
+    try {
+        plan.scan(in, file_size, options.preserve_metadata);
+    } catch (const DamagedAsf& e) {
+        Logger::log(LogLevel::Warning, "Damaged ASF (" + std::string(e.what()) + "), left as is: " + input.string(), get_name());
+        fs::copy_file(input, output, fs::copy_options::overwrite_existing);
+        return;
+    }
 
     if (plan.removed_ranges.empty()) {
         AudioMetadataUtil::placeholderCopyRecompress(input, output, get_name());

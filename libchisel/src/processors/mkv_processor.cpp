@@ -158,7 +158,13 @@ std::filesystem::path MkvProcessor::finalize_extraction(const ExtractedContent &
     }
 
     if (!AudioMetadataUtil::rebuildCovers(final_temp_path, *state_ptr)) {
-        Logger::log(LogLevel::Error, "rebuildCovers failed", get_name());
+        // a file whose tracks chisel's own reader can't read either is damaged, not a failure of ours
+        if (!compare_mkv_tracks(content.original_path, content.original_path).source_read) {
+            Logger::log(LogLevel::Warning, "Damaged Matroska (attachments can't be rewritten), left as is: " +
+                        content.original_path.string(), get_name());
+        } else {
+            Logger::log(LogLevel::Error, "rebuildCovers failed", get_name());
+        }
         cleanup_temp_dir(content.temp_dir, get_name());
         std::filesystem::remove(final_temp_path);
         return {};

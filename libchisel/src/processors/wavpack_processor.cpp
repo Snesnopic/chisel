@@ -49,8 +49,9 @@ void WavPackProcessor::recompress(const std::filesystem::path& input,
     // hybrid-mode source would be silently decoded as its lossy-only approximation
     WavpackContext* ctx_in = WavpackOpenFileInput(input.string().c_str(), error, OPEN_TAGS | OPEN_WVC, 0);
     if (!ctx_in) {
-        Logger::log(LogLevel::Error, std::string("Wavpack open failed: ") + error, get_name());
-        throw std::runtime_error("WavPack open failed");
+        Logger::log(LogLevel::Warning, "Damaged WavPack (" + std::string(error) + "), left as is: " + input.string(), get_name());
+        std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+        return;
     }
 
     // prepare output

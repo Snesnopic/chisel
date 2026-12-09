@@ -89,15 +89,18 @@ int audio_layer(const fs::path& file) {
 
 } // namespace mpeg_layer
 
+enum class Frames { None, LastCutOff, Whole };
+
 // a frame the file cuts off would come out whole, playing longer than the original in most players
-bool last_frame_cut_off(const fs::path& file) {
+Frames scan_frames(const fs::path& file) {
     mp3packer::Mp3Reader reader(file.string());
     std::size_t end = 0;
     while (const auto frame = reader.read_next_frame()) {
         end = frame->frame_offset + frame->header.bitrate.frame_size;
     }
+    if (end == 0) return Frames::None;
     // the frames end past the data, or before a few bytes the reader neither parsed nor kept as junk
-    return end != 0 && end != reader.data().size() - reader.get_end_junk().size();
+    return end != reader.data().size() - reader.get_end_junk().size() ? Frames::LastCutOff : Frames::Whole;
 }
 
 } // namespace
@@ -121,8 +124,9 @@ void MpegProcessor::recompress(const fs::path& input,
         return;
     }
 
-    if (last_frame_cut_off(input)) {
-        Logger::log(LogLevel::Warning, "Last frame cut off, left as is: " + input.filename().string(), get_name());
+    if (const Frames frames = scan_frames(input); frames != Frames::Whole) {
+        Logger::log(LogLevel::Warning, std::string(frames == Frames::None ? "Damaged MP3 (no audio frames)" : "Last frame cut off") +
+                    ", left as is: " + input.filename().string(), get_name());
         fs::copy_file(input, output);
         return;
     }
