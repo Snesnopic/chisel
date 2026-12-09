@@ -99,15 +99,24 @@ void WoffProcessor::recompress(const std::filesystem::path& input_path,
     Logger::log(LogLevel::Debug, "starting woff recompression for " + input_path.string(), get_name());
 
     const auto data = read_file(input_path);
-    if (data.size() < 44) return; // WOFF header is strictly 44 bytes
 
-    if (read_be32(data.data()) != 0x774F4646) { // 'wOFF'
-        Logger::log(LogLevel::Warning, "invalid woff signature", get_name());
+    // a table that doesn't fit the file or doesn't inflate to its size is damage
+    const auto damaged = [&](const std::string& why) {
+        Logger::log(LogLevel::Warning, "Damaged WOFF (" + why + "), left as is: " + input_path.filename().string(), get_name());
+        if (!write_file(output_path, data)) throw std::runtime_error("can't write " + output_path.string());
+    };
+
+    // the WOFF header is 44 bytes
+    if (data.size() < 44 || read_be32(data.data()) != 0x774F4646) {
+        damaged("no WOFF header");
         return;
     }
 
     uint16_t num_tables = read_be16(data.data() + 12);
-    if (data.size() < 44 + static_cast<std::size_t>(num_tables) * 20) return;
+    if (data.size() < 44 + static_cast<std::size_t>(num_tables) * 20) {
+        damaged("table directory runs past the end");
+        return;
+    }
 
     std::vector<uint8_t> new_woff;
     new_woff.insert(new_woff.end(), data.begin(), data.begin() + 44);
@@ -117,11 +126,6 @@ void WoffProcessor::recompress(const std::filesystem::path& input_path,
 
     auto current_offset = static_cast<uint32_t>(new_woff.size());
 
-    // a table that doesn't fit the file or doesn't inflate to its size is damage
-    const auto damaged = [&](const std::string& why) {
-        Logger::log(LogLevel::Warning, "Damaged WOFF (" + why + "), left as is: " + input_path.filename().string(), get_name());
-        if (!write_file(output_path, data)) throw std::runtime_error("can't write " + output_path.string());
-    };
     std::vector<WoffTable> tables(num_tables);
     for (uint16_t i = 0; i < num_tables; ++i) {
         const std::size_t entry_pos = dir_offset + i * 20;

@@ -97,12 +97,25 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     in.h = bmpread_new(in.f);
     if (!in.h) throw std::runtime_error("BmpProcessor: failed to create read handle");
 
+    // what bmplib can't read is left as it is: embedded PNG or JPEG data is valid but unsupported, the rest is damage
+    const auto keep_original = [&](const BMPRESULT r) {
+        std::string err = bmp_errmsg(in.h);
+        if (err.empty()) err = bmplib_result_to_string(r);
+        if (r == BMP_RESULT_PNG || r == BMP_RESULT_JPEG) {
+            Logger::log(LogLevel::Info, std::string("BMP holding ") + (r == BMP_RESULT_PNG ? "PNG" : "JPEG") +
+                        " data, left as is: " + input.string(), get_name());
+        } else if (r == BMP_RESULT_INSANE) {
+            Logger::log(LogLevel::Warning, "BMP whose header claims more than bmplib's limit of " +
+                        std::to_string(INSANITY_LIMIT) + " MB, left as is: " + input.string(), get_name());
+        } else {
+            Logger::log(LogLevel::Warning, "Damaged BMP (" + err + "), left as is: " + input.string(), get_name());
+        }
+        std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+    };
+
     // Load info
     BMPRESULT res = bmpread_load_info(in.h);
     if (res != BMP_RESULT_OK) {
-        std::string err = bmp_errmsg(in.h);
-        if (err.empty()) err = bmplib_result_to_string(res);
-
         // If it's an array (BA), extraction should handle it, but recompress can't.
         if (res == BMP_RESULT_ARRAY) {
              Logger::log(LogLevel::Warning, "Input is a Bitmap Array (BA), skipping recompression.", get_name());
@@ -113,8 +126,8 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
              return;
         }
 
-        Logger::log(LogLevel::Error, "Bmplib read error: " + err, get_name());
-        throw std::runtime_error("BmpProcessor: failed to load info");
+        keep_original(res);
+        return;
     }
 
     // Get dimensions & properties
@@ -131,8 +144,10 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     const bool is_indexed = (num_colors > 0);
 
     if (is_indexed) {
-        if (bmpread_load_palette(in.h, &palette) != BMP_RESULT_OK) {
-             throw std::runtime_error("BmpProcessor: failed to load palette");
+        if (const BMPRESULT r = bmpread_load_palette(in.h, &palette); r != BMP_RESULT_OK) {
+            if (palette) free(palette);
+            keep_original(r);
+            return;
         }
         // If palette loaded, bmplib returns 8-bit indices
         channels = 1;
@@ -183,11 +198,9 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     // Load Pixels
     res = bmpread_load_image(in.h, &img_buffer);
     if (res != BMP_RESULT_OK) {
-        std::string err = bmp_errmsg(in.h);
-        if (err.empty()) err = bmplib_result_to_string(res);
         free_resources();
-        Logger::log(LogLevel::Error, "Failed to load image data: " + err, get_name());
-        throw std::runtime_error("BmpProcessor: failed to load image data");
+        keep_original(res);
+        return;
     }
 
     // 2. WRITE

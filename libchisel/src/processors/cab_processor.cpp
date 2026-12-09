@@ -129,19 +129,31 @@ struct CfData {
 
 // ─── safe reader ─────────────────────────────────────────────────────────────
 
+// a cabinet whose structures don't fit inside it: left as it is with a warning
+class DamagedCab final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// not a Microsoft cabinet: InstallShield and other formats share the extension
+class NotMscf final : public std::exception {};
+
+void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::path& input_path,
+                    const std::filesystem::path& output_path);
+
 struct Span {
     const uint8_t* data;
     std::size_t size;
     std::size_t pos = 0;
 
     void read(void* dst, const std::size_t n) {
-        if (pos + n > size) throw std::runtime_error("CabProcessor: unexpected end of data");
+        if (n > size - pos) throw DamagedCab("unexpected end of data");
         std::memcpy(dst, data + pos, n);
         pos += n;
     }
 
     void skip(const std::size_t n) {
-        if (pos + n > size) throw std::runtime_error("CabProcessor: unexpected end of data");
+        if (n > size - pos) throw DamagedCab("unexpected end of data");
         pos += n;
     }
 
@@ -158,7 +170,7 @@ struct Span {
  */
 std::vector<uint8_t> mszip_decompress(const uint8_t* src, const std::size_t src_len, const std::size_t uncomp_len) {
     if (src_len < 2 || src[0] != kMszipMagic[0] || src[1] != kMszipMagic[1])
-        throw std::runtime_error("CabProcessor: missing MSZIP 'CK' magic");
+        throw DamagedCab("MSZIP block without its 'CK' signature");
 
     libdeflate_decompressor* dec = libdeflate_alloc_decompressor();
     if (!dec) throw std::runtime_error("CabProcessor: libdeflate_alloc_decompressor failed");
@@ -290,8 +302,29 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
     Logger::log(LogLevel::Debug, "Entering recompress for " + input_path.string(), get_name());
 
     const auto in_data = read_file(input_path);
-    if (in_data.size() < sizeof(CfHeader))
-        throw std::runtime_error("CabProcessor: file too small");
+    const auto keep_original = [&] {
+        if (!write_file(output_path, in_data))
+            throw std::runtime_error("CabProcessor: failed to write output");
+    };
+    try {
+        recompress_cab(in_data, input_path, output_path);
+    } catch (const DamagedCab& e) {
+        Logger::log(LogLevel::Warning, "Damaged CAB (" + std::string(e.what()) + "), left as is: " + input_path.string(), get_name());
+        keep_original();
+    } catch (const NotMscf&) {
+        Logger::log(LogLevel::Info, "Not a Microsoft cabinet (MSCF), left as is: " + input_path.string(), get_name());
+        keep_original();
+    }
+}
+
+namespace {
+
+void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::path& input_path,
+                    const std::filesystem::path& output_path) {
+    if (in_data.size() < sizeof(CfHeader)) {
+        if (in_data.size() < 4 || std::memcmp(in_data.data(), kMscfSig, 4) != 0) throw NotMscf();
+        throw DamagedCab("shorter than a cabinet header");
+    }
 
     Span r{ in_data.data(), in_data.size() };
 
@@ -299,10 +332,7 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
     CfHeader hdr{};
     r.read(&hdr, sizeof(hdr));
 
-    if (std::memcmp(hdr.signature, kMscfSig, 4) != 0) {
-        // Installshield or unrelated CAB variant — not a standard MSCF file
-        throw std::runtime_error("CabProcessor: not an MSCF cabinet");
-    }
+    if (std::memcmp(hdr.signature, kMscfSig, 4) != 0) throw NotMscf();
 
     CfHeaderExt ext{};
     std::vector<uint8_t> reserve_hdr;
@@ -317,7 +347,7 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
     if (!is_safe_to_recompress(hdr, ext, reserve_hdr.empty() ? nullptr : reserve_hdr.data())) {
         Logger::log(LogLevel::Info,
             "Skipping " + input_path.filename().string() +
-            ": multi-volume, signed, or extended CAB", get_name());
+            ": multi-volume, signed, or extended CAB", "CabProcessor");
         // Copy input to output unchanged
         if (!write_file(output_path, in_data))
             throw std::runtime_error("CabProcessor: failed to copy input to output");
@@ -343,7 +373,7 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
             files_end = f.coffCabStart;
     }
     if (files_offset >= in_data.size() || files_end < files_offset)
-        throw std::runtime_error("CabProcessor: invalid coffFiles offset");
+        throw DamagedCab("file table offset out of range");
 
     std::vector<uint8_t> file_table(
         in_data.begin() + static_cast<ptrdiff_t>(files_offset),
@@ -415,7 +445,7 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
     libdeflate_free_compressor(comp);
 
     if (!any_improvement) {
-        Logger::log(LogLevel::Debug, "No improvement from MSZIP recompression, keeping original", get_name());
+        Logger::log(LogLevel::Debug, "No improvement from MSZIP recompression, keeping original", "CabProcessor");
         if (!write_file(output_path, in_data))
             throw std::runtime_error("CabProcessor: failed to write output");
         return;
@@ -488,8 +518,10 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
     Logger::log(LogLevel::Debug,
         "CAB recompressed: " + std::to_string(in_data.size()) +
         " → " + std::to_string(out.size()) + " bytes",
-        get_name());
+        "CabProcessor");
 }
+
+} // namespace
 
 bool CabProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     try {

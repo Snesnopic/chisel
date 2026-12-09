@@ -34,6 +34,12 @@ struct TopEntry {
     uint64_t data_size = 0;  // ckSize, or listSize - 4 (excludes listType)
 };
 
+// a file whose chunks don't fit inside it: left as it is with a warning
+class DamagedAvi final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 std::vector<TopEntry> parse_top_entries(std::ifstream& in, const uint64_t range_start, const uint64_t range_end) {
     std::vector<TopEntry> entries;
     uint64_t pos = range_start;
@@ -42,7 +48,7 @@ std::vector<TopEntry> parse_top_entries(std::ifstream& in, const uint64_t range_
         uint8_t hdr[12];
         in.seekg(static_cast<std::streamoff>(pos));
         in.read(reinterpret_cast<char*>(hdr), 8);
-        if (!in) throw std::runtime_error("avi: truncated chunk header");
+        if (!in) throw DamagedAvi("truncated chunk header");
 
         const std::string id0(reinterpret_cast<char*>(hdr), 4);
         const uint32_t size = read_le32(hdr + 4);
@@ -51,9 +57,9 @@ std::vector<TopEntry> parse_top_entries(std::ifstream& in, const uint64_t range_
         e.start = pos;
 
         if (id0 == "LIST") {
-            if (pos + 12 > range_end || size < 4) throw std::runtime_error("avi: truncated LIST header");
+            if (pos + 12 > range_end || size < 4) throw DamagedAvi("truncated LIST header");
             in.read(reinterpret_cast<char*>(hdr + 8), 4);
-            if (!in) throw std::runtime_error("avi: truncated LIST header");
+            if (!in) throw DamagedAvi("truncated LIST header");
             e.is_list = true;
             e.id.assign(reinterpret_cast<char*>(hdr + 8), 4);
             e.data_start = pos + 12;
@@ -70,7 +76,7 @@ std::vector<TopEntry> parse_top_entries(std::ifstream& in, const uint64_t range_
         // 'size' bytes, padded to an even boundary.
         const uint64_t padded = static_cast<uint64_t>(size) + (size & 1);
         e.total_size = 8 + padded;
-        if (pos + e.total_size > range_end) throw std::runtime_error("avi: entry '" + e.id + "' size out of range");
+        if (pos + e.total_size > range_end) throw DamagedAvi("chunk '" + e.id + "' runs past the end of its list");
 
         entries.push_back(e);
         pos += e.total_size;
@@ -89,7 +95,7 @@ public:
         in.seekg(0);
         in.read(reinterpret_cast<char*>(hdr), 12);
         if (!in || std::memcmp(hdr, "RIFF", 4) != 0 || std::memcmp(hdr + 8, "AVI ", 4) != 0) {
-            throw std::runtime_error("avi: not an AVI RIFF file");
+            throw DamagedAvi("no RIFF AVI header");
         }
         const uint32_t riff_payload_size = read_le32(hdr + 4);
 
@@ -280,7 +286,13 @@ void AviProcessor::recompress(const fs::path& input,
     in.seekg(0);
 
     AviCleanupPlan plan;
-    plan.scan(in, file_size, options.preserve_metadata);
+    try {
+        plan.scan(in, file_size, options.preserve_metadata);
+    } catch (const DamagedAvi& e) {
+        Logger::log(LogLevel::Warning, "Damaged AVI (" + std::string(e.what()) + "), left as is: " + input.string(), get_name());
+        fs::copy_file(input, output, fs::copy_options::overwrite_existing);
+        return;
+    }
 
     if (plan.removed_ranges.empty()) {
         fs::copy_file(input, output, fs::copy_options::overwrite_existing);

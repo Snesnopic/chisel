@@ -41,8 +41,9 @@ enum class ScanMode {
  *        progressive encoding with mozjpeg's scans, one with the scans jpegultrascan finds, and a baseline one: on
  *        small images the headers of the progressive scans outweigh their gain.
  * @throws Interrupted when a stop is requested during the scan search.
- * @param clean Set when libjpeg ended the image exactly at the end of @p in, without warnings.
- * @return False on a libjpeg error.
+ * @param clean Set when libjpeg read the image to exactly the end of @p in, without warnings; otherwise the image
+ *        is damaged and @p out is left empty.
+ * @return False on a libjpeg error while encoding.
  */
 bool transcode(std::span<const uint8_t> in, const MarkerPolicy& policy, ScanMode mode, std::vector<uint8_t>& out,
                bool& clean);

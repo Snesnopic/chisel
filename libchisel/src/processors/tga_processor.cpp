@@ -85,8 +85,14 @@ namespace {
         unsigned char* data = stbi_load_from_file(in_file.get(), &width, &height, &channels, 0);
         in_file.reset();
         if (!data) {
-            Logger::log(LogLevel::Error, std::string("Failed to load tga: ") + stbi_failure_reason(), get_name());
-            throw std::runtime_error("TgaProcessor: Failed to load TGA");
+            const std::string reason = stbi_failure_reason();
+            if (reason == "outofmem") {
+                Logger::log(LogLevel::Error, "Failed to load tga: out of memory", get_name());
+                throw std::runtime_error("TgaProcessor: Failed to load TGA");
+            }
+            Logger::log(LogLevel::Warning, "Damaged TGA (" + reason + "), left as is: " + input.string(), get_name());
+            std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+            return;
         }
 
         const unique_FILE out_file(chisel::open_file(output, "wb"));

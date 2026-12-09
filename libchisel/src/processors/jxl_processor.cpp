@@ -90,6 +90,8 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
 
     JxlBasicInfo info{};
     bool ok = true;
+    // the decoder rejecting the file, as opposed to a call of chisel's own failing
+    bool damaged = false;
 
     // without this the encoder falls back to a default color profile and pixel values drift on redecode
     JxlColorEncoding color_encoding{};
@@ -125,7 +127,7 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
 
     for (;;) {
         const JxlDecoderStatus status = JxlDecoderProcessInput(dec);
-        if (status == JXL_DEC_ERROR) { ok = false; break; }
+        if (status == JXL_DEC_ERROR) { ok = false; damaged = true; break; }
         if (status == JXL_DEC_BASIC_INFO) {
             if (JXL_DEC_SUCCESS != JxlDecoderGetBasicInfo(dec, &info)) { ok = false; break; }
 
@@ -197,6 +199,7 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
             // a box's contents come from the file, so a size past its end is a damaged header
             if (JXL_DEC_SUCCESS != JxlDecoderGetBoxSizeContents(dec, &box_size) || box_size > input_buf.size()) {
                 ok = false;
+                damaged = true;
                 break;
             }
 
@@ -227,6 +230,11 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
     }
     JxlDecoderDestroy(dec);
     if (!ok && pool && pool->stop_requested()) throw Interrupted{};
+    if (damaged) {
+        Logger::log(LogLevel::Warning, "Damaged JPEG XL (the decoder rejects it), left as is: " + input.string(), get_name());
+        std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+        return;
+    }
     if (!ok) throw std::runtime_error("JxlProcessor: decode failed");
 
     // false means the source was lossy (xyb_encoded); re-encoding lossless never shrinks it, so skip like webp/jpeg

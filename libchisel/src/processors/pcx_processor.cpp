@@ -41,6 +41,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// a valid header describing a layout this processor doesn't write: left as it is with a note
+class UnsupportedPcx final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 /**
  * @brief Canonical PCX RLE encoder mimicking ImageMagick's behavior.
  */
@@ -71,7 +77,8 @@ void encode_pcx_rle(const uint8_t* raw_data, const std::size_t length, std::ostr
 std::vector<uint8_t> decode_pcx(std::istream& is, PcxHeader& header, std::vector<uint8_t>& palette,
                                  const std::streamoff page_end = -1) {
     is.read(reinterpret_cast<char*>(&header), sizeof(PcxHeader));
-    if (!is || header.identifier != 0x0A) throw std::runtime_error("Invalid PCX identifier");
+    if (!is || header.identifier != 0x0A) throw DamagedPcx("no PCX header");
+    if (header.x_max < header.x_min || header.y_max < header.y_min) throw DamagedPcx("image bounds reversed");
 
     const std::size_t width = static_cast<size_t>(header.x_max) - header.x_min + 1;
     const std::size_t height = static_cast<size_t>(header.y_max) - header.y_min + 1;
@@ -80,16 +87,17 @@ std::vector<uint8_t> decode_pcx(std::istream& is, PcxHeader& header, std::vector
 
     Logger::log(LogLevel::Debug, "PCX Dimensions: " + std::to_string(width) + "x" + std::to_string(height) + " planes=" + std::to_string(planes) + " bpl=" + std::to_string(bpl), "PcxProcessor");
 
-    if (width == 0 || height == 0 || planes == 0 || bpl == 0 || planes > 4 || width > 32768 || height > 32768) {
-        throw std::runtime_error("PcxProcessor: invalid or unsupported image dimensions/planes");
+    if (planes == 0 || bpl == 0) throw DamagedPcx("no color planes or bytes per line");
+    if (planes > 4 || width > 32768 || height > 32768) {
+        throw UnsupportedPcx(std::to_string(width) + "x" + std::to_string(height) + " with " + std::to_string(planes) + " planes");
     }
     const std::size_t bits = header.bits_per_pixel;
     if (bits != 1 && bits != 2 && bits != 4 && bits != 8) {
-        throw std::runtime_error("PcxProcessor: unsupported bits per pixel");
+        throw UnsupportedPcx(std::to_string(bits) + " bits per pixel");
     }
     // the bytes of a plane's row that hold pixels; the rest of its bytes_per_line is padding
     const std::size_t used = (width * bits + 7) / 8;
-    if (bpl < used) throw std::runtime_error("PcxProcessor: bytes per line shorter than the pixels");
+    if (bpl < used) throw DamagedPcx("bytes per line shorter than the pixels");
 
     // a pair of bytes expands to at most 63, so the data left bounds the image before allocating it
     const std::streamoff start = is.tellg();
@@ -230,6 +238,8 @@ void PcxProcessor::recompress(const std::filesystem::path& input,
                     write_pcx_internal(os, h_page, pix, pal, options.preserve_metadata);
                 } catch (const DamagedPcx&) {
                     throw;
+                } catch (const UnsupportedPcx&) {
+                    throw;
                 } catch (const std::exception& e) {
                     Logger::log(LogLevel::Error, "DCX page decode failed at offset " + std::to_string(off) + ": " + std::string(e.what()), get_name());
                     // In case of failure, we must maintain the DCX structure integrity or abort
@@ -260,6 +270,10 @@ void PcxProcessor::recompress(const std::filesystem::path& input,
         }
     } catch (const DamagedPcx& e) {
         Logger::log(LogLevel::Warning, "Damaged PCX (" + std::string(e.what()) + "), left as is: " + input.string(), get_name());
+        std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+        return;
+    } catch (const UnsupportedPcx& e) {
+        Logger::log(LogLevel::Info, "PCX layout not supported (" + std::string(e.what()) + "), left as is: " + input.string(), get_name());
         std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
         return;
     }

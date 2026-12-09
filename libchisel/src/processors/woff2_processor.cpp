@@ -17,18 +17,24 @@
 
 namespace chisel {
 
+// a file the woff2 decoder rejects: left as it is with a warning
+class DamagedWoff2 final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 // decode woff2 container to raw ttf payload
 static std::vector<uint8_t> decode_to_ttf(const std::vector<uint8_t>& woff2_data) {
     const size_t ttf_size = woff2::ComputeWOFF2FinalSize(woff2_data.data(), woff2_data.size());
     if (ttf_size == 0) {
-        throw std::runtime_error("Invalid WOFF2 container");
+        throw DamagedWoff2("invalid header");
     }
     // the header's size isn't checked against the data: grow with what decodes, as woff2_decompress does
     std::string ttf;
     woff2::WOFF2StringOut out(&ttf);
     out.SetMaxSize(ttf_size);
     if (!woff2::ConvertWOFF2ToTTF(woff2_data.data(), woff2_data.size(), &out)) {
-        throw std::runtime_error("Decoding WOFF2 to TTF failed");
+        throw DamagedWoff2("font data doesn't decode");
     }
     return std::vector<uint8_t>(ttf.begin(), ttf.begin() + static_cast<std::ptrdiff_t>(out.Size()));
 }
@@ -65,7 +71,14 @@ void Woff2Processor::recompress(const std::filesystem::path& input,
     Logger::log(LogLevel::Debug, "Starting WOFF2 recompression for " + input.string(), get_name());
 
     const auto input_data = chisel::read_file(input);
-    const auto ttf_data = decode_to_ttf(input_data);
+    std::vector<uint8_t> ttf_data;
+    try {
+        ttf_data = decode_to_ttf(input_data);
+    } catch (const DamagedWoff2& e) {
+        Logger::log(LogLevel::Warning, "Damaged WOFF2 (" + std::string(e.what()) + "), left as is: " + input.string(), get_name());
+        std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+        return;
+    }
 
     // force highest brotli dictionary quality
     woff2::WOFF2Params params;

@@ -91,17 +91,23 @@ constexpr uint8_t kVer53 = 0x53;
 
 // ─── reader/writer helpers ────────────────────────────────────────────────────
 
+// bytecode that doesn't parse: the file is left as it is with a warning
+class DamagedLua final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class ByteReader {
 public:
     explicit ByteReader(const std::vector<uint8_t>& buf) : buf_(buf), pos_(0) {}
 
     uint8_t read_u8() {
-        if (pos_ >= buf_.size()) throw std::runtime_error("LuaProcessor: unexpected end of file");
+        if (pos_ >= buf_.size()) throw DamagedLua("unexpected end of file");
         return buf_[pos_++];
     }
 
     uint32_t read_u32() {
-        if (pos_ + 4 > buf_.size()) throw std::runtime_error("LuaProcessor: unexpected end of file");
+        if (pos_ + 4 > buf_.size()) throw DamagedLua("unexpected end of file");
         const uint32_t v = static_cast<uint32_t>(buf_[pos_])
                    | (static_cast<uint32_t>(buf_[pos_+1]) << 8)
                    | (static_cast<uint32_t>(buf_[pos_+2]) << 16)
@@ -111,7 +117,7 @@ public:
     }
 
     uint64_t read_u64() {
-        if (pos_ + 8 > buf_.size()) throw std::runtime_error("LuaProcessor: unexpected end of file");
+        if (pos_ + 8 > buf_.size()) throw DamagedLua("unexpected end of file");
         uint64_t v = 0;
         for (size_t i = 0; i < 8; ++i)
             v |= (static_cast<uint64_t>(buf_[pos_+i]) << (8*i));
@@ -121,7 +127,7 @@ public:
 
     // compared without adding: a size near 2^64 would wrap pos_ back into the buffer
     void skip(const std::uint64_t n) {
-        if (n > buf_.size() - pos_) throw std::runtime_error("LuaProcessor: unexpected end of file");
+        if (n > buf_.size() - pos_) throw DamagedLua("unexpected end of file");
         pos_ += static_cast<std::size_t>(n);
     }
 
@@ -134,7 +140,7 @@ public:
      * out-of-bounds read in the caller.
      */
     const uint8_t* take(const std::uint64_t n) {
-        if (n > buf_.size() - pos_) throw std::runtime_error("LuaProcessor: unexpected end of file");
+        if (n > buf_.size() - pos_) throw DamagedLua("unexpected end of file");
         const uint8_t* p = buf_.data() + pos_;
         pos_ += static_cast<std::size_t>(n);
         return p;
@@ -237,7 +243,7 @@ constexpr int kMaxProtoDepth = 1000;
 // ─── Lua 5.1 prototype parser ─────────────────────────────────────────────────
 
 void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
-    if (depth > kMaxProtoDepth) throw std::runtime_error("LuaProcessor: functions nested too deeply");
+    if (depth > kMaxProtoDepth) throw DamagedLua("functions nested too deeply");
     // source name → zero it out (write empty string, still size_t_width bytes)
     skip_lua_string_51(r, size_t_width);
     write_sized(w, 0, size_t_width);
@@ -272,7 +278,7 @@ void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width, const 
                 copy_lua_string_51(r, w, size_t_width);
                 break;
             default:
-                throw std::runtime_error("LuaProcessor 5.1: unknown constant type " + std::to_string(tag));
+                throw DamagedLua("unknown Lua 5.1 constant type " + std::to_string(tag));
         }
     }
 
@@ -309,7 +315,7 @@ void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width, const 
 // ─── Lua 5.2 prototype parser ─────────────────────────────────────────────────
 
 void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
-    if (depth > kMaxProtoDepth) throw std::runtime_error("LuaProcessor: functions nested too deeply");
+    if (depth > kMaxProtoDepth) throw DamagedLua("functions nested too deeply");
     // NOTE: unlike 5.1/5.3, 5.2's LoadFunction does NOT read a source name
     // first -- that field was moved into LoadDebug (it's the first thing in
     // the debug section instead), a format change specific to this version
@@ -341,7 +347,7 @@ void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width, const 
                 copy_lua_string_51(r, w, size_t_width);
                 break;
             default:
-                throw std::runtime_error("LuaProcessor 5.2: unknown constant type " + std::to_string(tag));
+                throw DamagedLua("unknown Lua 5.2 constant type " + std::to_string(tag));
         }
     }
 
@@ -388,7 +394,7 @@ void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width, const 
 // ─── Lua 5.3 prototype parser ─────────────────────────────────────────────────
 
 void parse_proto_53(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
-    if (depth > kMaxProtoDepth) throw std::runtime_error("LuaProcessor: functions nested too deeply");
+    if (depth > kMaxProtoDepth) throw DamagedLua("functions nested too deeply");
     // source name → zero (5.3 uses length-prefixed string without NUL)
     skip_lua_string_53(r, size_t_width);
     w.write_u8(0); // nil string
@@ -421,7 +427,7 @@ void parse_proto_53(ByteReader& r, ByteWriter& w, const int size_t_width, const 
                 copy_lua_string_53(r, w, size_t_width);
                 break;
             default:
-                throw std::runtime_error("LuaProcessor 5.3: unknown constant type " + std::to_string(tag));
+                throw DamagedLua("unknown Lua 5.3 constant type " + std::to_string(tag));
         }
     }
 
@@ -568,7 +574,15 @@ void LuaProcessor::recompress(const std::filesystem::path& input_path,
         return;
     }
 
-    const auto out_data = strip_debug(in_data);
+    std::vector<uint8_t> out_data;
+    try {
+        out_data = strip_debug(in_data);
+    } catch (const DamagedLua& e) {
+        Logger::log(LogLevel::Warning, "Damaged Lua bytecode (" + std::string(e.what()) + "), left as is: " + input_path.string(), get_name());
+        if (!write_file(output_path, in_data))
+            throw std::runtime_error("LuaProcessor: failed to write output");
+        return;
+    }
     if (out_data.empty()) {
         Logger::log(LogLevel::Warning, "Lua debug strip returned empty result, keeping original", get_name());
         if (!write_file(output_path, in_data))

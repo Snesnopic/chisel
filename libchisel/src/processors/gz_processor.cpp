@@ -397,7 +397,11 @@ void GzProcessor::recompress(const std::filesystem::path& input_path,
 
     if (in_data.size() < 18 ||
         in_data[0] != kGzId1 || in_data[1] != kGzId2) {
-        throw std::runtime_error("GzProcessor: not a valid gzip file");
+        Logger::log(LogLevel::Warning, "Damaged gzip data (no gzip header), leaving " + input_path.filename().string() +
+                    " unchanged", get_name());
+        if (!write_file(output_path, in_data))
+            throw std::runtime_error("GzProcessor: failed to write output to " + output_path.string());
+        return;
     }
 
     libdeflate_compressor* comp = libdeflate_alloc_compressor(kGzDeflateLevel);

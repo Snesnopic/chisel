@@ -189,7 +189,15 @@ bool transcode(const std::span<const uint8_t> in, const MarkerPolicy& policy, co
         dest[i].pub.term_destination = vector_term;
     }
 
-    if (setjmp(jsrcerr.setjmp_buffer) || setjmp(jdsterr.setjmp_buffer)) {
+    // a source libjpeg can't read is damaged, which the callers handle through clean
+    if (setjmp(jsrcerr.setjmp_buffer)) {
+        for (auto& d : dstinfo) jpeg_destroy_compress(&d);
+        jpeg_destroy_decompress(&srcinfo);
+        out.clear();
+        clean = false;
+        return true;
+    }
+    if (setjmp(jdsterr.setjmp_buffer)) {
         for (auto& d : dstinfo) jpeg_destroy_compress(&d);
         jpeg_destroy_decompress(&srcinfo);
         return false;
@@ -207,7 +215,9 @@ bool transcode(const std::span<const uint8_t> in, const MarkerPolicy& policy, co
     if (jpeg_read_header(&srcinfo, TRUE) != JPEG_HEADER_OK) {
         for (auto& d : dstinfo) jpeg_destroy_compress(&d);
         jpeg_destroy_decompress(&srcinfo);
-        return false;
+        out.clear();
+        clean = false;
+        return true;
     }
 
     Logger::log(LogLevel::Debug,
@@ -218,8 +228,13 @@ bool transcode(const std::span<const uint8_t> in, const MarkerPolicy& policy, co
 
     jvirt_barray_ptr *coef_arrays = jpeg_read_coefficients(&srcinfo);
     clean = srcinfo.src->bytes_in_buffer == 0 && jsrcerr.pub.num_warnings == 0;
-    // callers keep damaged images as they are, so the slow search would be wasted on them
-    wanted[2] = wanted[2] && clean;
+    // callers keep damaged images as they are, and their coefficients may not even encode
+    if (!clean) {
+        for (auto& d : dstinfo) jpeg_destroy_compress(&d);
+        jpeg_destroy_decompress(&srcinfo);
+        out.clear();
+        return true;
+    }
     if (wanted[2]) {
         try {
             found = find_scans(&srcinfo, coef_arrays);
