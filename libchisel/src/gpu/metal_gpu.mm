@@ -21,6 +21,14 @@ struct PriceParams {
     uint32_t count;
 };
 
+// matches ZopfliParams in zopfli_match.metal
+struct ZopfliParams {
+    uint32_t instart;
+    uint32_t inend;
+    uint32_t first;
+    uint32_t count;
+};
+
 id<MTLComputePipelineState> pipeline(id<MTLDevice> device, id<MTLLibrary> library, NSString* name) {
     id<MTLFunction> function = [library newFunctionWithName:name];
     if (function == nil) return nil;
@@ -41,6 +49,7 @@ public:
     id<MTLCommandQueue> queue = nil;
     id<MTLComputePipelineState> counts = nil;
     id<MTLComputePipelineState> fold = nil;
+    id<MTLComputePipelineState> walk = nil;
     std::string device_name;
 
     std::string name() const override { return device_name; }
@@ -106,7 +115,65 @@ public:
         return true;
     }
 
+    bool zopfli_walk(const int slot, const ZopfliChunk& chunk, const bool last, uint16_t* length, uint16_t* dist,
+                     uint8_t* sublen, double& seconds, std::string& error) override {
+        ZopfliBuffers& b = zopfli_[slot];
+        const std::size_t padded = chunk.bytes + 258;
+        const std::size_t outs = chunk.out_positions;
+        @autoreleasepool {
+            constexpr MTLResourceOptions shared = MTLResourceStorageModeShared;
+            if (!ensure(device, b.in, padded, shared) || !ensure(device, b.same, padded * 2, shared) ||
+                !ensure(device, b.val2, padded * 2, shared) || !ensure(device, b.prev1, padded * 2, shared) ||
+                !ensure(device, b.prev2, padded * 2, shared) || !ensure(device, b.length, outs * 2, shared) ||
+                !ensure(device, b.dist, outs * 2, shared) || !ensure(device, b.sublen, outs * 48, shared)) {
+                error = "out of GPU memory";
+                return false;
+            }
+            if (chunk.new_block) {
+                std::memcpy(b.in.contents, chunk.in, padded);
+                std::memcpy(b.same.contents, chunk.same, padded * 2);
+                std::memcpy(b.val2.contents, chunk.val2, padded * 2);
+                std::memcpy(b.prev1.contents, chunk.prev1, padded * 2);
+                std::memcpy(b.prev2.contents, chunk.prev2, padded * 2);
+            }
+            const ZopfliParams params{.instart = chunk.instart, .inend = chunk.inend, .first = chunk.first,
+                                      .count = chunk.count};
+            id<MTLCommandBuffer> commands = [queue commandBuffer];
+            id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+            [encoder setComputePipelineState:walk];
+            id<MTLBuffer> buffers[] = {b.in, b.same, b.val2, b.prev1, b.prev2, b.length, b.dist, b.sublen};
+            for (NSUInteger i = 0; i < 8; ++i) [encoder setBuffer:buffers[i] offset:0 atIndex:i];
+            [encoder setBytes:&params length:sizeof(params) atIndex:8];
+            [encoder dispatchThreads:MTLSizeMake(chunk.count, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+            [encoder endEncoding];
+            [commands commit];
+            [commands waitUntilCompleted];
+            if (commands.status != MTLCommandBufferStatusCompleted) {
+                error = commands.error ? commands.error.localizedDescription.UTF8String : "no reason given";
+                return false;
+            }
+            seconds += commands.GPUEndTime - commands.GPUStartTime;
+            if (last) {
+                std::memcpy(length, b.length.contents, outs * 2);
+                std::memcpy(dist, b.dist.contents, outs * 2);
+                std::memcpy(sublen, b.sublen.contents, outs * 48);
+            }
+        }
+        return true;
+    }
+
 private:
+    struct ZopfliBuffers {
+        id<MTLBuffer> in = nil;
+        id<MTLBuffer> same = nil;
+        id<MTLBuffer> val2 = nil;
+        id<MTLBuffer> prev1 = nil;
+        id<MTLBuffer> prev2 = nil;
+        id<MTLBuffer> length = nil;
+        id<MTLBuffer> dist = nil;
+        id<MTLBuffer> sublen = nil;
+    };
+    ZopfliBuffers zopfli_[kSlots];
     struct Buffers {
         id<MTLBuffer> samples = nil;
         id<MTLBuffer> qc = nil;
@@ -134,8 +201,9 @@ Backend* metal_backend() {
             }
             id<MTLComputePipelineState> counts = pipeline(device, library, @"lpc_counts");
             id<MTLComputePipelineState> fold = pipeline(device, library, @"lpc_fold");
+            id<MTLComputePipelineState> walk = pipeline(device, library, @"zopfli_walk");
             // both run 256 threads to a threadgroup
-            if (counts == nil || fold == nil || counts.maxTotalThreadsPerThreadgroup < kMaxParts ||
+            if (counts == nil || fold == nil || walk == nil || counts.maxTotalThreadsPerThreadgroup < kMaxParts ||
                 fold.maxTotalThreadsPerThreadgroup < kMaxParts) {
                 Logger::log(LogLevel::Error, "GPU pipelines can't be created", "GPU");
                 return nullptr;
@@ -145,6 +213,7 @@ Backend* metal_backend() {
             m->queue = [device newCommandQueue];
             m->counts = counts;
             m->fold = fold;
+            m->walk = walk;
             m->device_name = device.name.UTF8String;
             return m;
         }
