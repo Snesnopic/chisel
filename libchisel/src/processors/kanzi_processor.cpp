@@ -8,6 +8,7 @@
 #include "../../include/random_utils.hpp"
 #include "../../include/file_type.hpp"
 #include <Context.hpp>
+#include <Error.hpp>
 #include <array>
 #include "app/BlockCompressor.hpp"
 #include "app/BlockDecompressor.hpp"
@@ -38,12 +39,22 @@ std::optional<ExtractedContent> KanziProcessor::prepare_extraction(const std::fi
         kanzi::BlockDecompressor bd(ctx);
         uint64_t read = 0;
 
-        if (bd.decompress(read) != 0) {
-            Logger::log(LogLevel::Error, "Kanzi decompression returned non-zero status", get_name());
+        if (const int status = bd.decompress(read); status != 0) {
+            // what the stream itself fails on is damage, an exception thrown while decoding its blocks too (ERR_UNKNOWN);
+            // files that can't be opened or written are chisel's
+            const bool damaged = status == kanzi::Error::ERR_INVALID_FILE || status == kanzi::Error::ERR_STREAM_VERSION ||
+                                 status == kanzi::Error::ERR_PROCESS_BLOCK || status == kanzi::Error::ERR_CRC_CHECK ||
+                                 status == kanzi::Error::ERR_INVALID_CODEC || status == kanzi::Error::ERR_BLOCK_SIZE ||
+                                 status == kanzi::Error::ERR_READ_FILE || status == kanzi::Error::ERR_UNKNOWN;
+            Logger::log(damaged ? LogLevel::Warning : LogLevel::Error,
+                        (damaged ? "Damaged Kanzi stream (status " : "Kanzi decompression failed (status ") +
+                        std::to_string(status) + "), left as is: " + input_path.string(), get_name());
+            cleanup_temp_dir(content.temp_dir, get_name());
             return std::nullopt;
         }
     } catch (const std::exception& e) {
-        Logger::log(LogLevel::Error, std::string("Kanzi exception: ") + e.what(), get_name());
+        Logger::log(LogLevel::Error, std::string("Kanzi exception: ") + e.what() + ": " + input_path.string(), get_name());
+        cleanup_temp_dir(content.temp_dir, get_name());
         return std::nullopt;
     }
 

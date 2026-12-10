@@ -9,12 +9,16 @@
 #include "../../include/gif_animation_compare.hpp"
 #include "file_utils.hpp"
 #include <optigif/optigif.hpp>
+#include <optigif/gif_reader.hpp>
+#include <algorithm>
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace chisel {
+
+static std::vector<unsigned char> read_file_to_buffer_optigif(const std::filesystem::path& path);
 
 void OptigifProcessor::recompress(const std::filesystem::path& input,
                                   const std::filesystem::path& output, const ProcessingOptions &options) {
@@ -37,6 +41,20 @@ void OptigifProcessor::recompress(const std::filesystem::path& input,
 
     const auto result = optigif::recompress_file(input, output, opts);
     if (!result.ok) {
+        // optigif reads whatever holds a frame, repairing the rest: a file it finds no frame in is damaged
+        const std::vector<unsigned char> data = read_file_to_buffer_optigif(input);
+        if (!data.empty()) {
+            const optigif::ReadResult read = optigif::read_gif(data);
+            if (!read.ok) {
+                const auto error = std::ranges::find_if(read.diagnostics, [](const optigif::Diagnostic& d) {
+                    return d.severity == optigif::Severity::Error;
+                });
+                Logger::log(LogLevel::Warning, "Damaged GIF (" + (error != read.diagnostics.end() ? error->message : "no frames") +
+                            "), left as is: " + input.string(), get_name());
+                std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+                return;
+            }
+        }
         Logger::log(LogLevel::Error, "optigif recompress_file failed", get_name());
         throw std::runtime_error("optigif: recompress_file failed for " + input.string());
     }
