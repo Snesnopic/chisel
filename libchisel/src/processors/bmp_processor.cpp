@@ -5,6 +5,7 @@
 #include "../../include/bmp_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include <vector>
 #include <cstdio>
@@ -137,6 +138,12 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     // Check for 64-bit BMP
     const bool is_64bit = bmpread_is_64bit(in.h);
 
+    // bmplib writes 8 bits per channel unless told otherwise, which would cut a 10-bit or 16-bit channel
+    int channel_bits[4] = {0, 0, 0, 0};
+    const bool deep_channels = !is_64bit &&
+        bmpread_info_channel_bits(in.h, &channel_bits[0], &channel_bits[1], &channel_bits[2], &channel_bits[3]) == BMP_RESULT_OK &&
+        std::ranges::any_of(channel_bits, [](const int b) { return b > 8; });
+
     // Handle Palette
     unsigned char* img_buffer = nullptr;
     unsigned char* palette = nullptr;
@@ -220,6 +227,13 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     // Basic Setup
     bmpwrite_set_dimensions(out.h, static_cast<unsigned>(width), static_cast<unsigned>(height),
                             static_cast<unsigned>(channels), static_cast<unsigned>(bits));
+
+    // the same bits per channel as the source: its values go into a wider buffer and come back exactly
+    if (deep_channels && !is_indexed &&
+        bmpwrite_set_output_bits(out.h, channel_bits[0], channel_bits[1], channel_bits[2], channel_bits[3]) != BMP_RESULT_OK) {
+        free_resources();
+        throw std::runtime_error("BmpProcessor: can't keep the source's bits per channel: " + std::string(bmp_errmsg(out.h)));
+    }
 
     // 64-bit Handling
     if (is_64bit) {
