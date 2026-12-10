@@ -195,7 +195,7 @@ On the Mac: fox 1.0.0 with the external tools available there, Leanify `dc557c4`
     Smaller files, at many times the time.
 
 -   `--gpu`
-    Hand work to the GPU where there is one (Metal on Apple platforms, OpenCL elsewhere): today the exhaustive FLAC search.
+    Hand work to the GPU where there is one (Metal on Apple platforms, OpenCL elsewhere): today the exhaustive FLAC search and zopfli's longest match searches over blocks of 128 KB or more (large PNG images, PDF streams).
     The GPU works next to the threads, and the output is the same with or without it.
     With several OpenCL devices the fastest discrete GPU is used; `CHISEL_OPENCL_DEVICE=<text>` picks the first device whose platform or device name contains that text.
 

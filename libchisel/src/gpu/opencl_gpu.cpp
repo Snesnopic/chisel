@@ -252,6 +252,8 @@ public:
             if (err != CL_SUCCESS) return fail(error, "creating lpc_counts", err);
             s.fold = api.CreateKernel(program, "lpc_fold", &err);
             if (err != CL_SUCCESS) return fail(error, "creating lpc_fold", err);
+            s.walk = api.CreateKernel(program, "zopfli_walk", &err);
+            if (err != CL_SUCCESS) return fail(error, "creating zopfli_walk", err);
         }
         std::size_t counts_group = 0;
         std::size_t fold_group = 0;
@@ -321,6 +323,52 @@ public:
         return true;
     }
 
+    bool zopfli_walk(const int slot, const ZopfliChunk& chunk, const bool last, uint16_t* length, uint16_t* dist,
+                     uint8_t* sublen, double& seconds, std::string& error) override {
+        Slot& s = slots_[slot];
+        const std::size_t padded = chunk.bytes + 258;
+        const std::size_t outs = chunk.out_positions;
+        const auto start = std::chrono::steady_clock::now();
+        if (!ensure(s.z_in, s.z_in_size, padded, CL_MEM_READ_ONLY, error) ||
+            !ensure(s.z_same, s.z_same_size, padded * 2, CL_MEM_READ_ONLY, error) ||
+            !ensure(s.z_val2, s.z_val2_size, padded * 2, CL_MEM_READ_ONLY, error) ||
+            !ensure(s.z_prev1, s.z_prev1_size, padded * 2, CL_MEM_READ_ONLY, error) ||
+            !ensure(s.z_prev2, s.z_prev2_size, padded * 2, CL_MEM_READ_ONLY, error) ||
+            !ensure(s.z_length, s.z_length_size, outs * 2, CL_MEM_WRITE_ONLY, error) ||
+            !ensure(s.z_dist, s.z_dist_size, outs * 2, CL_MEM_WRITE_ONLY, error) ||
+            !ensure(s.z_sublen, s.z_sublen_size, outs * 48, CL_MEM_WRITE_ONLY, error)) {
+            return false;
+        }
+        cl_int err = CL_SUCCESS;
+        if (chunk.new_block) {
+            err = api.EnqueueWriteBuffer(queue, s.z_in, CL_FALSE, 0, padded, chunk.in, 0, nullptr, nullptr);
+            err |= api.EnqueueWriteBuffer(queue, s.z_same, CL_FALSE, 0, padded * 2, chunk.same, 0, nullptr, nullptr);
+            err |= api.EnqueueWriteBuffer(queue, s.z_val2, CL_FALSE, 0, padded * 2, chunk.val2, 0, nullptr, nullptr);
+            err |= api.EnqueueWriteBuffer(queue, s.z_prev1, CL_FALSE, 0, padded * 2, chunk.prev1, 0, nullptr,
+                                          nullptr);
+            err |= api.EnqueueWriteBuffer(queue, s.z_prev2, CL_FALSE, 0, padded * 2, chunk.prev2, 0, nullptr,
+                                          nullptr);
+            if (err != CL_SUCCESS) return fail(error, "uploading the hash", err);
+        }
+        const cl_mem buffers[] = {s.z_in, s.z_same, s.z_val2, s.z_prev1, s.z_prev2, s.z_length, s.z_dist, s.z_sublen};
+        for (cl_uint i = 0; i < 8; ++i) err |= api.SetKernelArg(s.walk, i, sizeof(cl_mem), &buffers[i]);
+        const cl_uint values[] = {chunk.instart, chunk.inend, chunk.first, chunk.count};
+        for (cl_uint i = 0; i < 4; ++i) err |= api.SetKernelArg(s.walk, 8 + i, sizeof(cl_uint), &values[i]);
+        if (err != CL_SUCCESS) return fail(error, "setting kernel arguments", err);
+        const std::size_t global = round_up(chunk.count, 64);
+        const std::size_t local = 64;
+        err = api.EnqueueNDRangeKernel(queue, s.walk, 1, nullptr, &global, &local, 0, nullptr, nullptr);
+        if (err != CL_SUCCESS) return fail(error, "running zopfli_walk", err);
+        if (last) {
+            err = api.EnqueueReadBuffer(queue, s.z_length, CL_FALSE, 0, outs * 2, length, 0, nullptr, nullptr);
+            err |= api.EnqueueReadBuffer(queue, s.z_dist, CL_FALSE, 0, outs * 2, dist, 0, nullptr, nullptr);
+            err |= api.EnqueueReadBuffer(queue, s.z_sublen, CL_TRUE, 0, outs * 48, sublen, 0, nullptr, nullptr);
+            if (err != CL_SUCCESS) return fail(error, "reading the matches", err);
+        }
+        seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        return true;
+    }
+
     static bool fail(std::string& error, const char* what, const cl_int code) {
         error = std::string("OpenCL error ") + std::to_string(code) + " " + what;
         return false;
@@ -330,6 +378,11 @@ private:
     struct Slot {
         cl_kernel counts = nullptr;
         cl_kernel fold = nullptr;
+        cl_kernel walk = nullptr;
+        cl_mem z_in = nullptr, z_same = nullptr, z_val2 = nullptr, z_prev1 = nullptr, z_prev2 = nullptr;
+        cl_mem z_length = nullptr, z_dist = nullptr, z_sublen = nullptr;
+        std::size_t z_in_size = 0, z_same_size = 0, z_val2_size = 0, z_prev1_size = 0, z_prev2_size = 0;
+        std::size_t z_length_size = 0, z_dist_size = 0, z_sublen_size = 0;
         cl_mem samples = nullptr;
         cl_mem qc = nullptr;
         cl_mem info = nullptr;
