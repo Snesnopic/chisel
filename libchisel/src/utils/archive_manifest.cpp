@@ -47,6 +47,39 @@ bool fits_path_limits(const fs::path& path) {
     return std::ranges::all_of(path, [](const fs::path& part) { return part.native().size() <= 255; });
 }
 
+bool valid_utf8(const std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        std::size_t length = 1;
+        char32_t code = lead;
+        if (lead >= 0xF0 && lead <= 0xF4) {
+            length = 4;
+            code = lead & 0x07u;
+        } else if (lead >= 0xE0) {
+            length = lead <= 0xEF ? 3 : 0;
+            code = lead & 0x0Fu;
+        } else if (lead >= 0xC2) {
+            length = 2;
+            code = lead & 0x1Fu;
+        } else if (lead >= 0x80) {
+            return false;
+        }
+        if (length == 0 || i + length > text.size()) return false;
+        for (std::size_t k = 1; k < length; ++k) {
+            const auto next = static_cast<unsigned char>(text[i + k]);
+            if ((next & 0xC0u) != 0x80u) return false;
+            code = code << 6 | (next & 0x3Fu);
+        }
+        // overlong forms, surrogates and code points past U+10FFFF
+        if ((length == 3 && (code < 0x800 || (code >= 0xD800 && code <= 0xDFFF))) ||
+            (length == 4 && (code < 0x10000 || code > 0x10FFFF))) {
+            return false;
+        }
+        i += length;
+    }
+    return true;
+}
+
 fs::path extraction_path(archive_entry* entry, const fs::path& dest_dir, const std::size_t index) {
     const char* raw = archive_entry_pathname(entry);
     return entry_extraction_path(raw != nullptr ? raw : "", dest_dir, index);
@@ -99,6 +132,8 @@ int open_reader(archive* a, const fs::path& input, const bool zip_only) {
         archive_read_support_format_all(a);
         archive_read_set_options(a, "hdrcharset=UTF-8");
     }
+    // __MACOSX entries are entries: a zip read through its directory would otherwise hide them, read streaming it wouldn't
+    archive_read_set_options(a, "zip:!mac-ext");
 #ifdef _WIN32
     return archive_read_open_filename_w(a, input.wstring().c_str(), 10240);
 #else
@@ -179,7 +214,8 @@ fs::path entry_extraction_path(std::string name, const fs::path& dest_dir, const
 
     std::error_code ec;
     fs::path out;
-    if (sanitize_archive_entry_path(name, dest_dir, out) && out.has_filename() && fits_path_limits(out) &&
+    // apfs refuses a name that isn't utf-8
+    if (valid_utf8(name) && sanitize_archive_entry_path(name, dest_dir, out) && out.has_filename() && fits_path_limits(out) &&
         out != dest_dir.lexically_normal() && !fs::exists(fs::symlink_status(out, ec))) {
         fs::create_directories(out.parent_path(), ec);
         if (!ec && fs::is_directory(out.parent_path(), ec)) return out;
@@ -227,6 +263,11 @@ std::optional<ArchiveManifest> read_archive_manifest(const fs::path& input, cons
             item.stored = std::strstr(format_name, "(uncompressed)") != nullptr;
         }
 
+        // libarchive's writers refuse an entry without a name, so it couldn't go back
+        if (const char* name = archive_entry_pathname(entry); name == nullptr || *name == '\0') {
+            Logger::log(LogLevel::Warning, "Entry without a name, left as it is: " + input.string(), tag);
+            return std::nullopt;
+        }
         if (archive_entry_filetype(entry) == AE_IFREG && archive_entry_hardlink(entry) == nullptr) {
             item.data = extraction_path(entry, dest_dir, manifest.items.size());
             if (item.data.empty() || !extract_data(a.get(), entry, item.data, tag)) return std::nullopt;

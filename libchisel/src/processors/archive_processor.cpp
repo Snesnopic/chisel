@@ -280,6 +280,11 @@ std::optional<ExtractedContent> ArchiveProcessor::prepare_extraction(const std::
             Logger::log(LogLevel::Info, "Extracted files: " + std::to_string(content.extracted_files.size()), get_name());
             return content;
         }
+        // libarchive would rebuild it from whatever entries it finds, leaving the rest out
+        Logger::log(LogLevel::Warning, "Zip layout chisel can't read (damaged, split or holding records it doesn't handle), "
+                                       "left as is: " + input_path.string(), get_name());
+        cleanup_temp_dir(content.temp_dir, get_name());
+        return std::nullopt;
     }
 
     auto manifest = read_archive_manifest(input_path, content.temp_dir, false, get_name());
@@ -317,6 +322,12 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
         try {
             // a .rmskin footer counts the zip's bytes, so it is written anew rather than copied
             rewrite_zip(*zip, tmp_archive, options, {.keep_trailing = !flags}, get_name());
+        } catch (const DamagedZip& e) {
+            // nothing to write back: the original stays
+            Logger::log(LogLevel::Warning, "Damaged zip (" + std::string(e.what()) + "), left as is: " +
+                        content.original_path.string(), get_name());
+            fs::remove_all(content.temp_dir);
+            return {};
         } catch (const std::exception&) {
             fs::remove_all(content.temp_dir);
             throw;

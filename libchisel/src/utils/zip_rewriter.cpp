@@ -905,6 +905,40 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
     return true;
 }
 
+namespace {
+
+// reads a zip with libarchive, entry data too unless plain is false: empty, or what went wrong
+std::string libarchive_read_error(const fs::path& zip, const ZipManifest& m, const bool plain) {
+    const std::unique_ptr<archive, decltype(&archive_read_free)> a(archive_read_new(), archive_read_free);
+    if (!a) return "no reader";
+    archive_read_support_format_zip(a.get());
+    archive_read_set_options(a.get(), "zip:!mac-ext");
+#ifdef _WIN32
+    if (archive_read_open_filename_w(a.get(), zip.wstring().c_str(), 10240) < ARCHIVE_WARN) {
+#else
+    if (archive_read_open_filename(a.get(), zip.string().c_str(), 10240) < ARCHIVE_WARN) {
+#endif
+        return "libarchive can't open it: " + archive_error(a.get());
+    }
+    archive_entry* entry = nullptr;
+    std::size_t count = 0;
+    std::vector<char> sink(kChunk);
+    int status = ARCHIVE_OK;
+    while ((status = archive_read_next_header(a.get(), &entry)) != ARCHIVE_EOF) {
+        if (status < ARCHIVE_WARN) return "libarchive: " + archive_error(a.get());
+        ++count;
+        // other methods and encrypted entries were copied as they were, and libarchive may not read them
+        if (!plain) continue;
+        la_ssize_t n = 0;
+        while ((n = archive_read_data(a.get(), sink.data(), sink.size())) > 0) {}
+        if (n < 0) return "libarchive: " + archive_error(a.get());
+    }
+    if (count != m.entries.size()) return "libarchive sees " + std::to_string(count) + " entries";
+    return {};
+}
+
+} // namespace
+
 std::string compare_zip_manifest(const fs::path& rebuilt, const ZipManifest& m) {
     const auto r = read_layout(rebuilt);
     if (!r) return "does not read back as a zip";
@@ -956,32 +990,7 @@ std::string compare_zip_manifest(const fs::path& rebuilt, const ZipManifest& m) 
     }
 
     // an independent reader must take it too
-    const std::unique_ptr<archive, decltype(&archive_read_free)> a(archive_read_new(), archive_read_free);
-    if (!a) return "no reader";
-    archive_read_support_format_zip(a.get());
-    archive_read_set_options(a.get(), "zip:!mac-ext");
-#ifdef _WIN32
-    if (archive_read_open_filename_w(a.get(), rebuilt.wstring().c_str(), 10240) < ARCHIVE_WARN) {
-#else
-    if (archive_read_open_filename(a.get(), rebuilt.string().c_str(), 10240) < ARCHIVE_WARN) {
-#endif
-        return "libarchive can't open it: " + archive_error(a.get());
-    }
-    archive_entry* entry = nullptr;
-    std::size_t count = 0;
-    std::vector<char> sink(kChunk);
-    int status = ARCHIVE_OK;
-    while ((status = archive_read_next_header(a.get(), &entry)) != ARCHIVE_EOF) {
-        if (status < ARCHIVE_WARN) return "libarchive: " + archive_error(a.get());
-        ++count;
-        // other methods and encrypted entries were copied as they were, and libarchive may not read them
-        if (!plain) continue;
-        la_ssize_t n = 0;
-        while ((n = archive_read_data(a.get(), sink.data(), sink.size())) > 0) {}
-        if (n < 0) return "libarchive: " + archive_error(a.get());
-    }
-    if (count != m.entries.size()) return "libarchive sees " + std::to_string(count) + " entries";
-    return {};
+    return libarchive_read_error(rebuilt, m, plain);
 }
 
 void rewrite_zip(const ZipManifest& manifest, const fs::path& output, const ProcessingOptions& options,
@@ -994,6 +1003,15 @@ void rewrite_zip(const ZipManifest& manifest, const fs::path& output, const Proc
     if (const std::string diff = compare_zip_manifest(output, manifest); !diff.empty()) {
         std::error_code ec;
         fs::remove(output, ec);
+        // a rebuilt zip that only libarchive refuses, from a source it refuses too, carries the source's damage
+        if (diff.starts_with("libarchive")) {
+            const bool plain = std::ranges::all_of(manifest.entries, [](const ZipEntry& e) {
+                return (e.flags & 1) == 0 && (e.method == kStored || e.method == kDeflated);
+            });
+            if (const std::string source_error = libarchive_read_error(manifest.source, manifest, plain); !source_error.empty()) {
+                throw DamagedZip(source_error);
+            }
+        }
         throw std::runtime_error(std::string(tag) + ": the rebuilt zip differs from its source at " + diff);
     }
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);

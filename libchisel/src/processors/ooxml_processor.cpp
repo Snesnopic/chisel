@@ -8,8 +8,6 @@
 #include "../../include/file_type.hpp"
 #include "../../include/archive_manifest.hpp"
 #include "../../include/zip_rewriter.hpp"
-#include <archive.h>
-#include <archive_entry.h>
 #include <filesystem>
 #include <fstream>
 #include <system_error>
@@ -53,24 +51,14 @@ std::optional<ExtractedContent> OOXMLProcessor::prepare_extraction(const std::fi
     if (auto zip = read_zip_manifest(input_path, temp_dir, get_name())) {
         content.extracted_files = zip_manifest_files(*zip);
         content.extras = std::move(*zip);
+        Logger::log(LogLevel::Debug, "Exiting prepare_extraction for " + input_path.string(), get_name());
         return content;
     }
-
-    auto manifest = read_archive_manifest(input_path, temp_dir, true, get_name());
-    if (!manifest) {
-        cleanup_temp_dir(temp_dir, get_name());
-        return std::nullopt;
-    }
-    // opc has no stored-entry requirement, so every part gets deflated
-    for (auto& item : manifest->items) {
-        item.stored = false;
-    }
-    content.extracted_files = manifest_files(*manifest);
-    content.extras = std::move(*manifest);
-
-    Logger::log(LogLevel::Debug, "Exiting prepare_extraction for " + input_path.filename().string(), get_name());
-
-    return content;
+    // libarchive would rebuild it from whatever entries it finds, leaving the rest out
+    Logger::log(LogLevel::Warning, "Zip layout chisel can't read (damaged, split or holding records it doesn't handle), "
+                                   "left as is: " + input_path.string(), get_name());
+    cleanup_temp_dir(temp_dir, get_name());
+    return std::nullopt;
 }
 
 std::filesystem::path OOXMLProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions &options) {
@@ -85,6 +73,12 @@ std::filesystem::path OOXMLProcessor::finalize_extraction(const ExtractedContent
         try {
             // opc has no stored-entry requirement, so every part may be deflated
             rewrite_zip(*zip, tmp_path, options, {.deflate_stored = true}, get_name());
+        } catch (const DamagedZip& e) {
+            // nothing to write back: the original stays
+            Logger::log(LogLevel::Warning, "Damaged zip (" + std::string(e.what()) + "), left as is: " +
+                        content.original_path.string(), get_name());
+            cleanup_temp_dir(content.temp_dir);
+            return {};
         } catch (const std::exception&) {
             cleanup_temp_dir(content.temp_dir);
             throw;
@@ -92,71 +86,8 @@ std::filesystem::path OOXMLProcessor::finalize_extraction(const ExtractedContent
         cleanup_temp_dir(content.temp_dir);
         return tmp_path;
     }
-
-    archive* out = archive_write_new();
-    if (!out) {
-        Logger::log(LogLevel::Error, "Archive_write_new failed", get_name());
-        cleanup_temp_dir(content.temp_dir);
-        throw std::runtime_error("OOXMLProcessor: archive_write_new failed");
-    }
-
-    // set ZIP format and force deflate compression
-    const int set_fmt = archive_write_set_format_zip(out);
-    if (set_fmt == ARCHIVE_WARN) {
-        Logger::log(LogLevel::Warning, std::string("LIBARCHIVE WARN: ") + archive_error(out), get_name());
-    }
-    if (set_fmt != ARCHIVE_OK) {
-        Logger::log(LogLevel::Error, "Failed to set zip format: " + archive_error(out), get_name());
-        archive_write_free(out);
-        cleanup_temp_dir(content.temp_dir);
-        throw std::runtime_error("OOXMLProcessor: set_format_zip failed");
-    }
-    archive_write_set_format_option(out, "zip", "compression", "deflate");
-    archive_write_set_format_option(out, "zip", "compression-level", "9");
-
-    const int open_w = archive_write_open_filename(out, tmp_path.string().c_str());
-    if (open_w == ARCHIVE_WARN) {
-        Logger::log(LogLevel::Warning, std::string("LIBARCHIVE WARN: ") + archive_error(out), get_name());
-    }
-    if (open_w != ARCHIVE_OK) {
-        Logger::log(LogLevel::Error, "Failed to open temp ooxml for writing: " + archive_error(out), get_name());
-        archive_write_free(out);
-        cleanup_temp_dir(content.temp_dir);
-        throw std::runtime_error("OOXMLProcessor: open_filename failed");
-    }
-
-    const auto* manifest = std::any_cast<ArchiveManifest>(&content.extras);
-    if (manifest == nullptr || !write_archive_manifest(out, *manifest, get_name())) {
-        Logger::log(LogLevel::Error, "Failed to finalize ooxml for file: " + content.original_path.filename().string(), get_name());
-        archive_write_close(out);
-        archive_write_free(out);
-        cleanup_temp_dir(content.temp_dir);
-        std::error_code rm_ec;
-        fs::remove(tmp_path, rm_ec);
-        throw std::runtime_error("OOXMLProcessor: writing entries failed");
-    }
-
-    const int close_w = archive_write_close(out);
-    if (close_w != ARCHIVE_OK) {
-        Logger::log(LogLevel::Error, "Failed to close archive: " + archive_error(out), get_name());
-        archive_write_free(out);
-        cleanup_temp_dir(content.temp_dir);
-        throw std::runtime_error("OOXMLProcessor: write_close failed");
-    }
-    archive_write_free(out);
-
-    // only a package that reads back as its manifest may replace the original
-    if (const std::string diff = compare_archive_manifest(tmp_path, *manifest, true); !diff.empty()) {
-        cleanup_temp_dir(content.temp_dir);
-        std::error_code rm_ec;
-        fs::remove(tmp_path, rm_ec);
-        throw std::runtime_error("OOXMLProcessor: the rebuilt package differs from its source at " + diff);
-    }
-
     cleanup_temp_dir(content.temp_dir);
-
-    Logger::log(LogLevel::Debug, "Exiting finalize_extraction for " + tmp_path.string(), get_name());
-    return tmp_path;
+    throw std::runtime_error("OOXMLProcessor: nothing to rebuild the package from");
 }
 
 std::string OOXMLProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {

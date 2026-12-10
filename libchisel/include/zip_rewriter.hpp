@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,8 +101,17 @@ bool write_zip_manifest(const ZipManifest& manifest, const std::filesystem::path
 std::string compare_zip_manifest(const std::filesystem::path& rebuilt, const ZipManifest& manifest);
 
 /**
+ * @brief A zip whose source libarchive can't read: what is copied from it as it is can't pass the rebuild check.
+ */
+class DamagedZip final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+/**
  * @brief Writes the zip back to output, then reads it back.
- * @throws std::runtime_error when either fails, with output removed.
+ * @throws DamagedZip when the rebuilt zip fails its check and libarchive can't read the source either.
+ * @throws std::runtime_error when either fails otherwise, with output removed.
  */
 void rewrite_zip(const ZipManifest& manifest, const std::filesystem::path& output, const ProcessingOptions& options,
                  const ZipWriteOptions& write_options, std::string_view tag);
