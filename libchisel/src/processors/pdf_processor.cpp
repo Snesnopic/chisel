@@ -1088,7 +1088,15 @@ std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::file
     // setOutputStreams sends warnings to the error stream
     qlogger->setWarn(std::make_shared<Pl_OStream>("qpdf warnings", warn_os));
     pdf.setLogger(qlogger);
-    pdf.processFile(input_path.string().c_str());
+    try {
+        pdf.processFile(input_path.string().c_str());
+    } catch (const QPDFExc& e) {
+        if (e.getErrorCode() != qpdf_e_damaged_pdf) throw;
+        Logger::log(LogLevel::Warning, "Damaged PDF (" + e.getMessageDetail() + "), left as is: " + input_path.string(),
+                    get_name());
+        cleanup_temp_dir(content.temp_dir, get_name());
+        return std::nullopt;
+    }
 
     // qpdf writes a version 4 security handler with AES whatever cipher its crypt filters named
     int revision = 0;
@@ -1200,6 +1208,10 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
         pdf.setLogger(qlogger);
 
         pdf.processFile(content.original_path.string().c_str());
+        // QPDFWriter writes /Size only in place of the trailer's own, which a damaged file's rebuilt trailer may lack
+        if (QPDFObjectHandle trailer = pdf.getTrailer(); !trailer.hasKey("/Size")) {
+            trailer.replaceKey("/Size", QPDFObjectHandle::newInteger(0));
+        }
 
         // PDF/A: part 1 predates object streams, and no part allows a filter on XMP metadata streams
         const int pdfa = pdfa_part(pdf);
