@@ -249,6 +249,8 @@ namespace {
         FILE* f_out = nullptr;
         bool encoder_init = false;
         bool failed = false;
+        /// the first error libFLAC reports about the input
+        std::string decode_error;
         std::vector<FLAC__StreamMetadata*> meta_blocks;
 
         ~TranscodeContext() {
@@ -258,8 +260,11 @@ namespace {
         }
     };
 
-    void dec_error_cb(const FLAC__StreamDecoder*, const FLAC__StreamDecoderErrorStatus status, void*) {
-        Logger::log(LogLevel::Warning, "Libflac warning: " + std::string(FLAC__StreamDecoderErrorStatusString[status]), "OggProcessor");
+    // libFLAC goes on after an error, filling a missing frame with silence: the input is damaged all the same
+    void dec_error_cb(const FLAC__StreamDecoder*, const FLAC__StreamDecoderErrorStatus status, void* client_data) {
+        auto* ctx = static_cast<TranscodeContext*>(client_data);
+        Logger::log(LogLevel::Debug, "Libflac: " + std::string(FLAC__StreamDecoderErrorStatusString[status]), "OggProcessor");
+        if (ctx->decode_error.empty()) ctx->decode_error = FLAC__StreamDecoderErrorStatusString[status];
     }
 
     FLAC__StreamDecoderWriteStatus dec_write_cb(const FLAC__StreamDecoder*, const FLAC__Frame* frame, const FLAC__int32* const buffer[], void* client_data) {
@@ -556,6 +561,14 @@ void OggProcessor::recompress(const fs::path& input,
         const std::string output_str = output.string();
 
         const int result = chisel_optimize_vorbis(input_str.c_str(), output_str.c_str(), options.preserve_metadata ? 1 : 0);
+        // the bridge tells damage (-6) and a valid feature OptiVorbis can't rewrite (-7) from I/O errors
+        if (result == -6 || result == -7) {
+            Logger::log(result == -6 ? LogLevel::Warning : LogLevel::Info,
+                        std::string(result == -6 ? "Damaged Ogg Vorbis" : "Vorbis stream OptiVorbis can't rewrite") +
+                        ", left as is: " + input.string(), get_name());
+            copy_as_is(input, output);
+            return;
+        }
         if (result != 0) {
             const std::string msg = "Optivorbis failed with error code: " + std::to_string(result);
             Logger::log(LogLevel::Error, msg, get_name());
@@ -685,6 +698,7 @@ void OggProcessor::recompress(const fs::path& input,
 
     Logger::log(LogLevel::Info, "Recompressing ogg-flac stream...", get_name());
     const bool success = FLAC__stream_decoder_process_until_end_of_stream(decoder) != 0;
+    const FLAC__StreamDecoderState state = FLAC__stream_decoder_get_state(decoder);
 
     if (ctx.encoder_init) {
         FLAC__stream_encoder_finish(encoder);
@@ -696,6 +710,22 @@ void OggProcessor::recompress(const fs::path& input,
     const bool write_error = std::ferror(f_out) != 0;
     const bool written = fclose(f_out) == 0 && !write_error;
 
+    // what libFLAC reports about the input, as opposed to the encoder or the disk, is damage
+    std::string damage = ctx.decode_error;
+    // aborted means a callback of chisel's gave up; memory and seek errors aren't the input's either
+    const bool input_state = state != FLAC__STREAM_DECODER_ABORTED && state != FLAC__STREAM_DECODER_MEMORY_ALLOCATION_ERROR &&
+                             state != FLAC__STREAM_DECODER_SEEK_ERROR && state != FLAC__STREAM_DECODER_UNINITIALIZED;
+    if (damage.empty() && !ctx.failed && written && input_state && (!success || !ctx.encoder_init)) {
+        damage = ctx.encoder_init ? std::string("decoding stops at ") + FLAC__StreamDecoderStateString[state]
+                                  : "no audio frames";
+    }
+    if (!damage.empty()) {
+        std::error_code ec;
+        fs::remove(output, ec);
+        Logger::log(LogLevel::Warning, "Damaged Ogg FLAC (" + damage + "), left as is: " + input.string(), get_name());
+        copy_as_is(input, output);
+        return;
+    }
     if (!success || ctx.failed || !written) {
         std::error_code ec;
         fs::remove(output, ec);

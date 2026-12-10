@@ -1,11 +1,32 @@
 use std::ffi::CStr;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::raw::{c_char, c_int};
 use std::panic;
 
-use optivorbis::remuxer::ogg_to_ogg::Settings;
-use optivorbis::{OggToOgg, Remuxer, VorbisCommentFieldsAction, VorbisOptimizerSettings, VorbisVendorStringAction};
+use ogg::OggReadError;
+use optivorbis::remuxer::ogg_to_ogg::{RemuxError, Settings};
+use optivorbis::{
+    OggToOgg, Remuxer, VorbisCommentFieldsAction, VorbisOptimizerError, VorbisOptimizerSettings, VorbisVendorStringAction
+};
+
+// -5: I/O error; -6: the input's Ogg pages or Vorbis stream are damaged; -7: a valid Vorbis feature OptiVorbis can't rewrite
+const IO_ERROR: c_int = -5;
+const DAMAGED: c_int = -6;
+const UNSUPPORTED: c_int = -7;
+
+fn remux_error_code(error: &RemuxError) -> c_int {
+    match error {
+        // a page cut short reads as an unexpected end of file; other read errors are the disk's
+        RemuxError::OggError(OggReadError::ReadError(e)) if e.kind() != io::ErrorKind::UnexpectedEof => IO_ERROR,
+        RemuxError::OggError(_) => DAMAGED,
+        RemuxError::OptimizerError(VorbisOptimizerError::UnsupportedFloorType(_))
+        | RemuxError::OptimizerError(VorbisOptimizerError::IncompatibleVorbisVersion(_))
+        | RemuxError::UnsupportedStreamMultiplexing => UNSUPPORTED,
+        RemuxError::OptimizerError(_) | RemuxError::NoVorbisStreamFound => DAMAGED,
+        _ => IO_ERROR
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn chisel_optimize_vorbis(
@@ -61,7 +82,7 @@ pub extern "C" fn chisel_optimize_vorbis(
 
         match remuxer.remux(&mut input_file, &mut output_file) {
             Ok(_) => 0,
-            Err(_) => -5
+            Err(e) => remux_error_code(&e)
         }
     });
 
