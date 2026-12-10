@@ -47,6 +47,22 @@ bool verify_requested();
 bool price_lpc(const int32_t* shifted, uint32_t bsize, int64_t max_sum_abs_qc,
                const LpcCandidate* candidates, std::size_t count, uint32_t* rice_out);
 
+/// @brief Lets the zopfli runs of a run hand their longest match searches to the GPU (ProcessingOptions::use_gpu);
+///        has no effect without a GPU.
+void set_zopfli_enabled(bool on);
+
+/// @brief Whether zopfli runs should set ZopfliOptions::fill_cache to zopfli_fill_cache.
+bool zopfli_enabled();
+
+/**
+ * @brief ZopfliOptions::fill_cache on the GPU: zopfli's longest match cache of the master block [instart, inend),
+ *        every position as ZopfliFindLongestMatch would store it.
+ * @return 0, changing nothing, when there is no GPU, the block is small, every slot is taken or the work failed:
+ *         zopfli then searches on the CPU as usual.
+ */
+int zopfli_fill_cache(void* ctx, const unsigned char* in, std::size_t instart, std::size_t inend,
+                      unsigned short* length, unsigned short* dist, unsigned char* sublen);
+
 } // namespace chisel::gpu
 
 #endif // CHISEL_GPU_HPP

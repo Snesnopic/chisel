@@ -36,6 +36,22 @@ struct Chunk {
     uint32_t* rice_out;
 };
 
+// one dispatch of zopfli_walk: positions [first, first + count), indices relative to the first byte the hash covers
+struct ZopfliChunk {
+    const uint8_t* in;            // the bytes the hash covers, then 258 zeros
+    const uint16_t* same;         // per byte, as zopfli's hash has them when it reaches it
+    const uint16_t* val2;
+    const uint16_t* prev1;        // distance back to the previous byte on the same chain, 0 for none
+    const uint16_t* prev2;
+    std::size_t bytes;            // of each array above, the 258 zeros excluded
+    bool new_block;               // first chunk of the block: the arrays have to be uploaded
+    uint32_t instart;
+    uint32_t inend;
+    uint32_t first;
+    uint32_t count;
+    uint32_t out_positions;       // results the block has, from instart on
+};
+
 class Backend {
 public:
     virtual ~Backend() = default;
@@ -43,6 +59,9 @@ public:
     // runs both kernels over the chunk with the buffers of one slot, which only one thread uses at a time;
     // false with a reason when the work fails
     virtual bool price(int slot, const Chunk& chunk, double& seconds, std::string& error) = 0;
+    // zopfli_walk over one chunk with the buffers of one slot; when last is set, copies the block's results out
+    virtual bool zopfli_walk(int slot, const ZopfliChunk& chunk, bool last, uint16_t* length, uint16_t* dist,
+                             uint8_t* sublen, double& seconds, std::string& error) = 0;
 };
 
 // an environment variable, nothing when it isn't set (the development switches)
