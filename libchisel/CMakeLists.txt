@@ -203,16 +203,24 @@ endif()
 if(CHISEL_GPU_METAL)
     enable_language(OBJCXX)
     list(APPEND LIBCHISEL_SOURCES src/gpu/metal_gpu.mm)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.metal)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.metal
+                 ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/zopfli_match.metal)
+    # one library for every kernel
     file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.metal FLAC_LPC_METAL)
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/zopfli_match.metal ZOPFLI_MATCH_METAL)
+    string(APPEND FLAC_LPC_METAL "\n${ZOPFLI_MATCH_METAL}")
     configure_file(src/gpu/gpu_kernels.hpp.cmake ${CMAKE_CURRENT_BINARY_DIR}/generated/gpu_kernels.hpp @ONLY)
 endif()
 if(CHISEL_GPU_OPENCL)
     list(APPEND LIBCHISEL_SOURCES src/gpu/opencl_gpu.cpp)
     # windows.h stays out of the unity batches
     set_source_files_properties(src/gpu/opencl_gpu.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.cl)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.cl
+                 ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/zopfli_match.cl)
     file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/flac_lpc.cl FLAC_LPC_CL_HEX HEX)
+    file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/gpu/zopfli_match.cl ZOPFLI_MATCH_CL_HEX HEX)
+    # a newline between the two programs
+    string(APPEND FLAC_LPC_CL_HEX "0a${ZOPFLI_MATCH_CL_HEX}")
     set(_chisel_hex_line "")
     foreach(_i RANGE 23)
         string(APPEND _chisel_hex_line "[0-9a-f][0-9a-f]")

@@ -95,9 +95,11 @@ estimated: slightly smaller files, at many times the time.
 .B \-\-gpu
 Hand work to the GPU where there is one: today the pricing of
 .BR \-\-flac\-exhaustive 's
-candidates, on Metal (Apple platforms) or OpenCL (elsewhere, through the
-OpenCL library the GPU driver installs). The GPU works as one more worker next
-to the threads, so the output is the same with or without it; without a usable
+candidates and zopfli's longest match searches over blocks of 128 KB or more
+(large PNG images, PDF streams and the other data zopfli compresses), on Metal
+(Apple platforms) or OpenCL (elsewhere, through the OpenCL library the GPU
+driver installs). The GPU works next to the threads, so the output is the same
+with or without it; without a usable
 GPU a warning is printed and everything runs on the processor. With several
 OpenCL devices the fastest discrete GPU is used; the
 .B CHISEL_OPENCL_DEVICE

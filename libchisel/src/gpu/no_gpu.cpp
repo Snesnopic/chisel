@@ -22,4 +22,15 @@ bool price_lpc(const int32_t*, uint32_t, int64_t, const LpcCandidate*, std::size
     return false;
 }
 
+void set_zopfli_enabled(bool) {}
+
+bool zopfli_enabled() {
+    return false;
+}
+
+int zopfli_fill_cache(void*, const unsigned char*, std::size_t, std::size_t, unsigned short*, unsigned short*,
+                      unsigned char*) {
+    return 0;
+}
+
 } // namespace chisel::gpu

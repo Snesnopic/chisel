@@ -3,6 +3,7 @@
 //
 
 #include "../../include/processor_executor.hpp"
+#include "../../include/gpu.hpp"
 #include "../../include/file_type.hpp"
 #include "../../include/mime_detector.hpp"
 #include "../../include/thread_pool.hpp"
@@ -213,6 +214,11 @@ namespace chisel {
            }
 
     void ProcessorExecutor::process(const std::vector<fs::path> &inputs, const std::vector<fs::path> &roots) {
+        // zopfli runs reach the GPU through this switch, for this run only
+        struct GpuZopfliGuard {
+            explicit GpuZopfliGuard(const bool on) { gpu::set_zopfli_enabled(on); }
+            ~GpuZopfliGuard() { gpu::set_zopfli_enabled(false); }
+        } gpu_zopfli_guard(m_options.use_gpu);
         // Phase 2 results that Phase 3 never took up (the run stopped early)
         struct KeptFilesGuard {
             std::unordered_set<std::string>& files;

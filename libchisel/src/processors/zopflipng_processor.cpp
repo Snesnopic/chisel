@@ -5,6 +5,7 @@
 #include "../../include/zopflipng_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/png_structure.hpp"
+#include "../../include/gpu.hpp"
 #include "../../include/thread_pool.hpp"
 #include "zopflipng_lib.h"
 #include "lodepng/lodepng.h"
@@ -197,6 +198,8 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
             opts.stop_requested = ThreadPool::stop_requested_c;
             opts.stop_ctx = pool;
         }
+        // --gpu: the longest match searches of big blocks run on the GPU; the output stays the same
+        if (gpu::zopfli_enabled()) opts.fill_cache = gpu::zopfli_fill_cache;
 
         // optimize
         std::vector<unsigned char> resultpng;

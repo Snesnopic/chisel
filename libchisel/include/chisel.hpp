@@ -195,7 +195,8 @@ public:
 
     /**
      * @brief Hand work to the GPU where there is one (Metal on Apple platforms, OpenCL elsewhere): today the
-     * exhaustive FLAC search. The output is the same; without a usable GPU everything runs
+     * exhaustive FLAC search and zopfli's longest match searches over blocks of 128 KB or more. The output is the
+     * same; without a usable GPU everything runs
      * on the CPU. Default: false.
      */
     Chisel& useGpu(bool val);
