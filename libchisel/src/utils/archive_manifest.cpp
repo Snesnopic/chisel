@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
-#include <cstring>
 #include <fstream>
 #include <string>
 
@@ -19,24 +18,6 @@ namespace chisel {
 namespace fs = std::filesystem;
 
 namespace {
-
-// the zip reader zero-fills fields zips may lack (uid/gid, atime/ctime), which would add extra fields
-std::shared_ptr<archive_entry> zip_entry_copy(archive_entry* source) {
-    std::shared_ptr<archive_entry> entry(archive_entry_new(), archive_entry_free);
-    if (!entry) return entry;
-    archive_entry_copy_pathname(entry.get(), archive_entry_pathname(source));
-    archive_entry_set_mode(entry.get(), archive_entry_mode(source));
-    archive_entry_set_mtime(entry.get(), archive_entry_mtime(source), archive_entry_mtime_nsec(source));
-    if (archive_entry_atime(source) != 0) archive_entry_set_atime(entry.get(), archive_entry_atime(source), 0);
-    if (archive_entry_ctime(source) != 0) archive_entry_set_ctime(entry.get(), archive_entry_ctime(source), 0);
-    if (archive_entry_uid(source) != 0 || archive_entry_gid(source) != 0) {
-        archive_entry_set_uid(entry.get(), archive_entry_uid(source));
-        archive_entry_set_gid(entry.get(), archive_entry_gid(source));
-    }
-    if (const char* target = archive_entry_symlink(source)) archive_entry_copy_symlink(entry.get(), target);
-    if (archive_entry_size_is_set(source)) archive_entry_set_size(entry.get(), archive_entry_size(source));
-    return entry;
-}
 
 // windows paths stay short of MAX_PATH with room for the temp files made next to them,
 // and no file system takes a name longer than 255
@@ -124,16 +105,10 @@ bool extract_data(archive* a, archive_entry* entry, const fs::path& out, const s
 /**
  * @brief Opens an archive for reading the way every manifest is read.
  */
-int open_reader(archive* a, const fs::path& input, const bool zip_only) {
-    if (zip_only) {
-        archive_read_support_format_zip(a);
-    } else {
-        archive_read_support_filter_all(a);
-        archive_read_support_format_all(a);
-        archive_read_set_options(a, "hdrcharset=UTF-8");
-    }
-    // __MACOSX entries are entries: a zip read through its directory would otherwise hide them, read streaming it wouldn't
-    archive_read_set_options(a, "zip:!mac-ext");
+int open_reader(archive* a, const fs::path& input) {
+    archive_read_support_filter_all(a);
+    archive_read_support_format_all(a);
+    archive_read_set_options(a, "hdrcharset=UTF-8");
 #ifdef _WIN32
     return archive_read_open_filename_w(a, input.wstring().c_str(), 10240);
 #else
@@ -233,10 +208,10 @@ fs::path entry_extraction_path(std::string name, const fs::path& dest_dir, const
 }
 
 std::optional<ArchiveManifest> read_archive_manifest(const fs::path& input, const fs::path& dest_dir,
-                                                     const bool zip_only, const std::string_view tag) {
+                                                     const std::string_view tag) {
     const std::unique_ptr<archive, decltype(&archive_read_free)> a(archive_read_new(), archive_read_free);
     if (!a) return std::nullopt;
-    int r = open_reader(a.get(), input, zip_only);
+    int r = open_reader(a.get(), input);
     if (r == ARCHIVE_WARN) {
         Logger::log(LogLevel::Warning, std::string("LIBARCHIVE WARN: ") + archive_error(a.get()), tag);
     } else if (r != ARCHIVE_OK) {
@@ -253,15 +228,10 @@ std::optional<ArchiveManifest> read_archive_manifest(const fs::path& input, cons
             return std::nullopt;
         }
 
-        const bool zip = (archive_format(a.get()) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_ZIP;
         ArchiveItem item;
-        item.entry = zip ? zip_entry_copy(entry)
-                         : std::shared_ptr<archive_entry>(archive_entry_clone(entry), archive_entry_free);
+        item.entry = std::shared_ptr<archive_entry>(archive_entry_clone(entry), archive_entry_free);
         if (!item.entry) return std::nullopt;
         manifest.format = std::max(manifest.format, archive_format(a.get()));
-        if (const char* format_name = archive_format_name(a.get())) {
-            item.stored = std::strstr(format_name, "(uncompressed)") != nullptr;
-        }
 
         // libarchive's writers refuse an entry without a name, so it couldn't go back
         if (const char* name = archive_entry_pathname(entry); name == nullptr || *name == '\0') {
@@ -280,7 +250,7 @@ std::optional<ArchiveManifest> read_archive_manifest(const fs::path& input, cons
     return manifest;
 }
 
-std::string compare_archive_manifest(const fs::path& rebuilt, const ArchiveManifest& manifest, const bool zip_only) {
+std::string compare_archive_manifest(const fs::path& rebuilt, const ArchiveManifest& manifest) {
     const auto start = std::chrono::steady_clock::now();
     const struct Timer {
         const fs::path& path;
@@ -293,7 +263,7 @@ std::string compare_archive_manifest(const fs::path& rebuilt, const ArchiveManif
     } timer{rebuilt, start};
     const std::unique_ptr<archive, decltype(&archive_read_free)> a(archive_read_new(), archive_read_free);
     if (!a) return "no reader";
-    if (open_reader(a.get(), rebuilt, zip_only) < ARCHIVE_WARN) {
+    if (open_reader(a.get(), rebuilt) < ARCHIVE_WARN) {
         return std::string("does not open: ") + archive_error(a.get());
     }
     const auto text = [](const char* s) { return std::string(s ? s : ""); };
@@ -340,21 +310,10 @@ std::vector<fs::path> manifest_files(const ArchiveManifest& manifest) {
 }
 
 bool write_archive_manifest(archive* a, const ArchiveManifest& manifest, const std::string_view tag) {
-    const bool zip = (archive_format(a) & ARCHIVE_FORMAT_BASE_MASK) == ARCHIVE_FORMAT_ZIP;
     std::vector<char> buffer(64 * 1024);
     for (const auto& item : manifest.items) {
         std::unique_ptr<archive_entry, decltype(&archive_entry_free)> entry(
             archive_entry_clone(item.entry.get()), archive_entry_free);
-        // epub, odf and openraster forbid extra fields on a leading stored mimetype, libarchive adds none without times and owner
-        const char* name = archive_entry_pathname(item.entry.get());
-        if (zip && item.stored && &item == &manifest.items.front() && name != nullptr &&
-            std::strcmp(name, "mimetype") == 0) {
-            entry.reset(archive_entry_new());
-            if (entry) {
-                archive_entry_copy_pathname(entry.get(), "mimetype");
-                archive_entry_set_mode(entry.get(), archive_entry_mode(item.entry.get()));
-            }
-        }
         if (!entry) return false;
 
         std::ifstream in;
@@ -369,14 +328,6 @@ bool write_archive_manifest(archive* a, const ArchiveManifest& manifest, const s
             archive_entry_set_size(entry.get(), static_cast<la_int64_t>(size));
             archive_entry_sparse_clear(entry.get());
         }
-        if (zip) {
-            if (item.stored) {
-                archive_write_zip_set_compression_store(a);
-            } else {
-                archive_write_zip_set_compression_deflate(a);
-            }
-        }
-
         const int r = archive_write_header(a, entry.get());
         if (r == ARCHIVE_WARN) {
             Logger::log(LogLevel::Warning, std::string("LIBARCHIVE WARN: ") + archive_error(a), tag);

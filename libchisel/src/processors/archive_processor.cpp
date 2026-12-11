@@ -137,23 +137,8 @@ static bool create_with_libarchive(const ArchiveManifest& manifest, const fs::pa
 
     int r = ARCHIVE_OK;
 
+    // zips never come here: rewrite_zip writes them
     switch (fmt) {
-        case ContainerFormat::Epub:
-        case ContainerFormat::Zip:
-        case ContainerFormat::Cbz:
-        case ContainerFormat::Jar:
-        case ContainerFormat::Xpi:
-        case ContainerFormat::Ora:
-        case ContainerFormat::Dwfx:
-        case ContainerFormat::Xps:
-        case ContainerFormat::Apk:
-            // entries stored in the source stay stored, see write_archive_manifest
-            r = archive_write_set_format_zip(a);
-            if (r == ARCHIVE_OK) {
-                archive_write_set_format_option(a, "zip", "compression", "deflate");
-                archive_write_set_format_option(a, "zip", "compression-level", "9");
-            }
-            break;
         case ContainerFormat::Tar:
         case ContainerFormat::Cbt:
             r = set_tar_format(a, manifest.format);
@@ -287,7 +272,7 @@ std::optional<ExtractedContent> ArchiveProcessor::prepare_extraction(const std::
         return std::nullopt;
     }
 
-    auto manifest = read_archive_manifest(input_path, content.temp_dir, false, get_name());
+    auto manifest = read_archive_manifest(input_path, content.temp_dir, get_name());
     if (!manifest) {
         Logger::log(LogLevel::Warning, "Extraction failed, left as it is: " + input_path.filename().string(), get_name());
         cleanup_temp_dir(content.temp_dir, get_name());
@@ -361,15 +346,8 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
         throw std::runtime_error("ArchiveProcessor: tmp archive missing");
     }
 
-    if (const auto flags = read_rmskin_flags(src_path); flags && !append_rmskin_footer(tmp_archive, *flags)) {
-        Logger::log(LogLevel::Error, "Can't write the .rmskin footer: " + tmp_archive.string(), get_name());
-        fs::remove_all(content.temp_dir);
-        fs::remove(tmp_archive, ec);
-        throw std::runtime_error("ArchiveProcessor: rmskin footer not written");
-    }
-
     // only an archive that reads back as its manifest may replace the original
-    if (const std::string diff = compare_archive_manifest(tmp_archive, *manifest, false); !diff.empty()) {
+    if (const std::string diff = compare_archive_manifest(tmp_archive, *manifest); !diff.empty()) {
         fs::remove_all(content.temp_dir);
         fs::remove(tmp_archive, ec);
         throw std::runtime_error("ArchiveProcessor: the rebuilt archive differs from its source at " + diff);
