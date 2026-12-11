@@ -548,7 +548,12 @@ jobs:
         run: |
           echo "Extracting test data..."
           mkdir ${{ env.TEST_DIR }}
-          unzip -q ${{ env.TEST_ARCHIVE_NAME }} -d ${{ env.TEST_DIR }}
+          # git for windows no longer ships unzip (2.56.1.windows.2), the runner image has 7-zip
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z x -y -bd -o"${{ env.TEST_DIR }}" ${{ env.TEST_ARCHIVE_NAME }} > /dev/null
+          else
+            unzip -q ${{ env.TEST_ARCHIVE_NAME }} -d ${{ env.TEST_DIR }}
+          fi
         shell: bash
 
       - name: Run Chisel Tests
