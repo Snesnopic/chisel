@@ -182,6 +182,8 @@ jobs:
         with:
           toolchain: stable
           cache-workspaces: "libchisel/rust_bridge"
+          # restoring ~/.cargo/bin over a fresh rustup install left no usable rustc on macOS x64
+          cache-bin: false
 
       - name: Set build output directory
         id: strings
