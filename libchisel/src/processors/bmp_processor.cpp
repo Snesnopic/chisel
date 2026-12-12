@@ -267,7 +267,7 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
         bmpwrite_set_rle(out.h, BMP_RLE_AUTO);
         Logger::log(LogLevel::Debug, "Encoding as indexed with auto RLE/Huffman", get_name());
     } else {
-        // RGB: RLE24 deliberately not enabled, its compression code collides with BI_JPEG (see TODO.md)
+        // RGB: RLE24 deliberately not enabled, its compression code collides with BI_JPEG
         Logger::log(LogLevel::Debug, "Encoding as uncompressed RGB/RGBA", get_name());
     }
 

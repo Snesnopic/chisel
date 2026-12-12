@@ -2,8 +2,7 @@ PROJECT_NAME           = "chisel"
 OUTPUT_DIRECTORY       = ./doc
 USE_MDFILE_AS_MAINPAGE = README.md
 INPUT                  = ./libchisel/include \
-                         ./README.md \
-                         ./TODO.md
+                         ./README.md
 
 EXCLUDE = ./libchisel/include/magic_mgc.h
 
