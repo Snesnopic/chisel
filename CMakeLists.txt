@@ -587,6 +587,23 @@ add_subdirectory(${sqlite3_SOURCE_DIR} ${sqlite3_BINARY_DIR} EXCLUDE_FROM_ALL)
 # mseedout
 add_subdirectory(third_party/mseedout EXCLUDE_FROM_ALL)
 
+# yyjson, also in place of the copy libmseed bundles, so one version is linked
+set(YYJSON_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(third_party/yyjson EXCLUDE_FROM_ALL)
+get_target_property(mseed_sources mseed_static SOURCES)
+list(FILTER mseed_sources EXCLUDE REGEX "(^|/)yyjson\\.c$")
+set_property(TARGET mseed_static PROPERTY SOURCES ${mseed_sources})
+# no target_link_libraries: libmseed's export sets would need yyjson in one; CHISEL_LIBS lists it right after mseed_static
+# libmseed's "yyjson.h" resolves next to its sources first: ours comes first and its include guard skips theirs
+set(YYJSON_HEADER "${CMAKE_SOURCE_DIR}/third_party/yyjson/src/yyjson.h")
+if(MSVC)
+    target_compile_options(mseed_static PRIVATE "/FI${YYJSON_HEADER}")
+else()
+    target_compile_options(mseed_static PRIVATE "SHELL:-include \"${YYJSON_HEADER}\"")
+endif()
+# msio.c defines it before its first include, which the forced header now precedes
+target_compile_definitions(mseed_static PRIVATE _LARGEFILE_SOURCE=1)
+
 # Monkey's Audio
 set(BUILD_UTIL OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED OFF CACHE BOOL "" FORCE)
@@ -674,6 +691,7 @@ set(CHISEL_LIBS
         pugixml
         mseedout_lib
         mseed_static
+        yyjson
         rehuff_theora_core
         bmplib
         brotlicommon

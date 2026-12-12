@@ -216,6 +216,8 @@ target_include_directories(libchisel SYSTEM PRIVATE
         ${zopfli_SOURCE_DIR}/src/zopflipng
         ${zopfli_SOURCE_DIR}/src
         ${zopfli_SOURCE_DIR}/src/zopfli
+        # before libmseed's folder, which holds its own yyjson.h
+        ${CMAKE_SOURCE_DIR}/third_party/yyjson/src
         ${libmseed_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/third_party/MACLib/Shared
         ${CMAKE_SOURCE_DIR}/third_party/stb

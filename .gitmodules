@@ -107,3 +107,6 @@
 [submodule "third_party/jpegultrascancpp"]
 	path = third_party/jpegultrascancpp
 	url = https://github.com/Snesnopic/jpegultrascancpp
+[submodule "third_party/yyjson"]
+	path = third_party/yyjson
+	url = https://github.com/ibireme/yyjson.git
