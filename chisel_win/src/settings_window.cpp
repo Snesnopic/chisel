@@ -19,6 +19,7 @@ namespace chisel_win {
             ID_THREADS, ID_THREADS_VALUE, ID_THREADS_NOTE, ID_ITER_WARN,
             ID_MODE_OVERWRITE = 320, ID_MODE_KEEP, ID_MODE_SIDE, ID_MODE_FOLDER,
             ID_SUBFOLDERS = 330, ID_HIDE, ID_PRESERVE, ID_VERIFY, ID_SIGNED, ID_COPY_UNCHANGED, ID_KEEP_JPEG, ID_FLAC_EXHAUSTIVE,
+            ID_KEEP_MTIME,
             ID_LABEL_BASE = 400 // a label's id is its control's id plus this, so clicking it toggles the control
         };
 
@@ -92,11 +93,14 @@ namespace chisel_win {
                 add(WC_BUTTONW, L"", WS_TABSTOP | BS_AUTOCHECKBOX, ID_COPY_UNCHANGED, Role::Input, 0, {kLeft + 26, 316, kLeft + 44, 336});
                 label(tr(L"Copy files that didn't shrink to the output folder"), ID_COPY_UNCHANGED + ID_LABEL_BASE, Role::Text, 0,
                       {kLeft + 52, 317, kRight, 335});
-                label(tr(L"Adding files"), 0, Role::Heading, 0, {kLeft, 352, kRight, 374});
-                option(tr(L"Include subfolders when adding a folder"), nullptr, ID_SUBFOLDERS, false, false, 0, 384, 0);
+                option(tr(L"Keep the original modification date"),
+                       tr(L"Each smaller file keeps its original's modification date instead of the date it was saved."), ID_KEEP_MTIME, false,
+                       false, 0, 346, 1);
+                label(tr(L"Adding files"), 0, Role::Heading, 0, {kLeft, 398, kRight, 420});
+                option(tr(L"Include subfolders when adding a folder"), nullptr, ID_SUBFOLDERS, false, false, 0, 430, 0);
                 option(tr(L"Hide unsupported files inside containers"),
                        tr(L"PDFs, archives and Office documents often hold many files that can't be recompressed."), ID_HIDE, false, false,
-                       0, 414, 1);
+                       0, 460, 1);
 
                 // compression
                 label(tr(L"Compression"), 0, Role::Heading, 1, {kLeft, 62, kRight, 84});
@@ -226,6 +230,7 @@ namespace chisel_win {
                 Button_SetCheck(item(ID_COPY_UNCHANGED), working.copy_unchanged ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_KEEP_JPEG), working.progressive_jpeg ? BST_UNCHECKED : BST_CHECKED);
                 Button_SetCheck(item(ID_FLAC_EXHAUSTIVE), working.exhaustive_flac ? BST_CHECKED : BST_UNCHECKED);
+                Button_SetCheck(item(ID_KEEP_MTIME), working.keep_modification_time ? BST_CHECKED : BST_UNCHECKED);
                 SendMessageW(item(ID_THREADS), TBM_SETRANGE, TRUE, MAKELPARAM(1, max_threads));
                 SendMessageW(item(ID_THREADS), TBM_SETPOS, TRUE, static_cast<LPARAM>(std::min(working.threads, max_threads)));
                 SendMessageW(item(ID_ITER_SPIN), UDM_SETRANGE32, 1, 1000);
@@ -268,6 +273,7 @@ namespace chisel_win {
                 working.copy_unchanged = Button_GetCheck(item(ID_COPY_UNCHANGED)) == BST_CHECKED;
                 working.progressive_jpeg = Button_GetCheck(item(ID_KEEP_JPEG)) != BST_CHECKED;
                 working.exhaustive_flac = Button_GetCheck(item(ID_FLAC_EXHAUSTIVE)) == BST_CHECKED;
+                working.keep_modification_time = Button_GetCheck(item(ID_KEEP_MTIME)) == BST_CHECKED;
                 working.threads = static_cast<unsigned>(std::max<LRESULT>(1, SendMessageW(item(ID_THREADS), TBM_GETPOS, 0, 0)));
                 const auto number = [&](const int id, const unsigned fallback) {
                     const std::wstring text = window_text(item(id));

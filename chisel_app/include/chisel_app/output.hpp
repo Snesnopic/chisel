@@ -24,12 +24,13 @@ namespace chisel_app {
         std::string error;            // empty on success
     };
 
-    // puts chisel's result for original where SideBySide or KeepOriginal want it; produced is consumed either way
-    PlaceResult place_result(OutputMode mode, const std::filesystem::path& produced, const std::filesystem::path& original);
+    // puts chisel's result for original where SideBySide or KeepOriginal want it (keep_mtime: with its modification time); produced is consumed either way
+    PlaceResult place_result(OutputMode mode, const std::filesystem::path& produced, const std::filesystem::path& original,
+                             bool keep_mtime);
 
-    // OutputFolder: moves produced to target, under a free name if target is taken, with original's metadata
+    // OutputFolder: moves produced to target, under a free name if target is taken, with original's metadata (and modification time if keep_mtime)
     PlaceResult place_in_folder(const std::filesystem::path& produced, const std::filesystem::path& original,
-                                const std::filesystem::path& target);
+                                const std::filesystem::path& target, bool keep_mtime);
 
     // whether a file in this folder may be created: access(W_OK) on posix; on windows only a write test tells, so true
     bool folder_writable(const std::filesystem::path& folder);

@@ -41,6 +41,7 @@ namespace chisel_app {
         bool copy_unchanged = false;   // OutputFolder: also copy the files that didn't get smaller
         bool progressive_jpeg = chisel::ProcessingOptions{}.jpeg_progressive; // a JPEG may switch between baseline and progressive
         bool exhaustive_flac = chisel::ProcessingOptions{}.flac_exhaustive;   // FLAC: try every encoding exactly, far slower
+        bool keep_modification_time = chisel::ProcessingOptions{}.keep_modification_time; // results take their original's modification time
 
         bool operator==(const Settings&) const = default;
     };

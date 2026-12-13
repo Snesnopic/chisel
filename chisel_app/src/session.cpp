@@ -198,6 +198,7 @@ namespace chisel_app {
         bool dry_run = false;
         bool hide_unsupported = true;
         OutputMode mode = OutputMode::KeepOriginal;
+        bool keep_mtime = false;
         bool ran = false;
         Clock::time_point run_start{};
         Clock::time_point run_end{};
@@ -665,8 +666,8 @@ namespace chisel_app {
                     }
                     // in the output folder, the result keeps its path relative to the temp folder chisel laid it out in
                     const auto placed = group.target_folder.empty()
-                        ? place_result(mode, destination, path)
-                        : place_in_folder(destination, path, group.target_folder / destination.lexically_relative(group.output_dir));
+                        ? place_result(mode, destination, path, keep_mtime)
+                        : place_in_folder(destination, path, group.target_folder / destination.lexically_relative(group.output_dir), keep_mtime);
                     placement.result = placed.result;
                     placement.error = placed.error;
                     if (!placed.error.empty()) {
@@ -819,7 +820,7 @@ namespace chisel_app {
                 const auto copy = group.output_dir / relative;
                 std::error_code ec;
                 if (!fs::is_regular_file(copy, ec)) continue;
-                const auto placed = place_in_folder(copy, input, group.target_folder / relative);
+                const auto placed = place_in_folder(copy, input, group.target_folder / relative, keep_mtime);
                 const auto text = placed.error.empty() ? "COPIED UNCHANGED TO " + to_utf8(placed.result)
                                                        : "CAN'T COPY UNCHANGED: " + placed.error;
                 {
@@ -1015,6 +1016,7 @@ namespace chisel_app {
         const bool temp_output = !dry && mode != OutputMode::Overwrite;
         plan.options.jpeg_progressive = settings.progressive_jpeg;
         plan.options.flac_exhaustive = settings.exhaustive_flac;
+        plan.options.keep_modification_time = settings.keep_modification_time;
         // unchanged copies are only wanted in the output folder; elsewhere they would be a wasted copy into the temp folder
         plan.options.copy_unchanged = temp_output && mode == OutputMode::OutputFolder && settings.copy_unchanged;
 
@@ -1125,6 +1127,7 @@ namespace chisel_app {
         impl_->ran = true;
         impl_->dry_run = dry;
         impl_->mode = mode;
+        impl_->keep_mtime = settings.keep_modification_time;
         impl_->hide_unsupported = settings.hide_unsupported;
         impl_->run_id = make_run_id();
         impl_->run_records.clear();

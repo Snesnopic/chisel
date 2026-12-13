@@ -43,8 +43,8 @@ namespace {
         check(defaults.preserve_metadata && !defaults.verify_checksums && !defaults.break_signatures, "metadata on, checksums off, signatures kept");
         check(defaults.hide_unsupported && defaults.recursive_folder_import, "hide unsupported, recursive import");
         check(defaults.output_mode == OutputMode::KeepOriginal && defaults.output_folder.empty(), "keepOriginal, no output folder");
-        check(!defaults.copy_unchanged && defaults.progressive_jpeg && !defaults.exhaustive_flac,
-              "no unchanged copies, JPEG scan type free, FLAC not exhaustive");
+        check(!defaults.copy_unchanged && defaults.progressive_jpeg && !defaults.exhaustive_flac && !defaults.keep_modification_time,
+              "no unchanged copies, JPEG scan type free, FLAC not exhaustive, modification time not kept");
         const auto settings_file = dir / "settings.ini";
         fs::remove(settings_file, ec);
         {
@@ -65,6 +65,7 @@ namespace {
         custom.copy_unchanged = true;
         custom.progressive_jpeg = false;
         custom.exhaustive_flac = true;
+        custom.keep_modification_time = true;
         {
             FileKeyValueStore store(settings_file);
             save_settings(custom, store);
@@ -92,6 +93,37 @@ namespace {
         check(unique_path(dir / "free.txt") == dir / "free.txt", "unique_path keeps a free name");
         std::ofstream(dir / "from.txt") << "y";
         check(rename_no_replace(dir / "from.txt", taken).value() != 0 && fs::exists(dir / "from.txt"), "rename_no_replace refuses an existing target");
+
+        std::cout << "placement and modification time\n";
+        const auto place_dir = dir / "place";
+        fs::remove_all(place_dir, ec);
+        fs::create_directories(place_dir / "out", ec);
+        const auto old_time = fs::file_time_type::clock::now() - std::chrono::hours(24 * 1000);
+        const auto make = [&](const std::string& name, const std::string& text) {
+            const auto path = place_dir / name;
+            std::ofstream(path, std::ios::binary) << text;
+            return path;
+        };
+        const auto original_at = [&](const std::string& name) {
+            const auto path = make(name, "original bytes");
+            fs::last_write_time(path, old_time, ec);
+            return path;
+        };
+        for (const bool keep : {true, false}) {
+            const std::string tag = keep ? "kept" : "not kept";
+            const auto sbs = original_at(keep ? "sbs-keep.bin" : "sbs.bin");
+            const auto sbs_placed = place_result(OutputMode::SideBySide, make("produced", "small"), sbs, keep);
+            check(sbs_placed.error.empty() && (fs::last_write_time(sbs_placed.result, ec) == old_time) == keep &&
+                  fs::last_write_time(sbs, ec) == old_time, "sideBySide: result time " + tag + ", original untouched");
+            const auto ko = original_at(keep ? "ko-keep.bin" : "ko.bin");
+            const auto ko_placed = place_result(OutputMode::KeepOriginal, make("produced", "small"), ko, keep);
+            check(ko_placed.error.empty() && ko_placed.result == ko && (fs::last_write_time(ko, ec) == old_time) == keep &&
+                  fs::last_write_time(ko_placed.backup, ec) == old_time, "keepOriginal: result time " + tag + ", backup keeps its own");
+            const auto of = original_at(keep ? "of-keep.bin" : "of.bin");
+            const auto of_placed = place_in_folder(make("produced", "small"), of, place_dir / "out" / of.filename(), keep);
+            check(of_placed.error.empty() && (fs::last_write_time(of_placed.result, ec) == old_time) == keep,
+                  "outputFolder: result time " + tag);
+        }
 
         std::cout << "stats\n";
         const auto stats_file = dir / "stats.tsv";
@@ -352,7 +384,7 @@ namespace {
                      "       chisel_app_headless [--mode overwrite|sideBySide|keepOriginal|outputFolder] [--out DIR]\n"
                      "         [--threads N] [--iterations N] [--iterations-large N] [--dry-run] [--no-recursive]\n"
                      "         [--show-unsupported] [--verify] [--no-metadata] [--break-signatures] [--settings FILE]\n"
-                     "         [--copy-unchanged] [--keep-jpeg-scan] [--flac-exhaustive]\n"
+                     "         [--copy-unchanged] [--keep-jpeg-scan] [--flac-exhaustive] [--keep-mtime]\n"
                      "         [--stats FILE] [--stop-on-start NAME] [--stop-after-ms N] [--append-on-start NAME]\n"
                      "         [--logs] [--global-logs] PATH...\n";
     }
@@ -402,6 +434,7 @@ int main(int argc, char** argv) {
         else if (a == "--copy-unchanged") opt.settings.copy_unchanged = true;
         else if (a == "--keep-jpeg-scan") opt.settings.progressive_jpeg = false;
         else if (a == "--flac-exhaustive") opt.settings.exhaustive_flac = true;
+        else if (a == "--keep-mtime") opt.settings.keep_modification_time = true;
         else if (a == "--stats") opt.stats_file = next();
         else if (a == "--stop-on-start") opt.stop_on_start = next();
         else if (a == "--stop-after-ms") opt.stop_after_ms = std::stol(next());

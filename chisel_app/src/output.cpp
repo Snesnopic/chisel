@@ -2,8 +2,10 @@
 #include "chisel_app/paths.hpp"
 
 #include "file_utils.hpp"
+#include "logger.hpp"
 
 #include <cstdio>
+#include <optional>
 #include <random>
 
 #ifdef _WIN32
@@ -47,6 +49,26 @@ namespace chisel_app {
             }
             fs::remove(from, rm_ec);
             return ec;
+        }
+
+        // read before anything renames the original
+        std::optional<fs::file_time_type> mtime_to_keep(const bool keep, const fs::path& original) {
+            if (!keep) return std::nullopt;
+            std::error_code ec;
+            const auto mtime = fs::last_write_time(original, ec);
+            if (ec) return std::nullopt;
+            return mtime;
+        }
+
+        // a placed result that can't take the time is still placed: a warning, as chisel gives in place
+        void keep_mtime_on(const PlaceResult& r, const std::optional<fs::file_time_type>& mtime) {
+            if (!mtime || !r.error.empty() || r.result.empty()) return;
+            std::error_code ec;
+            fs::last_write_time(r.result, *mtime, ec);
+            if (ec) {
+                chisel::Logger::log(chisel::LogLevel::Warning, "Can't keep the modification time of " + to_utf8(r.result) +
+                                    " (" + ec.message() + ")", "chisel_app");
+            }
         }
     } // namespace
 
@@ -100,7 +122,7 @@ namespace chisel_app {
 #endif
     }
 
-    PlaceResult place_result(const OutputMode mode, const fs::path& produced, const fs::path& original) {
+    static PlaceResult place_next_to(const OutputMode mode, const fs::path& produced, const fs::path& original) {
         PlaceResult r;
         std::error_code ec;
         // next to the original first, so that the steps touching it are renames on one volume
@@ -170,7 +192,7 @@ namespace chisel_app {
         return r;
     }
 
-    PlaceResult place_in_folder(const fs::path& produced, const fs::path& original, const fs::path& target) {
+    static PlaceResult move_into_folder(const fs::path& produced, const fs::path& original, const fs::path& target) {
         PlaceResult r;
         std::error_code ec;
         fs::create_directories(target.parent_path(), ec);
@@ -187,6 +209,21 @@ namespace chisel_app {
         fs::remove(produced, rm_ec);
         r.error = "can't save " + to_utf8(target.filename()) + " (" + ec.message() + ")";
         r.result.clear();
+        return r;
+    }
+
+    PlaceResult place_result(const OutputMode mode, const fs::path& produced, const fs::path& original, const bool keep_mtime) {
+        const auto mtime = mtime_to_keep(keep_mtime, original);
+        auto r = place_next_to(mode, produced, original);
+        keep_mtime_on(r, mtime);
+        return r;
+    }
+
+    PlaceResult place_in_folder(const fs::path& produced, const fs::path& original, const fs::path& target,
+                                const bool keep_mtime) {
+        const auto mtime = mtime_to_keep(keep_mtime, original);
+        auto r = move_into_folder(produced, original, target);
+        keep_mtime_on(r, mtime);
         return r;
     }
 

@@ -136,6 +136,8 @@ The smaller file is saved as name.compressed.ext.	Il file più piccolo viene sal
 Smaller files go to this folder, in the folder layout they came from.	I file più piccoli vanno in questa cartella, con la struttura di cartelle da cui provengono.
 Browse…	Sfoglia…
 Copy files that didn't shrink to the output folder	Copia nella cartella di destinazione anche i file non ridotti
+Keep the original modification date	Mantieni la data di modifica originale
+Each smaller file keeps its original's modification date instead of the date it was saved.	Ogni file più piccolo conserva la data di ultima modifica dell'originale invece di quella in cui è stato salvato.
 Adding files	Aggiunta dei file
 Include subfolders when adding a folder	Includi le sottocartelle quando aggiungi una cartella
 Hide unsupported files inside containers	Nascondi i file non supportati nei contenitori
