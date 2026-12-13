@@ -33,6 +33,10 @@ namespace chisel {
             return {kExts.data(), kExts.size()};
         }
 
+        [[nodiscard]] constexpr FileCategory get_category(std::string_view) const noexcept override {
+            return FileCategory::Archive;
+        }
+
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;

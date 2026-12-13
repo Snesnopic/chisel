@@ -73,6 +73,14 @@ public:
         return {kExts.data(), kExts.size()};
     }
 
+    [[nodiscard]] constexpr FileCategory get_category(const std::string_view extension) const noexcept override {
+        for (const std::string_view e : {".cbz", ".cbt", ".epub", ".kmz", ".ggb"}) {
+            if (extension == e) return FileCategory::Document;
+        }
+        if (extension == ".ora" || extension == ".kra") return FileCategory::Image;
+        return FileCategory::Archive;
+    }
+
     // --- capabilities ---
 
     /**

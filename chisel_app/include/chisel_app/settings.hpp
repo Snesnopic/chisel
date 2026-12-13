@@ -1,6 +1,8 @@
 #ifndef CHISEL_APP_SETTINGS_HPP
 #define CHISEL_APP_SETTINGS_HPP
 
+#include "options.hpp"
+
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -24,20 +26,21 @@ namespace chisel_app {
     // half the logical cores, at least one
     unsigned default_threads();
 
+    // chisel's own options default as in libchisel; copy_unchanged is off, since the GUIs only want smaller files
     struct Settings {
-        unsigned iterations = 15;
-        unsigned iterations_large = 5;
+        unsigned iterations = static_cast<unsigned>(chisel::ProcessingOptions{}.iterations);
+        unsigned iterations_large = static_cast<unsigned>(chisel::ProcessingOptions{}.iterations_large);
         unsigned threads = default_threads();
-        bool preserve_metadata = true;
-        bool verify_checksums = false;
-        bool break_signatures = false;
+        bool preserve_metadata = chisel::ProcessingOptions{}.preserve_metadata;
+        bool verify_checksums = chisel::ProcessingOptions{}.verify_checksums;
+        bool break_signatures = chisel::ProcessingOptions{}.break_signatures;
         bool hide_unsupported = true;
         bool recursive_folder_import = true;
         OutputMode output_mode = OutputMode::KeepOriginal;
         std::filesystem::path output_folder;
         bool copy_unchanged = false;   // OutputFolder: also copy the files that didn't get smaller
-        bool progressive_jpeg = true;  // a JPEG may switch between baseline and progressive, whichever is smaller
-        bool exhaustive_flac = false;  // FLAC: try every encoding exactly, far slower
+        bool progressive_jpeg = chisel::ProcessingOptions{}.jpeg_progressive; // a JPEG may switch between baseline and progressive
+        bool exhaustive_flac = chisel::ProcessingOptions{}.flac_exhaustive;   // FLAC: try every encoding exactly, far slower
 
         bool operator==(const Settings&) const = default;
     };

@@ -49,6 +49,10 @@ namespace chisel {
             return {kExts.data(), kExts.size()};
         }
 
+        [[nodiscard]] constexpr FileCategory get_category(const std::string_view extension) const noexcept override {
+            return extension == ".ogv" || extension == ".ogx" ? FileCategory::Video : FileCategory::Audio;
+        }
+
         // capabilities
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }

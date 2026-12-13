@@ -154,6 +154,10 @@ std::set<std::string_view> Chisel::supportedExtensions() const {
     return extensions;
 }
 
+FileCategory Chisel::category(const std::string_view extension) const {
+    return impl_->registry.category(extension);
+}
+
 std::set<std::string_view> Chisel::supportedMimeTypes() const {
     const auto& procs = impl_->registry.all();
     std::set<std::string_view> mimes;

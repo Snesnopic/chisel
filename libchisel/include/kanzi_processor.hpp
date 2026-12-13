@@ -40,6 +40,10 @@ namespace chisel {
             return exts;
         }
 
+        [[nodiscard]] constexpr FileCategory get_category(std::string_view) const noexcept override {
+            return FileCategory::Archive;
+        }
+
         [[nodiscard]] bool can_extract_contents() const noexcept override {
             return true;
         }

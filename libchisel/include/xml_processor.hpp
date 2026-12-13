@@ -69,6 +69,10 @@ public:
         return {exts};
     }
 
+    [[nodiscard]] constexpr FileCategory get_category(const std::string_view extension) const noexcept override {
+        return extension == ".svg" ? FileCategory::Image : FileCategory::Document;
+    }
+
     // --- capabilities ---
 
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }

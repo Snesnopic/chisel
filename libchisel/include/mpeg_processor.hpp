@@ -41,6 +41,10 @@ namespace chisel {
             return {kExts.data(), kExts.size()};
         }
 
+        [[nodiscard]] constexpr FileCategory get_category(std::string_view) const noexcept override {
+            return FileCategory::Audio;
+        }
+
         // --- capabilities ---
         /**
          * @brief This processor can recompress with mp3packercpp.

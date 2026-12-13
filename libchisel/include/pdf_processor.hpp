@@ -58,6 +58,10 @@ public:
         return {kExts.data(), kExts.size()};
     }
 
+    [[nodiscard]] constexpr FileCategory get_category(std::string_view) const noexcept override {
+    return FileCategory::Document;
+    }
+
     /**
      * @brief This processor extracts embedded streams.
      * @return true

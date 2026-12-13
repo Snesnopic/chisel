@@ -44,6 +44,28 @@ enum class SkipReason {
     ChangedDuringRun ///< Something else changed it while it was being processed
 };
 
+/**
+ * @return True when the file is nothing chisel works on (junk, empty, unsupported, nested too deep, nothing inside),
+ *         false when chisel handles it but left it as it is; user interfaces may hide the former.
+ */
+constexpr bool is_unsupported(const SkipReason reason) noexcept {
+    switch (reason) {
+        case SkipReason::Junk:
+        case SkipReason::Empty:
+        case SkipReason::Unsupported:
+        case SkipReason::NestingTooDeep:
+        case SkipReason::NothingToDo:
+            return true;
+        case SkipReason::Signed:
+        case SkipReason::NoImprovement:
+        case SkipReason::Interrupted:
+        case SkipReason::ReadOnly:
+        case SkipReason::ChangedDuringRun:
+            break;
+    }
+    return false;
+}
+
 // --- Phase 1: Analysis ---
 
 /**

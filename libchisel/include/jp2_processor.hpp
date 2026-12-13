@@ -45,6 +45,10 @@ public:
         return {exts.data(), exts.size()};
     }
 
+    [[nodiscard]] constexpr FileCategory get_category(std::string_view) const noexcept override {
+    return FileCategory::Image;
+    }
+
     // --- capabilities ---
 
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }

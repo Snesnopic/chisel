@@ -51,6 +51,10 @@ namespace chisel {
             return {kExts.data(), kExts.size()};
         }
 
+        [[nodiscard]] constexpr FileCategory get_category(const std::string_view extension) const noexcept override {
+            return extension == ".thumbs.db" ? FileCategory::Database : FileCategory::Document;
+        }
+
         [[nodiscard]] bool can_recompress() const noexcept override {
 #ifdef _WIN32
             return true;

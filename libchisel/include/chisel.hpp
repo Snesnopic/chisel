@@ -149,6 +149,13 @@ public:
     [[nodiscard]] std::set<std::string_view> supportedExtensions() const;
 
     /**
+     * @brief The kind of file an extension is (image, audio, archive...), for grouping files and formats in a UI.
+     * @param extension With or without its dot, in any case (e.g. "png", ".PNG").
+     * @return FileCategory::Unknown when no processor supports the extension.
+     */
+    [[nodiscard]] FileCategory category(std::string_view extension) const;
+
+    /**
      * @brief Returns an std::set of string_views, containing all mime types that have at least
      * one Processor that support it.
      * @return A set of string views with all supported mime types.

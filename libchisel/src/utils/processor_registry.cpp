@@ -147,6 +147,13 @@ bool ProcessorRegistry::supports_mime(const std::string& mime) const {
     });
 }
 
+FileCategory ProcessorRegistry::category(const std::string_view extension) const {
+    std::string ext = extension.starts_with('.') ? std::string(extension) : "." + std::string(extension);
+    std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto found = find_by_extension(ext);
+    return found.empty() ? FileCategory::Unknown : found.front()->get_category(ext);
+}
+
 std::vector<IProcessor*> ProcessorRegistry::find_by_extension(const std::string& ext) const {
     std::vector<IProcessor*> result;
     if (ext.empty() || ext[0] != '.') return result;

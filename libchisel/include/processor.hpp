@@ -41,6 +41,11 @@ namespace chisel {
 enum class ContainerFormat;
 
 /**
+ * @brief The kind of file a format is, for grouping files and formats in user interfaces.
+ */
+enum class FileCategory { Archive, Audio, Database, Document, Font, Image, Scientific, Video, Unknown };
+
+/**
  * @brief Holds information about content extracted by a processor.
  *
  * This structure is returned by processors that can extract container
@@ -93,6 +98,12 @@ public:
     /// @return List of supported file extensions (e.g. ".png").
     [[nodiscard]] virtual std::span<const std::string_view, std::dynamic_extent>
     get_supported_extensions() const noexcept = 0;
+
+    /**
+     * @param extension One of get_supported_extensions(), lowercase, with its dot.
+     * @return The kind of file that extension is (a processor may handle more than one kind, e.g. audio and video).
+     */
+    [[nodiscard]] virtual FileCategory get_category(std::string_view extension) const noexcept = 0;
 
     // --- capabilities ---
 

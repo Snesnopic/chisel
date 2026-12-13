@@ -46,6 +46,10 @@ public:
         return {kExts.data(), kExts.size()};
     }
 
+    [[nodiscard]] constexpr FileCategory get_category(std::string_view) const noexcept override {
+    return FileCategory::Audio;
+    }
+
     // --- capabilities ---
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }
 

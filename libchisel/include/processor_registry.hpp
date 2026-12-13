@@ -65,6 +65,13 @@ public:
     [[nodiscard]] std::vector<IProcessor*> find_by_extension(const std::string& ext) const;
 
     /**
+     * @brief The kind of file an extension is, as the first processor that supports it declares.
+     * @param extension With or without its dot, in any case (e.g. "png", ".PNG").
+     * @return FileCategory::Unknown when no processor supports it.
+     */
+    [[nodiscard]] FileCategory category(std::string_view extension) const;
+
+    /**
      * @brief Access all registered processors.
      * @return Constant reference to the internal vector of unique_ptr<IProcessor>.
      */

@@ -557,7 +557,7 @@ namespace chisel_app {
         void on_skipped(const fs::path& path, const std::optional<fs::path>& parent, const chisel::SkipReason reason,
                         const std::string& message, const bool is_container_self) {
             // files that are supported but were left alone stay visible; the rest is what "hide unsupported" hides
-            bool hide = false;
+            const bool hide = hide_unsupported && chisel::is_unsupported(reason);
             Status status = Status::Skipped;
             SkipNote note = SkipNote::None;
             switch (reason) {
@@ -574,13 +574,11 @@ namespace chisel_app {
                     note = SkipNote::ChangedDuringRun;
                     break;
                 case chisel::SkipReason::Signed:
-                    break;
                 case chisel::SkipReason::Junk:
                 case chisel::SkipReason::Empty:
                 case chisel::SkipReason::Unsupported:
                 case chisel::SkipReason::NestingTooDeep:
                 case chisel::SkipReason::NothingToDo:
-                    hide = hide_unsupported;
                     break;
             }
             const auto kind = static_cast<SkipKind>(static_cast<int>(reason) + 1);

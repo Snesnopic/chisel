@@ -61,6 +61,10 @@ public:
         return {kExts.data(), kExts.size()};
     }
 
+    [[nodiscard]] constexpr FileCategory get_category(std::string_view) const noexcept override {
+    return FileCategory::Video;
+    }
+
     // --- capabilities ---
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }
     [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }

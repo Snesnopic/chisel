@@ -55,6 +55,10 @@ public:
         return {kExts.data(), kExts.size()};
     }
 
+    [[nodiscard]] constexpr FileCategory get_category(const std::string_view extension) const noexcept override {
+        return extension == ".m4a" || extension == ".m4b" ? FileCategory::Audio : FileCategory::Video;
+    }
+
     // --- capabilities ---
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }
 
