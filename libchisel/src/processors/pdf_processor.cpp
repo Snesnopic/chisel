@@ -19,6 +19,7 @@
 #include <functional>
 #include <sstream>
 #include <map>
+#include <set>
 #include <memory>
 #include <numeric>
 #include <mutex>
@@ -946,12 +947,13 @@ void redirect_references(QPDFObjectHandle h, const std::map<QPDFObjGen, QPDFObje
 }
 
 /**
- * @brief What an object says, for telling identical streams: a reference to a number, name or string reads as its
+ * @brief What an object says, for telling identical objects: a reference to a number, name or string reads as its
  *        value (pdfTeX gives each font file its own /Length1 objects), any other reference stays that object, since
  *        what it points to may matter as itself (two layers with the same name are still two layers).
+ * @param top Describe @p h itself rather than as a reference, when it is the indirect object being compared.
  */
-void describe_for_merge(const QPDFObjectHandle& h, std::string& out) {
-    if (h.isIndirect()) {
+void describe_for_merge(const QPDFObjectHandle& h, std::string& out, const bool top = false) {
+    if (h.isIndirect() && !top) {
         if (h.isInteger() || h.isReal() || h.isName() || h.isString() || h.isBool() || h.isNull()) {
             out += h.unparseResolved();
         } else {
@@ -980,23 +982,99 @@ void describe_for_merge(const QPDFObjectHandle& h, std::string& out) {
     out += ' ';
 }
 
-struct MergedStreams {
-    std::map<QPDFObjGen, QPDFObjGen> into; ///< each merged stream and the one that now stands for it
+/**
+ * @brief Records, for every indirect object referred to inside @p h, the dictionary key it is found under (the key
+ *        of the nearest enclosing entry for one inside an array, @p key at the top of an indirect array).
+ */
+void collect_referrer_keys(const QPDFObjectHandle& h, const std::string& key,
+                           std::map<QPDFObjGen, std::set<std::string>>& keys) {
+    if (h.isDictionary()) {
+        for (const auto& k : h.getKeys()) {
+            const QPDFObjectHandle v = h.getKey(k);
+            if (v.isIndirect()) {
+                keys[v.getObjGen()].insert(k);
+            } else {
+                collect_referrer_keys(v, k, keys);
+            }
+        }
+    } else if (h.isArray()) {
+        for (int i = 0; i < h.getArrayNItems(); ++i) {
+            const QPDFObjectHandle v = h.getArrayItem(i);
+            if (v.isIndirect()) {
+                keys[v.getObjGen()].insert(key);
+            } else {
+                collect_referrer_keys(v, key, keys);
+            }
+        }
+    }
+}
+
+/**
+ * @brief Whether a dictionary or array can stand for any identical one without changing what the document means:
+ *        fonts and their parts, graphics states, functions, shadings, URI actions, and dictionaries and arrays found
+ *        only under keys of such objects. Pages, annotations, fields, layers, structure elements, outline items and
+ *        destinations are never merged: each is one thing of its own (two links share a target, not a rectangle).
+ * @param keys The keys the object is referred to under, null when nothing refers to it.
+ */
+bool mergeable_object(const QPDFObjectHandle& obj, const std::set<std::string>* keys) {
+    static const std::set<std::string, std::less<>> types{"/Font", "/FontDescriptor", "/Encoding", "/ExtGState"};
+    static const std::set<std::string, std::less<>> dict_keys{
+        "/Resources", "/CIDSystemInfo", "/BS", "/Font", "/ExtGState", "/ColorSpace", "/Pattern", "/Shading",
+        "/XObject", "/Encoding", "/FontDescriptor", "/DescendantFonts"};
+    static const std::set<std::string, std::less<>> array_keys{
+        "/Widths", "/W", "/W2", "/ColorSpace", "/Differences", "/Matrix", "/BBox", "/FontBBox", "/Decode", "/Domain",
+        "/Range", "/C0", "/C1", "/Bounds", "/Encode", "/DescendantFonts", "/Coords", "/Extend"};
+    const auto under_only = [keys](const std::set<std::string, std::less<>>& allowed) {
+        return keys && !keys->empty() &&
+               std::ranges::all_of(*keys, [&allowed](const std::string& k) { return allowed.contains(k); });
+    };
+    if (obj.isDictionary()) {
+        const QPDFObjectHandle type = obj.getKey("/Type");
+        if (type.isName() && types.contains(type.getName())) return true;
+        if (obj.hasKey("/FunctionType") || obj.hasKey("/ShadingType")) return true;
+        const bool untyped = !obj.hasKey("/Type");
+        // an action that chains another is one step of a sequence
+        if (obj.getKey("/S").isNameAndEquals("/URI") && !obj.hasKey("/Next") &&
+            (untyped || type.isNameAndEquals("/Action"))) {
+            return true;
+        }
+        return untyped && !obj.hasKey("/S") && under_only(dict_keys);
+    }
+    return obj.isArray() && under_only(array_keys);
+}
+
+struct MergedObjects {
+    std::map<QPDFObjGen, QPDFObjGen> into; ///< each merged object and the one that now stands for it
+    std::size_t streams = 0;               ///< merged streams
     std::uint64_t bytes = 0;               ///< raw data of the merged streams
+    std::size_t others = 0;                ///< merged dictionaries and arrays
 };
 
 /**
  * @brief Makes every reference to a stream point to the first stream with the same dictionary (but /Length) and
- *        the same raw data, as many times as merging makes more dictionaries equal (a font descriptor's /FontFile).
+ *        the same raw data, and every reference to a mergeable_object to the first identical one, as many times as
+ *        merging makes more objects equal (a font descriptor's /FontFile, a page's /Resources).
  *        Deterministic, so that prepare_extraction and finalize_extraction merge the same streams.
  */
-MergedStreams merge_duplicate_streams(QPDF& pdf) {
-    MergedStreams merged;
+MergedObjects merge_duplicate_objects(QPDF& pdf) {
+    MergedObjects merged;
     const auto objects = pdf.getAllObjects();
     // raw data doesn't change between passes, only the references in dictionaries do
     std::map<QPDFObjGen, std::pair<std::size_t, std::size_t>> digests;
+    std::map<QPDFObjGen, std::set<std::string>> referrers;
     for (QPDFObjectHandle obj : objects) {
-        if (!obj.isStream()) continue;
+        collect_referrer_keys(obj.isStream() ? obj.getDict() : obj, "?", referrers);
+    }
+    collect_referrer_keys(pdf.getTrailer(), "trailer", referrers);
+    std::set<QPDFObjGen> mergeable;
+    for (QPDFObjectHandle obj : objects) {
+        if (!obj.isStream()) {
+            const auto keys = referrers.find(obj.getObjGen());
+            if (mergeable_object(obj, keys == referrers.end() ? nullptr : &keys->second)) {
+                mergeable.insert(obj.getObjGen());
+            }
+            continue;
+        }
         if (const QPDFObjectHandle type = obj.getDict().getKey("/Type");
             type.isNameAndEquals("/ObjStm") || type.isNameAndEquals("/XRef")) {
             continue;
@@ -1013,12 +1091,25 @@ MergedStreams merge_duplicate_streams(QPDF& pdf) {
         const std::shared_ptr<Buffer> y = b.getRawStreamData();
         return x->getSize() == y->getSize() && std::equal(x->getBuffer(), x->getBuffer() + x->getSize(), y->getBuffer());
     };
-    for (int pass = 0; pass < 8; ++pass) {
+    // each pass merges one more level: font file, descriptor, font, font dictionary, resources, form, ...
+    for (int pass = 0; pass < 32; ++pass) {
         std::map<std::tuple<std::string, std::size_t, std::size_t>, QPDFObjectHandle> first;
+        std::map<std::string, QPDFObjectHandle> first_other;
         std::map<QPDFObjGen, QPDFObjectHandle> found;
         for (QPDFObjectHandle obj : objects) {
-            const auto digest = digests.find(obj.getObjGen());
-            if (digest == digests.end() || merged.into.contains(obj.getObjGen())) continue;
+            const QPDFObjGen og = obj.getObjGen();
+            if (merged.into.contains(og)) continue;
+            if (mergeable.contains(og)) {
+                std::string described;
+                describe_for_merge(obj, described, true);
+                const auto [it, inserted] = first_other.try_emplace(std::move(described), obj);
+                if (inserted) continue;
+                found.emplace(og, it->second);
+                ++merged.others;
+                continue;
+            }
+            const auto digest = digests.find(og);
+            if (digest == digests.end()) continue;
             QPDFObjectHandle without_length = obj.getDict().unsafeShallowCopy();
             without_length.removeKey("/Length");
             std::string described;
@@ -1031,7 +1122,8 @@ MergedStreams merge_duplicate_streams(QPDF& pdf) {
             } catch (const std::exception&) {
                 continue;
             }
-            found.emplace(obj.getObjGen(), it->second);
+            found.emplace(og, it->second);
+            ++merged.streams;
             merged.bytes += digest->second.first;
         }
         if (found.empty()) break;
@@ -1041,7 +1133,7 @@ MergedStreams merge_duplicate_streams(QPDF& pdf) {
         redirect_references(pdf.getTrailer(), found);
         for (const auto& [gone, kept] : found) merged.into.emplace(gone, kept.getObjGen());
     }
-    // a stream kept in one pass may be merged in a later one
+    // an object kept in one pass may be merged in a later one
     for (auto& [gone, kept] : merged.into) {
         for (auto next = merged.into.find(kept); next != merged.into.end(); next = merged.into.find(kept)) {
             kept = next->second;
@@ -1095,7 +1187,7 @@ std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::file
     }
 
     // a stream that finalize_extraction merges into an identical one isn't written, so it isn't extracted either
-    const MergedStreams merged = merge_duplicate_streams(pdf);
+    const MergedObjects merged = merge_duplicate_objects(pdf);
     auto objects = pdf.getAllObjects();
     const auto names = embedded_file_names(pdf);
     PdfState st;
@@ -1199,11 +1291,12 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
         const int pdfa = pdfa_part(pdf);
         if (pdfa != 0) Logger::log(LogLevel::Debug, "PDF/A-" + std::to_string(pdfa) + ": " + content.original_path.string(), get_name());
 
-        // identical streams become one, which nothing refers to the others any more, so QPDFWriter leaves them out
-        const MergedStreams merged = merge_duplicate_streams(pdf);
+        // identical objects become one, which nothing refers to the others any more, so QPDFWriter leaves them out
+        const MergedObjects merged = merge_duplicate_objects(pdf);
         if (!merged.into.empty()) {
-            Logger::log(LogLevel::Info, std::to_string(merged.into.size()) + " duplicate streams merged (" +
-                        std::to_string(merged.bytes) + " bytes): " + content.original_path.string(), get_name());
+            Logger::log(LogLevel::Info, std::to_string(merged.streams) + " duplicate streams (" +
+                        std::to_string(merged.bytes) + " bytes) and " + std::to_string(merged.others) +
+                        " other duplicate objects merged: " + content.original_path.string(), get_name());
         }
 
         auto objects = pdf.getAllObjects();
