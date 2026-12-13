@@ -153,6 +153,8 @@ jobs:
             export CARGO_BUILD_TARGET="${RUST_TARGET}"
             # strictly disable llvm bitcode generation for rust targets
             export RUSTFLAGS="-C embed-bitcode=no"
+            # -C lto needs bitcode, so the frameworks keep cargo's default thin local lto
+            export CARGO_PROFILE_RELEASE_LTO=false
           
             # enable build-std for tier 3 rust targets
             if [[ "${PLATFORM}" =~ (visionos|tvos|watchos) ]]; then
