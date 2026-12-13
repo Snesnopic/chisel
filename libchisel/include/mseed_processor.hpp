@@ -66,26 +66,6 @@ namespace chisel {
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
-         * @brief MiniSEED is not a container format.
-         * @return std::nullopt
-         */
-        std::optional<ExtractedContent> prepare_extraction(
-            [[maybe_unused]] const std::filesystem::path& input_path) override { return std::nullopt; }
-
-        /**
-         * @brief MiniSEED is not a container format.
-         * @return Empty path.
-         */
-        std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &) override {return {};}
-
-        /**
-         * @brief (Not Implemented) Compute a raw checksum.
-         * @param file_path Path to the file.
-         * @return An empty string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-        /**
          * @brief Compares two MiniSEED files by decoding all traces and samples.
          *
          * This performs a deep, sample-level comparison. It unpacks

@@ -20,7 +20,7 @@ namespace chisel {
     /**
      * @brief Processor implementation for Kanzi files.
      */
-    class KanziProcessor : public IProcessor {
+    class KanziProcessor : public ContainerProcessor {
     public:
         [[nodiscard]] std::string_view get_name() const noexcept override {
             return "KanziProcessor";
@@ -40,27 +40,14 @@ namespace chisel {
             return exts;
         }
 
-        [[nodiscard]] bool can_recompress() const noexcept override {
-            return false; // stream container, actual data is recompressed by pipeline
-        }
-
         [[nodiscard]] bool can_extract_contents() const noexcept override {
             return true;
-        }
-
-        void recompress(const std::filesystem::path& /*input_path*/, const std::filesystem::path& /*output_path*/, const ProcessingOptions& /*options*/) override {
-            throw std::logic_error("KanziProcessor does not support direct recompression.");
         }
 
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
         std::filesystem::path finalize_extraction(const ExtractedContent& content,
                                                   const ProcessingOptions& options) override;
-
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-        [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
-                                     const std::filesystem::path& b) const override;
     };
 
 } // namespace chisel

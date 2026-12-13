@@ -73,12 +73,6 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief Not used: raw_equal compares documents structurally.
-     * @return An empty string.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-    /**
      * @brief Checks that two documents are identical once their RLE data is decoded.
      * @param a First document.
      * @param b Second document.

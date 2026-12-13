@@ -218,24 +218,6 @@ std::filesystem::path FlacoutProcessor::finalize_extraction(const ExtractedConte
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 
-std::string FlacoutProcessor::get_raw_checksum(const std::filesystem::path& file_path) const {
-    // FLAC__StreamMetadata has no internal allocation: pass the address of a
-    // plain struct, not a pointer-to-pointer (there is nothing to free after)
-    FLAC__StreamMetadata metadata;
-
-    if (!FLAC__metadata_get_streaminfo(file_path.string().c_str(), &metadata)) {
-        throw std::runtime_error("Failed to read STREAMINFO from FLAC file: " + file_path.string());
-    }
-
-    std::ostringstream oss;
-    for (int i = 0; i < 16; ++i) {
-        oss << std::hex << std::setw(2) << std::setfill('0')
-            << static_cast<int>(metadata.data.stream_info.md5sum[i]);
-    }
-
-    return oss.str();
-}
-
 bool FlacoutProcessor::raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const {
     // libFLAC doesn't find the stream behind ID3v2 tags followed by zero padding: decode it without them

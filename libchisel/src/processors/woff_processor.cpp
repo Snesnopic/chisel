@@ -70,7 +70,7 @@ static std::vector<uint8_t> deflate_zlib(const std::vector<uint8_t>& uncompresse
 // the smaller of zlib 9 and zopfli, both zlib streams as woff wants them
 static std::vector<uint8_t> best_zlib(const std::vector<uint8_t>& raw, const ProcessingOptions& options) {
     auto best = deflate_zlib(raw);
-    const auto iterations = static_cast<unsigned>(raw.size() < 200000 ? options.iterations : options.iterations_large);
+    const auto iterations = options.zopfli_iterations(raw.size());
     if (auto z = ZopfliCompressor::compress(raw, iterations, ZopfliFormat::ZLIB); !z.empty() && z.size() < best.size()) {
         best.assign(z.begin(), z.end());
     }
@@ -83,14 +83,6 @@ struct WoffTable {
     uint32_t tag = 0, orig_len = 0, checksum = 0;
     std::vector<uint8_t> bytes; ///< as stored: zlib when shorter than orig_len, else the table itself
 };
-
-void run_parallel(const std::size_t n, const std::function<void(std::size_t)>& body) {
-    if (ThreadPool* pool = ThreadPool::current()) {
-        pool->parallel_for(n, body);
-    } else {
-        for (std::size_t i = 0; i < n; ++i) body(i);
-    }
-}
 
 } // namespace
 

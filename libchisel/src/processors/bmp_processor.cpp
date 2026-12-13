@@ -283,10 +283,6 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
 }
 
-std::string BmpProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    return "";
-}
-
 bool BmpProcessor::raw_equal(const std::filesystem::path& a,
                              const std::filesystem::path& b) const {
     // indexed images must be loaded via bmpread_load_palette() before bmpread_load_image(), same as

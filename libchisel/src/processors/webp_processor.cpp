@@ -479,11 +479,6 @@ bool WebpProcessor::raw_equal(const std::filesystem::path& a,
     return img_a == img_b;
 }
 
-std::string WebpProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw WebP data
-    return "";
-}
-
 bool WebpProcessor::is_signed(const std::filesystem::path& file_path) const {
     return c2pa::riff_has_manifest(file_path);
 }

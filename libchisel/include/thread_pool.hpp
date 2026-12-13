@@ -198,6 +198,16 @@ private:
     std::condition_variable group_cv_;      ///< Notifies parallel_for() callers of finished or new iterations
 };
 
+/**
+ * @brief parallel_for() on the pool running the calling thread; outside a pool, the iterations run in order.
+ */
+void run_parallel(std::size_t n, const std::function<void(std::size_t)>& body);
+
+/**
+ * @brief Throws Interrupted once a stop is requested on the pool running the calling thread.
+ */
+void check_stop();
+
 } // namespace chisel
 
 #endif // CHISEL_THREAD_POOL_HPP

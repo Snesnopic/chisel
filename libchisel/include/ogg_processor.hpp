@@ -88,13 +88,6 @@ namespace chisel {
         // integrity check
 
         /**
-         * @brief Compute a raw checksum.
-         * @param file_path Path to the file.
-         * @return Checksum string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-        /**
          * @brief Compares two Ogg files.
          * @param a First Ogg file.
          * @param b Second Ogg file.

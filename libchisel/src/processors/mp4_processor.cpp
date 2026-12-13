@@ -418,10 +418,6 @@ fs::path Mp4Processor::finalize_extraction(const ExtractedContent &content, cons
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 
-std::string Mp4Processor::get_raw_checksum(const fs::path&) const {
-    return "";
-}
-
 bool Mp4Processor::raw_equal(const fs::path& a, const fs::path& b) const {
     try {
         const auto sa = summarize(a);

@@ -467,11 +467,6 @@ namespace chisel {
     }
 
 
-    std::string PngProcessor::get_raw_checksum(const std::filesystem::path &) const {
-        // TODO: implement checksum of raw pixel data if needed
-        return "";
-    }
-
     namespace {
         /**
          * @brief Decodes a PNG file into canvas/animation metadata and

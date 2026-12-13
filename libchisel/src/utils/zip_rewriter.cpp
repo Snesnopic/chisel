@@ -4,6 +4,7 @@
 
 #include "../../include/zip_rewriter.hpp"
 #include "../../include/archive_manifest.hpp"
+#include "../../include/file_type.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/options.hpp"
 #include "../../include/thread_pool.hpp"
@@ -52,12 +53,6 @@ constexpr std::uint16_t kDeflated = 8;
 constexpr std::uint64_t kBatchBytes = 256ull << 20;
 constexpr std::size_t kChunk = 1 << 20;
 
-std::uint16_t le16(const std::uint8_t* p) { return static_cast<std::uint16_t>(p[0] | p[1] << 8); }
-std::uint32_t le32(const std::uint8_t* p) { return le16(p) | static_cast<std::uint32_t>(le16(p + 2)) << 16; }
-std::uint64_t le64(const std::uint8_t* p) { return le32(p) | static_cast<std::uint64_t>(le32(p + 4)) << 32; }
-void put16(std::uint8_t* p, const std::uint16_t v) { p[0] = v & 0xFF; p[1] = v >> 8; }
-void put32(std::uint8_t* p, const std::uint32_t v) { put16(p, v & 0xFFFF); put16(p + 2, v >> 16); }
-void put64(std::uint8_t* p, const std::uint64_t v) { put32(p, v & k32); put32(p + 4, v >> 32); }
 
 bool read_at(std::ifstream& in, const std::uint64_t at, std::uint8_t* out, const std::size_t n) {
     in.clear();
@@ -74,9 +69,9 @@ std::optional<std::size_t> find_extra(const std::vector<std::uint8_t>& header, c
     std::size_t at = extra_at;
     const std::size_t end = extra_at + length;
     while (at + 4 <= end) {
-        const std::size_t n = le16(&header[at + 2]);
+        const std::size_t n = read_le16(&header[at + 2]);
         if (at + 4 + n > end) return std::nullopt;
-        if (le16(&header[at]) == id) {
+        if (read_le16(&header[at]) == id) {
             size = n;
             return at + 4;
         }
@@ -90,12 +85,12 @@ std::optional<std::size_t> find_extra(const std::vector<std::uint8_t>& header, c
  */
 std::vector<std::uint8_t> without_padding(std::vector<std::uint8_t> header, const bool central) {
     const std::size_t name_at = central ? 28 : 26;
-    const std::size_t extra_at = (central ? 46 : 30) + le16(&header[name_at]);
+    const std::size_t extra_at = (central ? 46 : 30) + read_le16(&header[name_at]);
     std::size_t n = 0;
-    const auto data = find_extra(header, extra_at, le16(&header[name_at + 2]), kGrowthHintExtra, n);
+    const auto data = find_extra(header, extra_at, read_le16(&header[name_at + 2]), kGrowthHintExtra, n);
     if (!data) return header;
     header.erase(header.begin() + static_cast<std::ptrdiff_t>(*data - 4), header.begin() + static_cast<std::ptrdiff_t>(*data + n));
-    put16(&header[name_at + 2], static_cast<std::uint16_t>(le16(&header[name_at + 2]) - 4 - n));
+    write_le16(&header[name_at + 2], static_cast<std::uint16_t>(read_le16(&header[name_at + 2]) - 4 - n));
     return header;
 }
 
@@ -104,11 +99,11 @@ std::vector<std::uint8_t> without_padding(std::vector<std::uint8_t> header, cons
  * @param id Set to the first such field's id, if it's still 0.
  */
 std::vector<std::uint8_t> without_alignment(std::vector<std::uint8_t> local, std::uint16_t* id = nullptr) {
-    std::size_t at = 30 + le16(&local[26]);
-    std::size_t end = at + le16(&local[28]);
+    std::size_t at = 30 + read_le16(&local[26]);
+    std::size_t end = at + read_le16(&local[28]);
     while (at + 4 <= end) {
-        const std::uint16_t field = le16(&local[at]);
-        const std::size_t n = 4 + std::size_t{le16(&local[at + 2])};
+        const std::uint16_t field = read_le16(&local[at]);
+        const std::size_t n = 4 + std::size_t{read_le16(&local[at + 2])};
         if (at + n > end) break;
         if (field != kUsdPaddingExtra && field != kAlignmentExtra) {
             at += n;
@@ -116,7 +111,7 @@ std::vector<std::uint8_t> without_alignment(std::vector<std::uint8_t> local, std
         }
         if (id && *id == 0) *id = field;
         local.erase(local.begin() + static_cast<std::ptrdiff_t>(at), local.begin() + static_cast<std::ptrdiff_t>(at + n));
-        put16(&local[28], static_cast<std::uint16_t>(le16(&local[28]) - n));
+        write_le16(&local[28], static_cast<std::uint16_t>(read_le16(&local[28]) - n));
         end -= n;
     }
     return local;
@@ -158,8 +153,8 @@ Alignment stored_alignment(const ZipManifest& m) {
  */
 std::uint64_t entry_alignment(const ZipEntry& e, const Alignment& a) {
     std::size_t n = 0;
-    if (const auto at = find_extra(e.local, 30 + le16(&e.local[26]), le16(&e.local[28]), kAlignmentExtra, n); at && n >= 2) {
-        const std::uint64_t stated = le16(&e.local[*at]);
+    if (const auto at = find_extra(e.local, 30 + read_le16(&e.local[26]), read_le16(&e.local[28]), kAlignmentExtra, n); at && n >= 2) {
+        const std::uint64_t stated = read_le16(&e.local[*at]);
         if (std::has_single_bit(stated) && stated > a.bytes && e.data_at % stated == 0) return stated;
     }
     return a.bytes;
@@ -180,14 +175,14 @@ bool align_local(std::vector<std::uint8_t>& local, const std::uint64_t at, const
     // apksigner's field starts with the alignment itself
     const std::uint64_t least = id == kAlignmentExtra ? 6 : 4;
     while (pad < least) pad += alignment;
-    const std::uint64_t extra = le16(&local[28]) + pad;
+    const std::uint64_t extra = read_le16(&local[28]) + pad;
     if (extra > k16) return false;
     std::vector<std::uint8_t> field(pad, 0);
-    put16(field.data(), id);
-    put16(field.data() + 2, static_cast<std::uint16_t>(pad - 4));
-    if (id == kAlignmentExtra) put16(field.data() + 4, static_cast<std::uint16_t>(alignment));
+    write_le16(field.data(), id);
+    write_le16(field.data() + 2, static_cast<std::uint16_t>(pad - 4));
+    if (id == kAlignmentExtra) write_le16(field.data() + 4, static_cast<std::uint16_t>(alignment));
     local.insert(local.end(), field.begin(), field.end());
-    put16(&local[28], static_cast<std::uint16_t>(extra));
+    write_le16(&local[28], static_cast<std::uint16_t>(extra));
     return true;
 }
 
@@ -200,10 +195,10 @@ struct Zip64Slots {
 
 std::optional<Zip64Slots> central_zip64_slots(const std::vector<std::uint8_t>& rec) {
     Zip64Slots slots;
-    const bool size = le32(&rec[24]) == k32, compressed = le32(&rec[20]) == k32, offset = le32(&rec[42]) == k32;
+    const bool size = read_le32(&rec[24]) == k32, compressed = read_le32(&rec[20]) == k32, offset = read_le32(&rec[42]) == k32;
     if (!size && !compressed && !offset) return slots;
     std::size_t n = 0;
-    const auto data = find_extra(rec, 46 + le16(&rec[28]), le16(&rec[30]), kZip64Extra, n);
+    const auto data = find_extra(rec, 46 + read_le16(&rec[28]), read_le16(&rec[30]), kZip64Extra, n);
     if (!data) return std::nullopt;
     std::size_t at = *data;
     const std::size_t end = *data + n;
@@ -315,7 +310,7 @@ std::string from_cp437(const std::string& s) {
 }
 
 std::string raw_name(const ZipEntry& e) {
-    return {reinterpret_cast<const char*>(&e.central[46]), le16(&e.central[28])};
+    return {reinterpret_cast<const char*>(&e.central[46]), read_le16(&e.central[28])};
 }
 
 // what the name says for naming the extracted file; the archive itself keeps the raw bytes
@@ -323,9 +318,9 @@ std::string display_name(const ZipEntry& e) {
     const std::string raw = raw_name(e);
     if (e.flags & 0x800) return raw;
     std::size_t n = 0;
-    if (const auto at = find_extra(e.central, 46 + raw.size(), le16(&e.central[30]), kUnicodePathExtra, n);
+    if (const auto at = find_extra(e.central, 46 + raw.size(), read_le16(&e.central[30]), kUnicodePathExtra, n);
         at && n > 5 && e.central[*at] == 1 &&
-        le32(&e.central[*at + 1]) == crc_of(reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size())) {
+        read_le32(&e.central[*at + 1]) == crc_of(reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size())) {
         return {reinterpret_cast<const char*>(&e.central[*at + 5]), n - 5};
     }
     return is_utf8(raw) ? raw : from_cp437(raw);
@@ -335,7 +330,7 @@ bool extractable(const ZipEntry& e) {
     if ((e.flags & 1) != 0 || (e.method != kStored && e.method != kDeflated)) return false;
     const std::string name = raw_name(e);
     if (name.empty() || name.back() == '/' || name.back() == '\\') return false;
-    const std::uint32_t external = le32(&e.central[38]);
+    const std::uint32_t external = read_le32(&e.central[38]);
     const std::uint32_t unix_type = (external >> 16) & 0xF000;
     // made by unix: only regular files carry content of their own
     if (e.central[5] == 3 && unix_type != 0 && unix_type != 0x8000) return false;
@@ -352,12 +347,12 @@ bool read_descriptor(std::ifstream& in, ZipEntry& e, const std::uint64_t limit) 
     if (avail < 12 || !read_at(in, at, d.data(), avail)) return false;
     const unsigned first = e.zip64_local ? 8 : 4;
     for (const bool signature : {true, false}) {
-        if (signature && le32(d.data()) != kDescriptorSig) continue;
+        if (signature && read_le32(d.data()) != kDescriptorSig) continue;
         const std::size_t o = signature ? 4 : 0;
         for (const unsigned width : {first, first == 8 ? 4u : 8u}) {
-            if (o + 4 + 2 * width > avail || le32(&d[o]) != e.crc) continue;
-            const std::uint64_t c = width == 8 ? le64(&d[o + 4]) : le32(&d[o + 4]);
-            const std::uint64_t s = width == 8 ? le64(&d[o + 4 + width]) : le32(&d[o + 4 + width]);
+            if (o + 4 + 2 * width > avail || read_le32(&d[o]) != e.crc) continue;
+            const std::uint64_t c = width == 8 ? read_le64(&d[o + 4]) : read_le32(&d[o + 4]);
+            const std::uint64_t s = width == 8 ? read_le64(&d[o + 4 + width]) : read_le32(&d[o + 4 + width]);
             if (c != e.compressed || s != e.size) continue;
             e.descriptor = static_cast<std::uint8_t>(o + 4 + 2 * width);
             e.descriptor_signature = signature;
@@ -371,29 +366,29 @@ std::optional<ZipManifest> parse_directory(std::ifstream& in, const fs::path& in
                                            const std::uint64_t end_at, const std::uint64_t archive_end) {
     std::array<std::uint8_t, 22> end{};
     if (!read_at(in, end_at, end.data(), end.size())) return std::nullopt;
-    std::uint32_t disk = le16(&end[4]), cd_disk = le16(&end[6]);
-    std::uint64_t on_disk = le16(&end[8]), total = le16(&end[10]), cd_size = le32(&end[12]), cd_offset = le32(&end[16]);
+    std::uint32_t disk = read_le16(&end[4]), cd_disk = read_le16(&end[6]);
+    std::uint64_t on_disk = read_le16(&end[8]), total = read_le16(&end[10]), cd_size = read_le32(&end[12]), cd_offset = read_le32(&end[16]);
     const bool needs_zip64 = disk == k16 || cd_disk == k16 || on_disk == k16 || total == k16 || cd_size == k32 ||
                              cd_offset == k32;
 
     std::uint64_t zip64_end_at = 0;
     std::array<std::uint8_t, 20> locator{};
-    if (end_at >= 20 && read_at(in, end_at - 20, locator.data(), locator.size()) && le32(locator.data()) == kZip64LocatorSig) {
-        if (le32(&locator[4]) != 0 || le32(&locator[16]) > 1) return std::nullopt;
-        const std::uint64_t stored = le64(&locator[8]);
+    if (end_at >= 20 && read_at(in, end_at - 20, locator.data(), locator.size()) && read_le32(locator.data()) == kZip64LocatorSig) {
+        if (read_le32(&locator[4]) != 0 || read_le32(&locator[16]) > 1) return std::nullopt;
+        const std::uint64_t stored = read_le64(&locator[8]);
         for (const std::uint64_t at : {stored, end_at >= 76 ? end_at - 76 : stored}) {
             std::array<std::uint8_t, 56> record{};
             if (at + record.size() > end_at - 20 || !read_at(in, at, record.data(), record.size()) ||
-                le32(record.data()) != kZip64EndSig || at + 12 + le64(&record[4]) != end_at - 20) {
+                read_le32(record.data()) != kZip64EndSig || at + 12 + read_le64(&record[4]) != end_at - 20) {
                 continue;
             }
             zip64_end_at = at;
-            disk = le32(&record[16]);
-            cd_disk = le32(&record[20]);
-            on_disk = le64(&record[24]);
-            total = le64(&record[32]);
-            cd_size = le64(&record[40]);
-            cd_offset = le64(&record[48]);
+            disk = read_le32(&record[16]);
+            cd_disk = read_le32(&record[20]);
+            on_disk = read_le64(&record[24]);
+            total = read_le64(&record[32]);
+            cd_size = read_le64(&record[40]);
+            cd_offset = read_le64(&record[48]);
             break;
         }
         if (zip64_end_at == 0) return std::nullopt;
@@ -425,25 +420,25 @@ std::optional<ZipManifest> parse_directory(std::ifstream& in, const fs::path& in
         bool ok = true;
         std::size_t p = 0;
         for (std::uint64_t k = 0; ok && k < total; ++k) {
-            if (p + 46 > cd.size() || le32(&cd[p]) != kCentralSig) { ok = false; break; }
-            const std::size_t n = le16(&cd[p + 28]);
-            const std::size_t length = 46 + n + le16(&cd[p + 30]) + le16(&cd[p + 32]);
+            if (p + 46 > cd.size() || read_le32(&cd[p]) != kCentralSig) { ok = false; break; }
+            const std::size_t n = read_le16(&cd[p + 28]);
+            const std::size_t length = 46 + n + read_le16(&cd[p + 30]) + read_le16(&cd[p + 32]);
             if (p + length > cd.size()) { ok = false; break; }
             ZipEntry e;
             e.central.assign(cd.begin() + static_cast<std::ptrdiff_t>(p), cd.begin() + static_cast<std::ptrdiff_t>(p + length));
             p += length;
-            e.flags = le16(&e.central[8]);
-            e.method = le16(&e.central[10]);
-            e.crc = le32(&e.central[16]);
-            e.compressed = le32(&e.central[20]);
-            e.size = le32(&e.central[24]);
-            std::uint64_t offset = le32(&e.central[42]);
+            e.flags = read_le16(&e.central[8]);
+            e.method = read_le16(&e.central[10]);
+            e.crc = read_le32(&e.central[16]);
+            e.compressed = read_le32(&e.central[20]);
+            e.size = read_le32(&e.central[24]);
+            std::uint64_t offset = read_le32(&e.central[42]);
             const auto slots = central_zip64_slots(e.central);
             if (!slots) { ok = false; break; }
-            if (slots->size) e.size = le64(&e.central[*slots->size]);
-            if (slots->compressed) e.compressed = le64(&e.central[*slots->compressed]);
-            if (slots->offset) offset = le64(&e.central[*slots->offset]);
-            if (le16(&e.central[34]) != 0) { ok = false; break; }
+            if (slots->size) e.size = read_le64(&e.central[*slots->size]);
+            if (slots->compressed) e.compressed = read_le64(&e.central[*slots->compressed]);
+            if (slots->offset) offset = read_le64(&e.central[*slots->offset]);
+            if (read_le16(&e.central[34]) != 0) { ok = false; break; }
 
             // every bound is checked by subtraction, so that a forged 64-bit field can't wrap around
             if (offset > cd_at - m.base || cd_at - m.base - offset < 30) {
@@ -452,14 +447,14 @@ std::optional<ZipManifest> parse_directory(std::ifstream& in, const fs::path& in
             }
             e.local_at = m.base + offset;
             std::array<std::uint8_t, 30> head{};
-            if (!read_at(in, e.local_at, head.data(), head.size()) || le32(head.data()) != kLocalSig) {
+            if (!read_at(in, e.local_at, head.data(), head.size()) || read_le32(head.data()) != kLocalSig) {
                 ok = false;
                 break;
             }
-            const std::size_t local_n = le16(&head[26]), local_m = le16(&head[28]);
+            const std::size_t local_n = read_le16(&head[26]), local_m = read_le16(&head[28]);
             e.local.resize(30 + local_n + local_m);
             // a local header that disagrees with the directory on anything a reader goes by is damage, not layout
-            if (local_n != n || le16(&head[6]) != e.flags || le16(&head[8]) != e.method ||
+            if (local_n != n || read_le16(&head[6]) != e.flags || read_le16(&head[8]) != e.method ||
                 !read_at(in, e.local_at, e.local.data(), e.local.size()) || std::memcmp(&e.local[30], &e.central[46], n) != 0) {
                 ok = false;
                 break;
@@ -470,7 +465,7 @@ std::optional<ZipManifest> parse_directory(std::ifstream& in, const fs::path& in
             const auto agrees = [&e](const std::uint32_t local, const std::uint64_t value) {
                 return local == value || (local == k32 && (e.zip64_local || (e.flags & 8))) || ((e.flags & 8) && local == 0);
             };
-            if (!agrees(le32(&head[14]), e.crc) || !agrees(le32(&head[18]), e.compressed) || !agrees(le32(&head[22]), e.size)) {
+            if (!agrees(read_le32(&head[14]), e.crc) || !agrees(read_le32(&head[18]), e.compressed) || !agrees(read_le32(&head[22]), e.size)) {
                 ok = false;
                 break;
             }
@@ -506,9 +501,9 @@ std::optional<ZipManifest> read_layout(const fs::path& input) {
     std::vector<std::uint8_t> tail(window);
     if (!read_at(in, size - window, tail.data(), tail.size())) return std::nullopt;
     for (std::size_t i = tail.size() - 22 + 1; i-- > 0;) {
-        if (le32(&tail[i]) != kEndSig) continue;
+        if (read_le32(&tail[i]) != kEndSig) continue;
         const std::uint64_t end_at = size - window + i;
-        const std::uint64_t archive_end = end_at + 22 + le16(&tail[i + 20]);
+        const std::uint64_t archive_end = end_at + 22 + read_le16(&tail[i + 20]);
         if (archive_end > size) continue;
         if (auto m = parse_directory(in, input, size, end_at, archive_end)) return m;
     }
@@ -590,7 +585,7 @@ Payload build_payload(const ZipManifest& m, const ZipEntry& e, const bool first,
     std::vector<std::uint8_t> best = deflate_zlib(content);
     if (static_cast<std::uint64_t>(best.size()) * 100 <= static_cast<std::uint64_t>(content.size()) * 90) {
         if (auto better = deflate_libdeflate(content, 12); better.size() < best.size()) best = std::move(better);
-        const unsigned iterations = static_cast<unsigned>(content.size() < 200000 ? options.iterations : options.iterations_large);
+        const unsigned iterations = options.zopfli_iterations(content.size());
         if (auto z = ZopfliCompressor::compress(content, iterations, ZopfliFormat::DEFLATE); !z.empty() && z.size() < best.size()) {
             best = std::move(z);
         }
@@ -623,11 +618,11 @@ struct Written {
 
 bool set_method(std::vector<std::uint8_t>& header, const std::size_t method_at, const std::size_t version_at,
                 const std::uint16_t method) {
-    if (le16(&header[method_at]) == method) return true;
-    put16(&header[method_at], method);
+    if (read_le16(&header[method_at]) == method) return true;
+    write_le16(&header[method_at], method);
     // deflate needs 2.0 to extract
-    if (method == kDeflated && (le16(&header[version_at]) & 0xFF) < 20) {
-        put16(&header[version_at], static_cast<std::uint16_t>((le16(&header[version_at]) & 0xFF00) | 20));
+    if (method == kDeflated && (read_le16(&header[version_at]) & 0xFF) < 20) {
+        write_le16(&header[version_at], static_cast<std::uint16_t>((read_le16(&header[version_at]) & 0xFF00) | 20));
     }
     return true;
 }
@@ -636,22 +631,22 @@ bool patch_local(const ZipEntry& e, const Written& w, std::vector<std::uint8_t>&
     local = without_padding(e.local, false);
     set_method(local, 8, 4, w.method);
     // with a data descriptor the local header may leave all three zero, and then it stays that way
-    if ((e.flags & 8) && le32(&local[14]) == 0 && le32(&local[18]) == 0 && le32(&local[22]) == 0) return true;
-    put32(&local[14], w.crc);
+    if ((e.flags & 8) && read_le32(&local[14]) == 0 && read_le32(&local[18]) == 0 && read_le32(&local[22]) == 0) return true;
+    write_le32(&local[14], w.crc);
     std::size_t n = 0;
-    const auto z = find_extra(local, 30 + le16(&local[26]), le16(&local[28]), kZip64Extra, n);
+    const auto z = find_extra(local, 30 + read_le16(&local[26]), read_le16(&local[28]), kZip64Extra, n);
     for (auto [at, extra_at, value] : {std::tuple{std::size_t{22}, std::size_t{0}, w.size}, {18, 8, w.compressed}}) {
-        if (le32(&local[at]) == k32) {
+        if (read_le32(&local[at]) == k32) {
             if (z && extra_at + 8 <= n) {
-                put64(&local[*z + extra_at], value);
+                write_le64(&local[*z + extra_at], value);
             } else if ((e.flags & 8) == 0) {
                 return false;
             }
             // with a data descriptor a placeholder without a zip64 field is left alone, readers go by the descriptor
         } else {
             if (value >= k32) return false;
-            put32(&local[at], static_cast<std::uint32_t>(value));
-            if (z && extra_at + 8 <= n) put64(&local[*z + extra_at], value);
+            write_le32(&local[at], static_cast<std::uint32_t>(value));
+            if (z && extra_at + 8 <= n) write_le64(&local[*z + extra_at], value);
         }
     }
     return true;
@@ -663,17 +658,17 @@ bool patch_central(const ZipEntry& e, const Written& w, std::vector<std::uint8_t
     if (!slots) return false;
     const auto put = [&rec](const std::size_t at, const std::optional<std::size_t> slot, const std::uint64_t value) {
         if (slot) {
-            put64(&rec[*slot], value);
+            write_le64(&rec[*slot], value);
             return true;
         }
         if (value >= k32) return false;
-        put32(&rec[at], static_cast<std::uint32_t>(value));
+        write_le32(&rec[at], static_cast<std::uint32_t>(value));
         return true;
     };
     if (!put(42, slots->offset, w.offset)) return false;
     if (!w.rewritten) return true;
     set_method(rec, 10, 6, w.method);
-    put32(&rec[16], w.crc);
+    write_le32(&rec[16], w.crc);
     return put(24, slots->size, w.size) && put(20, slots->compressed, w.compressed);
 }
 
@@ -708,7 +703,7 @@ std::vector<std::uint8_t> masked(std::vector<std::uint8_t> header, const bool ce
     const std::size_t name_at = central ? 28 : 26;
     const std::size_t fixed = central ? 46 : 30;
     std::size_t n = 0;
-    if (const auto z = find_extra(header, fixed + le16(&header[name_at]), le16(&header[name_at + 2]), kZip64Extra, n)) {
+    if (const auto z = find_extra(header, fixed + read_le16(&header[name_at]), read_le16(&header[name_at + 2]), kZip64Extra, n)) {
         std::fill_n(header.begin() + static_cast<std::ptrdiff_t>(*z), n, 0);
     }
     const auto clear = [&header](const std::size_t at, const std::size_t count) {
@@ -810,11 +805,7 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
             const std::size_t index = m.order[from + biggest[i]];
             payloads[biggest[i]] = build_payload(m, m.entries[index], index == first, options, write_options);
         };
-        if (ThreadPool* pool = ThreadPool::current()) {
-            pool->parallel_for(payloads.size(), build);
-        } else {
-            for (std::size_t i = 0; i < payloads.size(); ++i) build(i);
-        }
+        run_parallel(payloads.size(), build);
 
         for (std::size_t i = 0; i < payloads.size(); ++i) {
             const std::size_t index = m.order[from + i];
@@ -844,17 +835,17 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
                     std::array<std::uint8_t, 24> d{};
                     std::size_t o = 0;
                     if (e.descriptor_signature) {
-                        put32(d.data(), kDescriptorSig);
+                        write_le32(d.data(), kDescriptorSig);
                         o = 4;
                     }
-                    put32(&d[o], w.crc);
+                    write_le32(&d[o], w.crc);
                     if (e.descriptor - o == 20) {
-                        put64(&d[o + 4], w.compressed);
-                        put64(&d[o + 12], w.size);
+                        write_le64(&d[o + 4], w.compressed);
+                        write_le64(&d[o + 12], w.size);
                     } else {
                         if (w.compressed >= k32 || w.size >= k32) return false;
-                        put32(&d[o + 4], static_cast<std::uint32_t>(w.compressed));
-                        put32(&d[o + 8], static_cast<std::uint32_t>(w.size));
+                        write_le32(&d[o + 4], static_cast<std::uint32_t>(w.compressed));
+                        write_le32(&d[o + 8], static_cast<std::uint32_t>(w.size));
                     }
                     out.write(reinterpret_cast<const char*>(d.data()), e.descriptor);
                     at += e.descriptor;
@@ -885,14 +876,14 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
     const auto in_tail = [&m](const std::uint64_t absolute) { return absolute - (m.cd_at + m.cd_size); };
     const std::uint64_t cd_offset = new_cd_at - m.base;
     if (m.zip64_end_at != 0) {
-        put64(&tail[in_tail(m.zip64_end_at) + 40], new_cd_size);
-        put64(&tail[in_tail(m.zip64_end_at) + 48], cd_offset);
-        put64(&tail[in_tail(m.end_at - 20) + 8], m.zip64_end_at + (new_cd_at - m.cd_at) - m.base);
+        write_le64(&tail[in_tail(m.zip64_end_at) + 40], new_cd_size);
+        write_le64(&tail[in_tail(m.zip64_end_at) + 48], cd_offset);
+        write_le64(&tail[in_tail(m.end_at - 20) + 8], m.zip64_end_at + (new_cd_at - m.cd_at) - m.base);
     }
-    if (le32(&tail[in_tail(m.end_at) + 12]) != k32) put32(&tail[in_tail(m.end_at) + 12], static_cast<std::uint32_t>(new_cd_size));
-    if (le32(&tail[in_tail(m.end_at) + 16]) != k32) {
+    if (read_le32(&tail[in_tail(m.end_at) + 12]) != k32) write_le32(&tail[in_tail(m.end_at) + 12], static_cast<std::uint32_t>(new_cd_size));
+    if (read_le32(&tail[in_tail(m.end_at) + 16]) != k32) {
         if (cd_offset >= k32) return false;
-        put32(&tail[in_tail(m.end_at) + 16], static_cast<std::uint32_t>(cd_offset));
+        write_le32(&tail[in_tail(m.end_at) + 16], static_cast<std::uint32_t>(cd_offset));
     }
     out.write(reinterpret_cast<const char*>(tail.data()), static_cast<std::streamsize>(tail.size()));
     if (write_options.keep_trailing && !copy_range(in, out, m.archive_end, m.file_size, buffer)) return false;
@@ -1016,6 +1007,51 @@ void rewrite_zip(const ZipManifest& manifest, const fs::path& output, const Proc
     }
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     Logger::log(LogLevel::Debug, "Rebuild check of " + output.string() + " took " + std::to_string(ms.count()) + " ms", tag);
+}
+
+std::optional<ExtractedContent> extract_zip_package(const std::filesystem::path& input, const std::string& prefix,
+                                                    const std::string_view tag) {
+    ExtractedContent content;
+    content.original_path = input;
+    content.format = parse_container_format(prefix.substr(0, prefix.size() - 1)).value_or(ContainerFormat::Unknown);
+    content.temp_dir = make_temp_dir_for(input, prefix);
+
+    // rewritten with its headers as they were, which libarchive's writer can't do
+    if (auto zip = read_zip_manifest(input, content.temp_dir, tag)) {
+        content.extracted_files = zip_manifest_files(*zip);
+        content.extras = std::move(*zip);
+        Logger::log(LogLevel::Debug, "Exiting prepare_extraction for " + input.string(), tag);
+        return content;
+    }
+    // libarchive would rebuild it from whatever entries it finds, leaving the rest out
+    Logger::log(LogLevel::Warning, "Zip layout chisel can't read (damaged, split or holding records it doesn't handle), "
+                                   "left as is: " + input.string(), tag);
+    cleanup_temp_dir(content.temp_dir, tag);
+    return std::nullopt;
+}
+
+std::filesystem::path rebuild_zip_package(const ExtractedContent& content, const ProcessingOptions& options,
+                                          const ZipWriteOptions& write_options, const std::string_view tag) {
+    const std::filesystem::path tmp_path = std::filesystem::temp_directory_path() / temp_name(content.original_path, "_tmp");
+
+    if (const auto* zip = std::any_cast<ZipManifest>(&content.extras)) {
+        try {
+            rewrite_zip(*zip, tmp_path, options, write_options, tag);
+        } catch (const DamagedZip& e) {
+            // nothing to write back: the original stays
+            Logger::log(LogLevel::Warning, "Damaged zip (" + std::string(e.what()) + "), left as is: " +
+                        content.original_path.string(), tag);
+            cleanup_temp_dir(content.temp_dir);
+            return {};
+        } catch (const std::exception&) {
+            cleanup_temp_dir(content.temp_dir);
+            throw;
+        }
+        cleanup_temp_dir(content.temp_dir);
+        return tmp_path;
+    }
+    cleanup_temp_dir(content.temp_dir);
+    throw std::runtime_error(std::string(tag) + ": nothing to rebuild the package from");
 }
 
 } // namespace chisel

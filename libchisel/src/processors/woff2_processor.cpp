@@ -104,10 +104,6 @@ void Woff2Processor::recompress(const std::filesystem::path& input,
     Logger::log(LogLevel::Debug, "Finished WOFF2 recompression for " + output.string(), get_name());
 }
 
-std::string Woff2Processor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    return "";
-}
-
 bool Woff2Processor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     try {
         const auto data_a = chisel::read_file(a);

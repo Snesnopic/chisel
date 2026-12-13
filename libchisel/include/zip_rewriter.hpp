@@ -12,6 +12,7 @@
 #ifndef CHISEL_ZIP_REWRITER_HPP
 #define CHISEL_ZIP_REWRITER_HPP
 
+#include "processor.hpp"
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -115,6 +116,20 @@ public:
  */
 void rewrite_zip(const ZipManifest& manifest, const std::filesystem::path& output, const ProcessingOptions& options,
                  const ZipWriteOptions& write_options, std::string_view tag);
+
+/**
+ * @brief Extracts the parts of a zip package (ODF, OOXML) into a temp folder named after @p prefix ("docx_").
+ * @return std::nullopt, with a Warning and nothing left behind, when the zip's layout can't be read.
+ */
+std::optional<ExtractedContent> extract_zip_package(const std::filesystem::path& input, const std::string& prefix,
+                                                    std::string_view tag);
+
+/**
+ * @brief Writes a package from extract_zip_package() back with its parts' current content, removing its temp folder.
+ * @return The rebuilt file, or an empty path, with a Warning, when the zip turns out damaged.
+ */
+std::filesystem::path rebuild_zip_package(const ExtractedContent& content, const ProcessingOptions& options,
+                                          const ZipWriteOptions& write_options, std::string_view tag);
 
 } // namespace chisel
 

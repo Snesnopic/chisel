@@ -83,7 +83,6 @@ constexpr uint8_t kFlgFname   = 0x08;
 constexpr uint8_t kFlgFcomment = 0x10;
 
 constexpr int     kGzDeflateLevel = 12; // libdeflate max
-constexpr std::size_t kLargeMember = 200000; // same split between iterations and iterations_large as zip entries
 
 // a stream that doesn't decode, a checksum that doesn't match: the input is left as it is
 class DamagedGzip final : public std::runtime_error {
@@ -302,8 +301,7 @@ bool process_member(Reader& r, Writer& w, const ProcessingOptions& options,
 
     // data libdeflate barely shrinks gains little from zopfli at many times the cost, as in zip entries
     if (static_cast<uint64_t>(compressed.size()) * 100 <= static_cast<uint64_t>(raw.size()) * 90) {
-        const auto iterations = static_cast<unsigned>(raw.size() < kLargeMember ? options.iterations
-                                                                                : options.iterations_large);
+        const auto iterations = options.zopfli_iterations(raw.size());
         if (auto z = ZopfliCompressor::compress(raw, iterations, ZopfliFormat::DEFLATE);
             !z.empty() && z.size() < compressed.size()) {
             compressed = std::move(z);

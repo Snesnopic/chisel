@@ -27,7 +27,7 @@ namespace chisel {
      * everything at maximum deflate, keeping the mandatory "mimetype"
      * entry uncompressed as required by the ODF spec.
      */
-    class OdfProcessor final : public IProcessor {
+    class OdfProcessor final : public ContainerProcessor {
     public:
         // --- self-description ---
         [[nodiscard]] std::string_view get_name() const noexcept override {
@@ -54,12 +54,6 @@ namespace chisel {
         // --- capabilities ---
 
         /**
-         * @brief Direct recompression is not supported (handled via extraction).
-         * @return false
-         */
-        [[nodiscard]] bool can_recompress() const noexcept override { return false; }
-
-        /**
          * @brief This processor extracts files from ODF archives.
          * @return true
          */
@@ -67,12 +61,6 @@ namespace chisel {
         [[nodiscard]] bool checks_own_rebuild() const noexcept override { return true; }
 
         // --- operations ---
-
-        /**
-         * @brief (Not Implemented) Direct recompression is not supported.
-         */
-        void recompress(const std::filesystem::path&,
-                        const std::filesystem::path&, const ProcessingOptions &) override {}
 
         /**
          * @brief Extracts all files from the ODF (ZIP) container.
@@ -107,13 +95,6 @@ namespace chisel {
         std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
         // --- integrity check ---
-
-        /**
-         * @brief (Not Implemented) Compute a raw checksum.
-         * @param file_path Path to the file.
-         * @return An empty string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
         /**
          * @brief True when the document holds ODF digital signatures.

@@ -66,27 +66,7 @@ namespace chisel {
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
-        /**
-         * @brief TIFF is not a container format.
-         * @return std::nullopt
-         */
-        std::optional<ExtractedContent> prepare_extraction(
-            [[maybe_unused]] const std::filesystem::path& input_path) override { return std::nullopt; }
-
-        /**
-         * @brief TIFF is not a container format.
-         * @return Empty path.
-         */
-        std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &) override {return {};}
-
         // --- integrity check ---
-
-        /**
-         * @brief (Not Implemented) Compute a raw checksum.
-         * @param file_path Path to the file.
-         * @return An empty string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
         /**
          * @brief Compares the decoded image data of every IFD, see compare_tiff().

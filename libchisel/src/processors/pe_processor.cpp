@@ -491,14 +491,6 @@ std::filesystem::path PeProcessor::finalize_extraction(const ExtractedContent& c
     return output_path;
 }
 
-bool PeProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
-    return read_file(a) == read_file(b);
-}
-
-std::string PeProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const  {
-    return "";
-}
-
 bool PeProcessor::is_signed(const std::filesystem::path& file_path) const {
     // the security directory, which locates the authenticode certificate, is in the headers
     std::ifstream in(file_path, std::ios::binary);

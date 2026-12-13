@@ -173,11 +173,6 @@ std::filesystem::path WavPackProcessor::finalize_extraction(const ExtractedConte
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 
-std::string WavPackProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw WavPack data
-    return "";
-}
-
 /**
  * @brief Decodes a WavPack file into a raw PCM audio buffer.
  * @param file The path to the WavPack file.

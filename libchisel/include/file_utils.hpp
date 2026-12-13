@@ -48,6 +48,12 @@ namespace chisel {
     void write_be32(uint8_t* p, uint32_t v);
     void write_be64(uint8_t* p, uint64_t v);
 
+    // n bytes, n from 1 to 8
+    uint64_t read_le(const uint8_t* p, int n);
+    uint64_t read_be(const uint8_t* p, int n);
+    void write_le(uint8_t* p, uint64_t v, int n);
+    void write_be(uint8_t* p, uint64_t v, int n);
+
     // padding to 4-byte boundaries
     uint32_t align4(uint32_t v);
 
@@ -164,6 +170,18 @@ namespace chisel {
      * @return A vector containing the file's raw bytes.
      */
     std::vector<uint8_t> read_file(const std::filesystem::path& path);
+
+    /**
+     * @brief Whether two files hold the same bytes, read 1 MiB at a time.
+     * @throws std::filesystem::filesystem_error if either size can't be read.
+     */
+    bool same_file_content(const std::filesystem::path& a, const std::filesystem::path& b);
+
+    /**
+     * @brief Whether @p size bytes from @p start_a in @p a equal @p size bytes from @p start_b in @p b, read 1 MiB at a time.
+     */
+    bool same_file_range(const std::filesystem::path& a, uint64_t start_a,
+                         const std::filesystem::path& b, uint64_t start_b, uint64_t size);
 
     /**
      * @brief Checks whether a file contains a byte sequence, reading it in chunks.

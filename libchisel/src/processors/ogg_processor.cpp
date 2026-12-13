@@ -747,10 +747,6 @@ std::filesystem::path OggProcessor::finalize_extraction(const ExtractedContent &
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 
-std::string OggProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    return "";
-}
-
 bool OggProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     unsigned ra, ca, bpsa;
     unsigned rb, cb, bpsb;

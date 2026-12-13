@@ -312,14 +312,6 @@ void Jp2Processor::recompress(const std::filesystem::path& input_path,
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output_path.string(), get_name());
 }
 
-std::optional<ExtractedContent> Jp2Processor::prepare_extraction(const std::filesystem::path& /*input_path*/) {
-    return std::nullopt;
-}
-
-std::filesystem::path Jp2Processor::finalize_extraction(const ExtractedContent& /*content*/, const ProcessingOptions &/*options*/) {
-    return {};
-}
-
 // the image as its codestream stores it: area, then each component's layout and samples at its own size
 struct RawImage {
     std::array<OPJ_UINT32, 4> area{};
@@ -369,10 +361,6 @@ static std::optional<RawImage> decode_raw(const std::filesystem::path& path) {
     opj_stream_destroy(stream);
     opj_destroy_codec(decoder);
     return raw;
-}
-
-std::string Jp2Processor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    return "";
 }
 
 bool Jp2Processor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {

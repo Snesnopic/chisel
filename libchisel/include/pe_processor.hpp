@@ -28,7 +28,7 @@ namespace chisel {
      * to find and optimize embedded images (icons, bitmaps, etc.). It updates
      * RVAs and sizes to maintain binary integrity.
      */
-    class PeProcessor final : public IProcessor {
+    class PeProcessor final : public ContainerProcessor {
     public:
         // --- self-description ---
         [[nodiscard]] std::string_view get_name() const noexcept override {
@@ -51,16 +51,9 @@ namespace chisel {
         }
 
         // --- capabilities ---
-        [[nodiscard]] bool can_recompress() const noexcept override { return false; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
         // --- operations ---
-
-        /**
-         * @brief PE is a container-only format for chisel.
-         */
-        void recompress(const std::filesystem::path&,
-                        const std::filesystem::path&, const ProcessingOptions&) override {}
 
         /**
          * @brief Scans the PE file for embedded resources.
@@ -80,21 +73,6 @@ namespace chisel {
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
 
         // --- integrity check ---
-
-        /**
-         * @brief Compares two PE files.
-         *
-         * @param a Path to the first file.
-         * @param b Path to the second file.
-         * @return true if files are byte-identical.
-         */
-        [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;
-
-        /**
-         * @brief (Not Implemented) Compute a raw checksum.
-         * @return An empty string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
         /**
          * @brief True for Authenticode-signed executables.

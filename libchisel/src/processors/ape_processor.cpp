@@ -257,11 +257,6 @@ std::filesystem::path ApeProcessor::finalize_extraction(const ExtractedContent &
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
 }
 
-std::string ApeProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw APE data
-    return "";
-}
-
 /**
  * @brief Decodes an APE file into a raw PCM audio buffer.
  * @param file The path to the APE file.

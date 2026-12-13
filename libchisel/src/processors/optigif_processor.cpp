@@ -98,10 +98,6 @@ bool OptigifProcessor::raw_equal(const std::filesystem::path& a, const std::file
     return result.equal;
 }
 
-std::string OptigifProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    return "";
-}
-
 bool OptigifProcessor::is_signed(const std::filesystem::path& file_path) const {
     return c2pa::gif_has_manifest(file_path);
 }

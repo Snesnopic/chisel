@@ -47,16 +47,6 @@ namespace chisel {
         void recompress(const std::filesystem::path& input_path,
                         const std::filesystem::path& output_path, const ProcessingOptions& options) override;
 
-        std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path&) override {
-            return std::nullopt;
-        }
-
-        std::filesystem::path finalize_extraction(const ExtractedContent&, const ProcessingOptions&) override {
-            return {};
-        }
-
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path&) const override { return ""; }
-
         /// Decodes every hunk of both files, regenerating CD sector ECC, and compares the data.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;
     };

@@ -446,15 +446,6 @@ void CfbfProcessor::recompress(const std::filesystem::path& input,
 #endif
 }
 
-std::optional<ExtractedContent> CfbfProcessor::prepare_extraction(const std::filesystem::path&) {
-    // we only support container recompression for CFBF
-    return std::nullopt;
-}
-
-std::filesystem::path CfbfProcessor::finalize_extraction(const ExtractedContent &, const ProcessingOptions &) {
-    return {};
-}
-
 bool CfbfProcessor::raw_equal([[maybe_unused]] const std::filesystem::path& a, [[maybe_unused]] const std::filesystem::path& b) const {
 #ifdef _WIN32
     HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

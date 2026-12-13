@@ -820,13 +820,11 @@ void extractOggFlacPictureBlocks(TagLib::Ogg::File& file, const std::filesystem:
     }
 }
 
-void extractXiphCovers(TagLib::Ogg::XiphComment* tag,
-                       const std::filesystem::path& temp_dir,
-                       std::vector<AudioCoverInfo>& extracted_covers) {
-    if (tag == nullptr) return;
-
+void extractPictures(const TagLib::List<TagLib::FLAC::Picture*>& pictures,
+                     const std::filesystem::path& temp_dir,
+                     std::vector<AudioCoverInfo>& extracted_covers) {
     int idx = static_cast<int>(extracted_covers.size());
-    for (auto *pic : tag->pictureList()) {
+    for (auto *pic : pictures) {
         const std::filesystem::path outPath = coverPath(temp_dir, idx, pic->data());
 
         if (!write_file(outPath, pic->data().data(), pic->data().size())) {
@@ -843,6 +841,13 @@ void extractXiphCovers(TagLib::Ogg::XiphComment* tag,
         extracted_covers.push_back(std::move(info));
         ++idx;
     }
+}
+
+void extractXiphCovers(TagLib::Ogg::XiphComment* tag,
+                       const std::filesystem::path& temp_dir,
+                       std::vector<AudioCoverInfo>& extracted_covers) {
+    if (tag == nullptr) return;
+    extractPictures(tag->pictureList(), temp_dir, extracted_covers);
 }
 
 } // namespace
@@ -867,24 +872,7 @@ AudioExtractionState AudioMetadataUtil::extractCovers(const std::filesystem::pat
 
     // flac
     if (auto *flacFile = dynamic_cast<TagLib::FLAC::File*>(file_ref)) {
-        int idx = 0;
-        for (auto *pic : flacFile->pictureList()) {
-            const std::filesystem::path outPath = coverPath(temp_dir, idx, pic->data());
-
-            if (!write_file(outPath, pic->data().data(), pic->data().size())) {
-                throw std::runtime_error("Can't write cover art to " + outPath.string());
-            }
-
-            AudioCoverInfo info;
-            info.temp_file_path = outPath;
-            info.mime_type = pic->mimeType().to8Bit(true);
-            info.description = pic->description().to8Bit(true);
-            info.picture_type = normalizePictureTypeFromFlac(pic->type());
-            keepPictureProps(info, *pic);
-
-            state.extracted_covers.push_back(std::move(info));
-            ++idx;
-        }
+        extractPictures(flacFile->pictureList(), temp_dir, state.extracted_covers);
         return state;
     }
 
@@ -946,55 +934,13 @@ AudioExtractionState AudioMetadataUtil::extractCovers(const std::filesystem::pat
 
     // ogg vorbis
     if (auto *oggVorbis = dynamic_cast<TagLib::Ogg::Vorbis::File*>(file_ref)) {
-        auto *xc = oggVorbis->tag();
-        if (xc != nullptr) {
-            int idx = 0;
-            auto pics = xc->pictureList();
-            for (auto *pic : pics) {
-                const std::filesystem::path outPath = coverPath(temp_dir, idx, pic->data());
-
-                if (!write_file(outPath, pic->data().data(), pic->data().size())) {
-                    throw std::runtime_error("Can't write cover art to " + outPath.string());
-                }
-
-                AudioCoverInfo info;
-                info.temp_file_path = outPath;
-                info.mime_type = pic->mimeType().to8Bit(true);
-                info.description = pic->description().to8Bit(true);
-                info.picture_type = normalizePictureTypeFromFlac(pic->type());
-                keepPictureProps(info, *pic);
-
-                state.extracted_covers.push_back(std::move(info));
-                ++idx;
-            }
-        }
+        extractXiphCovers(oggVorbis->tag(), temp_dir, state.extracted_covers);
         return state;
     }
 
     // ogg opus
     if (auto *oggOpus = dynamic_cast<TagLib::Ogg::Opus::File*>(file_ref)) {
-        auto *xc = oggOpus->tag();
-        if (xc != nullptr) {
-            int idx = 0;
-            auto pics = xc->pictureList();
-            for (auto *pic : pics) {
-                const std::filesystem::path outPath = coverPath(temp_dir, idx, pic->data());
-
-                if (!write_file(outPath, pic->data().data(), pic->data().size())) {
-                    throw std::runtime_error("Can't write cover art to " + outPath.string());
-                }
-
-                AudioCoverInfo info;
-                info.temp_file_path = outPath;
-                info.mime_type = pic->mimeType().to8Bit(true);
-                info.description = pic->description().to8Bit(true);
-                info.picture_type = normalizePictureTypeFromFlac(pic->type());
-                keepPictureProps(info, *pic);
-
-                state.extracted_covers.push_back(std::move(info));
-                ++idx;
-            }
-        }
+        extractXiphCovers(oggOpus->tag(), temp_dir, state.extracted_covers);
         return state;
     }
 

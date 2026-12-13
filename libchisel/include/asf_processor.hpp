@@ -101,13 +101,6 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief (Not implemented) Compute a raw checksum.
-     * @return An empty string.
-     * @note raw_equal() below does a real structural comparison instead.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-    /**
      * @brief Compares two files by their Data Object payload bytes, which
      * recompress() never touches.
      * @param a First file.

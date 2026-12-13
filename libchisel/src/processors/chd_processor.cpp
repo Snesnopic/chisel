@@ -4,6 +4,7 @@
 
 #include "../../include/chd_processor.hpp"
 #include "../../include/logger.hpp"
+#include "../../include/file_utils.hpp"
 #include "../../include/thread_pool.hpp"
 #include "../../include/zopfli_compressor.hpp"
 #include <FLAC/all.h>
@@ -57,15 +58,6 @@ struct Damaged : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-uint64_t get_be(const uint8_t* p, const int n) {
-    uint64_t v = 0;
-    for (int i = 0; i < n; ++i) v = v << 8 | p[i];
-    return v;
-}
-
-void put_be(uint8_t* p, uint64_t v, const int n) {
-    for (int i = n - 1; i >= 0; --i, v >>= 8) p[i] = static_cast<uint8_t>(v);
-}
 
 uint16_t crc16(const uint8_t* p, const size_t n) {
     uint16_t crc = 0xffff;
@@ -312,9 +304,9 @@ bytes raw_map(const Map& m, const std::vector<uint8_t>& type, const std::vector<
     for (size_t i = 0; i < type.size(); ++i) {
         uint8_t* r = &raw[i * 12];
         r[0] = type[i];
-        put_be(r + 1, length[i], 3);
-        put_be(r + 4, offset[i], 6);
-        put_be(r + 10, m.crc[i], 2);
+        write_be(r + 1, length[i], 3);
+        write_be(r + 4, offset[i], 6);
+        write_be(r + 10, m.crc[i], 2);
     }
     return raw;
 }
@@ -323,10 +315,10 @@ bytes raw_map(const Map& m, const std::vector<uint8_t>& type, const std::vector<
 Map parse_map(const uint8_t* m, const size_t avail, const uint32_t hunks, const uint32_t hunkbytes, const uint32_t unitbytes) {
     if (avail < 16) throw Damaged("map cut off");
     Map map;
-    map.mapbytes = static_cast<uint32_t>(get_be(m, 4));
+    map.mapbytes = static_cast<uint32_t>(read_be(m, 4));
     if (avail < 16 + static_cast<uint64_t>(map.mapbytes)) throw Damaged("map cut off");
-    map.firstoffs = get_be(m + 4, 6);
-    const auto mapcrc = static_cast<uint16_t>(get_be(m + 10, 2));
+    map.firstoffs = read_be(m + 4, 6);
+    const auto mapcrc = static_cast<uint16_t>(read_be(m + 10, 2));
     const int lengthbits = m[12], selfbits = m[13], parentbits = m[14];
     BitReader b(m + 16, map.mapbytes);
     uint8_t tree[16] = {};
@@ -464,9 +456,9 @@ bytes encode_map(const Map& m, const std::vector<uint8_t>& type, const std::vect
     }
     bw.flush();
     bytes out(16 + bw.out.size());
-    put_be(&out[0], bw.out.size(), 4);
-    put_be(&out[4], firstoffs, 6);
-    put_be(&out[10], mapcrc, 2);
+    write_be(&out[0], bw.out.size(), 4);
+    write_be(&out[4], firstoffs, 6);
+    write_be(&out[10], mapcrc, 2);
     out[12] = static_cast<uint8_t>(lengthbits);
     out[13] = static_cast<uint8_t>(selfbits);
     out[14] = static_cast<uint8_t>(parentbits);
@@ -620,8 +612,8 @@ bool flac_decode(const uint8_t* src, const size_t len, bytes& out, const size_t 
                                                 0x0A, 0xC4, 0x42, 0xF0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     FlacInput s;
     std::memcpy(s.header, kTemplate, sizeof kTemplate);
-    put_be(&s.header[8], blocksize, 2);
-    put_be(&s.header[10], blocksize, 2);
+    write_be(&s.header[8], blocksize, 2);
+    write_be(&s.header[10], blocksize, 2);
     s.data = src; s.len = len; s.want = outlen; s.big = big;
     s.out.reserve(outlen);
     FLAC__StreamDecoder* d = FLAC__stream_decoder_new();
@@ -740,9 +732,9 @@ struct Layout {
     std::array<int, 7> slot{};
 
     explicit Layout(const uint8_t* h) {
-        hunkbytes = static_cast<uint32_t>(get_be(h + 56, 4));
-        unitbytes = static_cast<uint32_t>(get_be(h + 60, 4));
-        const uint64_t logical = get_be(h + 32, 8);
+        hunkbytes = static_cast<uint32_t>(read_be(h + 56, 4));
+        unitbytes = static_cast<uint32_t>(read_be(h + 60, 4));
+        const uint64_t logical = read_be(h + 32, 8);
         if (!hunkbytes || !unitbytes || hunkbytes % unitbytes) throw Damaged("bad hunk size");
         const uint64_t n = (logical + hunkbytes - 1) / hunkbytes;
         if (n > UINT32_MAX) throw Damaged("bad logical size");
@@ -799,7 +791,7 @@ bool decode_parts(const Layout& l, const int kind, const uint8_t* src, const uin
             return len > 1 && (src[0] == 'L' || src[0] == 'B') && flac_decode(src + 1, len - 1, p.raw, l.hunkbytes, l.fbs, src[0] == 'B', nullptr);
         case kCdlz: case kCdzl: {
             if (len < l.hb) return false;
-            const auto cb = static_cast<uint32_t>(get_be(src + l.ecc_bytes, static_cast<int>(l.clb)));
+            const auto cb = static_cast<uint32_t>(read_be(src + l.ecc_bytes, static_cast<int>(l.clb)));
             if (l.hb + static_cast<uint64_t>(cb) > len) return false;
             p.ecc.assign(src, src + l.ecc_bytes);
             const bool ok = kind == kCdlz ? lzma_decode(src + l.hb, cb, p.base, l.base_len, l.cd_dict) : inflate_exact(src + l.hb, cb, p.base, l.base_len);
@@ -952,7 +944,7 @@ HunkResult recompress_hunk(const Layout& l, const int sk, const uint8_t* src, co
         if (base_kind != kCdfl) {
             o.assign(base_map.begin(), base_map.end());
             o.resize(l.hb);
-            put_be(&o[l.ecc_bytes], base_out.size(), static_cast<int>(l.clb));
+            write_be(&o[l.ecc_bytes], base_out.size(), static_cast<int>(l.clb));
         }
         o.insert(o.end(), base_out.begin(), base_out.end());
         o.insert(o.end(), sub.begin(), sub.end());
@@ -986,13 +978,13 @@ std::string open_image(const fs::path& path, Image& img) {
     if (img.size < kHeaderSize) throw Damaged("not a chd file");
     img.read_at(0, img.header, kHeaderSize);
     if (std::memcmp(img.header, "MComprHD", 8) != 0) throw Damaged("not a chd file");
-    if (get_be(img.header + 12, 4) != 5) return "only chd v5 is recompressed";
+    if (read_be(img.header + 12, 4) != 5) return "only chd v5 is recompressed";
     img.layout = std::make_unique<Layout>(img.header);
-    img.mapoffset = get_be(img.header + 40, 8);
+    img.mapoffset = read_be(img.header + 40, 8);
     if (img.mapoffset < kHeaderSize || img.mapoffset + 16 > img.size) throw Damaged("bad map offset");
     uint8_t mh[16];
     img.read_at(img.mapoffset, mh, 16);
-    const uint64_t mapbytes = get_be(mh, 4);
+    const uint64_t mapbytes = read_be(mh, 4);
     if (img.mapoffset + 16 + mapbytes > img.size) throw Damaged("map cut off");
     bytes m(16 + mapbytes);
     img.read_at(img.mapoffset, m.data(), m.size());
@@ -1003,12 +995,12 @@ std::string open_image(const fs::path& path, Image& img) {
     for (uint32_t i = 0; i < l.hunks; ++i)
         if (img.map.type[i] == kTypeSelf && img.map.offset[i] >= l.hunks) throw Damaged("bad hunk reference");
     if (img.map.data_end != img.mapoffset || img.mapoffset + 16 + mapbytes != img.size) return "data after the hunks or the map";
-    for (uint64_t off = get_be(img.header + 48, 8), steps = 0; off; ++steps) {
+    for (uint64_t off = read_be(img.header + 48, 8), steps = 0; off; ++steps) {
         uint8_t meta[16];
         if (steps > 100000 || off + 16 > img.size) throw Damaged("bad metadata chain");
         img.read_at(off, meta, 16);
-        if (off + 16 + get_be(meta + 5, 3) > img.map.firstoffs) return "metadata after the hunks";
-        off = get_be(meta + 8, 8);
+        if (off + 16 + read_be(meta + 5, 3) > img.map.firstoffs) return "metadata after the hunks";
+        off = read_be(meta + 8, 8);
     }
     if (!l.handles_any()) return "no codec chisel handles";
     return {};
@@ -1024,18 +1016,6 @@ std::vector<bytes> read_hunks(Image& img, const uint32_t first, const uint32_t n
         img.read_at(img.map.offset[i], out[k].data(), out[k].size());
     }
     return out;
-}
-
-void run_parallel(const size_t n, const std::function<void(size_t)>& body) {
-    if (ThreadPool* pool = ThreadPool::current()) {
-        pool->parallel_for(n, body);
-    } else {
-        for (size_t i = 0; i < n; ++i) body(i);
-    }
-}
-
-void check_stop() {
-    if (const ThreadPool* pool = ThreadPool::current(); pool && pool->stop_requested()) throw Interrupted{};
 }
 
 // hunks per batch, so that a multi-gigabyte image never sits in memory at once
@@ -1110,7 +1090,7 @@ void ChdProcessor::recompress(const fs::path& input_path, const fs::path& output
         const bytes newmap = encode_map(map, newtype, newlen, newoff, l.hunkbytes, l.unitbytes);
         out.write(reinterpret_cast<const char*>(newmap.data()), static_cast<std::streamsize>(newmap.size()));
         uint8_t mapoffset[8];
-        put_be(mapoffset, cur, 8);
+        write_be(mapoffset, cur, 8);
         out.seekp(40);
         out.write(reinterpret_cast<const char*>(mapoffset), 8);
         out.close();
@@ -1133,24 +1113,13 @@ void ChdProcessor::recompress(const fs::path& input_path, const fs::path& output
 
 bool ChdProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     using namespace chd_detail;
-    // a file chisel doesn't rewrite equals only an identical copy
-    auto same_bytes = [&] {
-        if (fs::file_size(a) != fs::file_size(b)) return false;
-        std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
-        std::vector<char> ba(1 << 20), bb(1 << 20);
-        while (fa && fb) {
-            fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
-            fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
-            if (fa.gcount() != fb.gcount() || std::memcmp(ba.data(), bb.data(), static_cast<size_t>(fa.gcount())) != 0) return false;
-        }
-        return true;
-    };
     try {
         Image ia, ib;
+        // a file chisel doesn't rewrite equals only an identical copy
         try {
-            if (!open_image(a, ia).empty() || !open_image(b, ib).empty()) return same_bytes();
+            if (!open_image(a, ia).empty() || !open_image(b, ib).empty()) return same_file_content(a, b);
         } catch (const Damaged&) {
-            return same_bytes();
+            return same_file_content(a, b);
         }
         // headers equal but for the map offset, then metadata and hunk references
         uint8_t ha[kHeaderSize], hb[kHeaderSize];

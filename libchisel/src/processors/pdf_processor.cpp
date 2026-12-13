@@ -225,16 +225,6 @@ int pdfa_part(QPDF& pdf) {
     return 0;
 }
 
-// zopflipng's own established convention for splitting effort between the
-// "iterations" and "iterations_large" budgets; reused here for the same
-// reason it exists there -- full effort on small streams is cheap, but
-// unbounded effort on a multi-megabyte one is not.
-constexpr size_t kLargeStreamThreshold = 200000;
-
-unsigned pick_iterations(const size_t data_size, const ProcessingOptions& options) {
-    return static_cast<unsigned>(data_size < kLargeStreamThreshold ? options.iterations : options.iterations_large);
-}
-
 void set_env_var(const char* name, const char* value) {
 #ifdef _WIN32
     _putenv_s(name, value);
@@ -395,10 +385,6 @@ void put_u32(std::vector<unsigned char>& out, const std::uint32_t value) {
     for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<unsigned char>(value >> shift));
 }
 
-std::uint32_t get_u32(const unsigned char* p) {
-    return (std::uint32_t{p[0]} << 24) | (std::uint32_t{p[1]} << 16) | (std::uint32_t{p[2]} << 8) | std::uint32_t{p[3]};
-}
-
 void append_chunk(std::vector<unsigned char>& png, const std::string_view type, const std::vector<unsigned char>& data) {
     put_u32(png, static_cast<std::uint32_t>(data.size()));
     const std::size_t start = png.size();
@@ -443,13 +429,13 @@ std::optional<std::vector<unsigned char>> image_data(const std::vector<unsigned 
     std::vector<unsigned char> data;
     bool header = false;
     for (std::size_t pos = kSignature.size(); pos + 12 <= png.size();) {
-        const std::uint32_t length = get_u32(&png[pos]);
+        const std::uint32_t length = read_be32(&png[pos]);
         if (length > png.size() - pos - 12) return std::nullopt;
         const std::string_view type(reinterpret_cast<const char*>(&png[pos + 4]), 4);
         const unsigned char* body = &png[pos + 8];
         if (type == "IHDR") {
-            header = length == 13 && get_u32(body) == static_cast<std::uint32_t>(image.width) &&
-                     get_u32(body + 4) == static_cast<std::uint32_t>(image.height) && body[8] == image.bits &&
+            header = length == 13 && read_be32(body) == static_cast<std::uint32_t>(image.width) &&
+                     read_be32(body + 4) == static_cast<std::uint32_t>(image.height) && body[8] == image.bits &&
                      body[9] == color_type(image.colors) && body[10] == 0 && body[11] == 0 && body[12] == 0;
             if (!header) return std::nullopt;
         } else if (type == "IDAT") {
@@ -578,12 +564,12 @@ std::optional<Encoding> smallest_encoding(const ImageInput& in, const Processing
         best = Encoding{std::move(data), parms};
     };
 
-    consider(ZopfliCompressor::compress(in.samples, pick_iterations(in.samples.size(), options), ZopfliFormat::ZLIB),
+    consider(ZopfliCompressor::compress(in.samples, options.zopfli_iterations(in.samples.size()), ZopfliFormat::ZLIB),
              0, Parms::None);
 
     if (!in.raw.empty()) {
         if (const auto rows = inflate_zlib(in.raw.data(), in.raw.size())) {
-            consider(ZopfliCompressor::compress(*rows, pick_iterations(rows->size(), options), ZopfliFormat::ZLIB),
+            consider(ZopfliCompressor::compress(*rows, options.zopfli_iterations(rows->size()), ZopfliFormat::ZLIB),
                      in.own_parms_cost, Parms::Own);
         }
     }
@@ -644,7 +630,7 @@ struct StreamJob {
  */
 void compress_stream(StreamJob& job, const ProcessingOptions& options) {
     const auto deflate = [&options](const std::vector<unsigned char>& in) {
-        return ZopfliCompressor::compress(in, pick_iterations(in.size(), options), ZopfliFormat::ZLIB);
+        return ZopfliCompressor::compress(in, options.zopfli_iterations(in.size()), ZopfliFormat::ZLIB);
     };
     const std::string obj = std::to_string(job.obj_id);
     switch (job.kind) {
@@ -767,11 +753,7 @@ void run_stream_jobs(std::vector<StreamJob>& jobs, const ProcessingOptions& opti
     std::iota(order.begin(), order.end(), std::size_t{0});
     std::ranges::stable_sort(order, std::ranges::greater{}, [&jobs](const std::size_t i) { return jobs[i].bytes(); });
     const auto compress = [&](const std::size_t i) { compress_stream(jobs[order[i]], options); };
-    if (ThreadPool* pool = ThreadPool::current()) {
-        pool->parallel_for(order.size(), compress);
-    } else {
-        for (std::size_t i = 0; i < order.size(); ++i) compress(i);
-    }
+    run_parallel(order.size(), compress);
     for (auto& job : jobs) {
         // a stream that now holds an extracted file decodes to that file, not to what it held before
         if (apply_stream(job) && !job.file.empty()) injected.emplace(job.obj.getObjGen(), job.file);
@@ -1380,7 +1362,7 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
         }
         writer.write();
         // blocks skipped by a stop leave qpdf's own zopfli streams incomplete
-        if (ThreadPool* pool = ThreadPool::current(); pool && pool->stop_requested()) throw Interrupted{};
+        check_stop();
 
         // only a file that reads back as the same document may replace the original
         const auto check_start = std::chrono::steady_clock::now();
@@ -1404,89 +1386,6 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
         cleanup_temp_dir(content.temp_dir, get_name());
         throw;
     }
-}
-
-/**
- * @brief Extracts the decoded content of all streams from a PDF file.
- * This is used for checksum verification. Decoded (not raw/still-compressed)
- * content is compared, since recompression legitimately changes the raw
- * bytes of a stream (e.g. re-flating with zopfli) without changing its content.
- * Streams are collected into a vector (not keyed by object number/generation),
- * since operations like linearization freely renumber objects between the
- * original and finalized file even when no stream content actually changed.
- * @param path The path to the PDF file.
- * @param streams A vector to be populated with each stream's decoded data.
- * @return True on success, false if the PDF could not be processed.
- */
-static bool get_all_decoded_streams(const std::filesystem::path& path,
-                                    std::vector<std::vector<uint8_t>>& streams)
-{
-    try {
-        QPDF pdf;
-        const auto qlogger = QPDFLogger::create();
-        std::ostream warn_os(nullptr);
-        std::ostream err_os(nullptr);
-        qlogger->setOutputStreams(&warn_os, &err_os);
-        pdf.setLogger(qlogger);
-        pdf.processFile(path.string().c_str());
-
-        auto objects = pdf.getAllObjects();
-        for (auto& obj : objects) {
-            if (!obj.isStream()) continue;
-
-            // /ObjStm and /XRef streams are QPDFWriter's own low-level serialization
-            // plumbing (object streams, cross-reference streams), not PDF content;
-            // their presence/count/encoding legitimately differs between writer runs
-            // (e.g. after linearization) even when no actual content changed
-            const QPDFObjectHandle dict = obj.getDict();
-            if (dict.isDictionary() && dict.hasKey("/Type") && dict.getKey("/Type").isName()) {
-                const std::string type = dict.getKey("/Type").getName();
-                if (type == "/ObjStm" || type == "/XRef") continue;
-            }
-
-            std::shared_ptr<Buffer> buf;
-            try {
-                buf = obj.getStreamData(qpdf_dl_specialized);
-            } catch (QPDFExc&) {
-                buf = obj.getRawStreamData();
-            }
-            streams.emplace_back(buf->getBuffer(), buf->getBuffer() + buf->getSize());
-        }
-        std::sort(streams.begin(), streams.end());
-        // identical streams are merged into one
-        streams.erase(std::unique(streams.begin(), streams.end()), streams.end());
-        return true;
-    } catch (const std::exception& e) {
-        Logger::log(LogLevel::Warning, "Failed to read pdf streams: " + std::string(e.what()), "PdfProcessor");
-        return false;
-    }
-}
-    bool PdfProcessor::raw_equal(const std::filesystem::path& a,
-                             const std::filesystem::path& b) const {
-    std::vector<std::vector<uint8_t>> streamsA, streamsB;
-
-    const bool okA = get_all_decoded_streams(a, streamsA);
-    const bool okB = get_all_decoded_streams(b, streamsB);
-
-    if (!okA || !okB) {
-        return false; // failed to read one or both
-    }
-
-    // every stream a's own content had must still be present in b, but b is
-    // allowed extra streams a didn't have: QPDFWriter's own linearization
-    // (always on) synthesizes a hint stream that has neither /ObjStm nor
-    // /XRef as its /Type -- in fact no /Type at all -- so it isn't caught by
-    // get_all_decoded_streams's exclusion above, and requiring exact
-    // equality made this reject every successfully linearized file. Both
-    // sides are sorted and without repeats (identical streams are merged),
-    // so this is a subset check: it still catches real content loss (a
-    // stream vanishing) or corruption (a stream's bytes changing), just not
-    // qpdf's own added bookkeeping.
-    return std::includes(streamsB.begin(), streamsB.end(), streamsA.begin(), streamsA.end());
-}
-std::string PdfProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw PDF data
-    return "";
 }
 
 bool PdfProcessor::is_signed(const std::filesystem::path& file_path) const {

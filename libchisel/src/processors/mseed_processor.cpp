@@ -91,10 +91,6 @@ void MseedProcessor::recompress(const std::filesystem::path& input,
     Logger::log(LogLevel::Debug, "EXITING RECOMPRESS FOR " + output.string(), get_name());
 }
 
-std::string MseedProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    return "";
-}
-
 bool MseedProcessor::raw_equal(const std::filesystem::path &a,
                                const std::filesystem::path &b) const {
 

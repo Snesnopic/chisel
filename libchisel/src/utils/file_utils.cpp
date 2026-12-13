@@ -41,7 +41,7 @@ namespace chisel {
     }
 
     uint32_t read_le32(const uint8_t* p) {
-        return static_cast<uint32_t>(p[0] | (p[1] << 8) | (p[2] << 16) | (p[3] << 24));
+        return uint32_t{p[0]} | uint32_t{p[1]} << 8 | uint32_t{p[2]} << 16 | uint32_t{p[3]} << 24;
     }
 
     uint64_t read_le64(const uint8_t* p) {
@@ -65,7 +65,7 @@ namespace chisel {
     }
 
     uint32_t read_be32(const uint8_t* p) {
-        return static_cast<uint32_t>((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]);
+        return uint32_t{p[0]} << 24 | uint32_t{p[1]} << 16 | uint32_t{p[2]} << 8 | uint32_t{p[3]};
     }
 
     void write_be16(uint8_t* p, const uint16_t v) {
@@ -83,6 +83,26 @@ namespace chisel {
     void write_be64(uint8_t* p, const uint64_t v) {
         write_be32(p, static_cast<uint32_t>(v >> 32));
         write_be32(p + 4, static_cast<uint32_t>(v & 0xFFFFFFFFu));
+    }
+
+    uint64_t read_le(const uint8_t* p, const int n) {
+        uint64_t v = 0;
+        for (int i = n - 1; i >= 0; --i) v = v << 8 | p[i];
+        return v;
+    }
+
+    uint64_t read_be(const uint8_t* p, const int n) {
+        uint64_t v = 0;
+        for (int i = 0; i < n; ++i) v = v << 8 | p[i];
+        return v;
+    }
+
+    void write_le(uint8_t* p, uint64_t v, const int n) {
+        for (int i = 0; i < n; ++i, v >>= 8) p[i] = static_cast<uint8_t>(v);
+    }
+
+    void write_be(uint8_t* p, uint64_t v, const int n) {
+        for (int i = n - 1; i >= 0; --i, v >>= 8) p[i] = static_cast<uint8_t>(v);
     }
 
     uint32_t align4(const uint32_t v) {
@@ -290,6 +310,38 @@ namespace chisel {
             throw std::runtime_error("error reading file: " + path.string());
         }
         return buffer;
+    }
+
+    bool same_file_content(const std::filesystem::path& a, const std::filesystem::path& b) {
+        if (fs::file_size(a) != fs::file_size(b)) return false;
+        std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+        std::vector<char> ba(1 << 20), bb(1 << 20);
+        while (fa && fb) {
+            fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
+            fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
+            if (fa.gcount() != fb.gcount() || std::memcmp(ba.data(), bb.data(), static_cast<size_t>(fa.gcount())) != 0) return false;
+        }
+        return true;
+    }
+
+    bool same_file_range(const std::filesystem::path& a, const uint64_t start_a,
+                         const std::filesystem::path& b, const uint64_t start_b, const uint64_t size) {
+        std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+        if (!fa || !fb) return false;
+        fa.seekg(static_cast<std::streamoff>(start_a));
+        fb.seekg(static_cast<std::streamoff>(start_b));
+
+        std::vector<char> bufa(1 << 20), bufb(1 << 20);
+        uint64_t left = size;
+        while (left > 0) {
+            const auto chunk = static_cast<std::streamsize>(std::min<uint64_t>(bufa.size(), left));
+            fa.read(bufa.data(), chunk);
+            fb.read(bufb.data(), chunk);
+            if (!fa || !fb) return false;
+            if (std::memcmp(bufa.data(), bufb.data(), static_cast<size_t>(chunk)) != 0) return false;
+            left -= static_cast<uint64_t>(chunk);
+        }
+        return true;
     }
     bool replaceable_in_place(const std::filesystem::path& file) {
 #ifdef _WIN32

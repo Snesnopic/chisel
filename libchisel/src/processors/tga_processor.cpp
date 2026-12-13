@@ -149,10 +149,6 @@ namespace {
         Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
     }
 
-    std::string TgaProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-        // not implemented for tga
-        return "";
-    }
     // helper to load a tga image into a raw rgba8 buffer
 static std::vector<unsigned char> decode_tga_rgba8(const std::filesystem::path& file,
                                                    int& width,

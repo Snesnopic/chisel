@@ -32,10 +32,6 @@ void TiffProcessor::recompress(const std::filesystem::path& input,
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
 }
 
-std::string TiffProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw TIFF data
-    return "";
-}
 bool TiffProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     const std::string diff = compare_tiff(a, b, false);
     if (!diff.empty()) Logger::log(LogLevel::Debug, "Raw_equal: " + diff, get_name());

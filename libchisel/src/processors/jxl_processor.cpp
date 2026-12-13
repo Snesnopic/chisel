@@ -393,10 +393,6 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
 
     return imgA == imgB;
 }
-std::string JxlProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw pixel data
-    return "";
-}
 
 bool JxlProcessor::is_signed(const std::filesystem::path& file_path) const {
     return c2pa::jxl_has_manifest(file_path);

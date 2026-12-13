@@ -212,24 +212,7 @@ std::pair<uint64_t, uint64_t> find_data_object(const fs::path& path) {
 bool data_object_bytes_equal(const fs::path& a, const fs::path& b) {
     const auto [start_a, size_a] = find_data_object(a);
     const auto [start_b, size_b] = find_data_object(b);
-    if (size_a != size_b) return false;
-
-    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
-    if (!fa || !fb) return false;
-    fa.seekg(static_cast<std::streamoff>(start_a));
-    fb.seekg(static_cast<std::streamoff>(start_b));
-
-    std::vector<char> bufa(1 << 20), bufb(1 << 20);
-    uint64_t left = size_a;
-    while (left > 0) {
-        const auto chunk = static_cast<std::streamsize>(std::min<uint64_t>(bufa.size(), left));
-        fa.read(bufa.data(), chunk);
-        fb.read(bufb.data(), chunk);
-        if (!fa || !fb) return false;
-        if (std::memcmp(bufa.data(), bufb.data(), static_cast<size_t>(chunk)) != 0) return false;
-        left -= static_cast<uint64_t>(chunk);
-    }
-    return true;
+    return size_a == size_b && same_file_range(a, start_a, b, start_b, size_a);
 }
 
 } // namespace
@@ -275,10 +258,6 @@ std::optional<ExtractedContent> AsfProcessor::prepare_extraction(const fs::path&
 
 fs::path AsfProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &) {
     return AudioMetadataUtil::finalizeCoverExtraction(content, get_name());
-}
-
-std::string AsfProcessor::get_raw_checksum(const fs::path&) const {
-    return "";
 }
 
 bool AsfProcessor::raw_equal(const fs::path& a, const fs::path& b) const {

@@ -12,83 +12,6 @@ namespace chisel {
 
 namespace {
 
-struct MemChunk {
-    std::variant<std::string, std::vector<uint8_t>> data;
-};
-
-std::vector<MemChunk> parse_mime_memory(const std::filesystem::path& input_path) {
-    std::vector<MemChunk> chunks;
-    std::ifstream in(input_path, std::ios::binary);
-    if (!in.is_open()) return chunks;
-
-    std::string line;
-    bool in_headers = true;
-    bool is_base64 = false;
-    std::string b64_buffer;
-    std::string current_text;
-
-    std::regex b64_regex(R"(^\s*Content-Transfer-Encoding:\s*base64\s*$)", std::regex_constants::icase);
-
-    auto flush_b64 = [&]() {
-        if (!b64_buffer.empty()) {
-            std::string clean_b64;
-            for (const char c : b64_buffer) {
-                if (!std::isspace(static_cast<unsigned char>(c))) {
-                    clean_b64.push_back(c);
-                }
-            }
-            if (auto bytes = Base64Utils::decode_canonical(clean_b64)) {
-                if (!current_text.empty()) {
-                    chunks.push_back(MemChunk{current_text});
-                    current_text.clear();
-                }
-                chunks.push_back(MemChunk{std::move(*bytes)});
-            } else {
-                current_text += b64_buffer;
-            }
-            b64_buffer.clear();
-        }
-    };
-
-    while (std::getline(in, line)) {
-        std::string raw_line = line + "\n";
-        std::string clean_line = line;
-        if (!clean_line.empty() && clean_line.back() == '\r') {
-            clean_line.pop_back();
-        }
-
-        if (clean_line.size() >= 2 && clean_line[0] == '-' && clean_line[1] == '-') {
-            flush_b64();
-            current_text += raw_line;
-            in_headers = true;
-            is_base64 = false;
-            continue;
-        }
-
-        if (in_headers) {
-            current_text += raw_line;
-            if (clean_line.empty()) {
-                in_headers = false;
-            } else if (std::regex_match(clean_line, b64_regex)) {
-                is_base64 = true;
-            }
-        } else {
-            if (is_base64) {
-                b64_buffer += raw_line;
-            } else {
-                current_text += raw_line;
-            }
-        }
-    }
-
-    flush_b64();
-    if (!current_text.empty()) {
-        chunks.push_back(MemChunk{current_text});
-    }
-
-    return chunks;
-}
-
 // apple mail's .emlx starts with the message's byte count, padded with spaces, and ends with a plist after it
 bool update_emlx_length(const std::filesystem::path& original, const std::filesystem::path& rebuilt) {
     std::ifstream in(original, std::ios::binary);
@@ -267,38 +190,6 @@ std::filesystem::path MimeProcessor::finalize_extraction(const ExtractedContent&
         return {};
     }
     return output_file;
-}
-
-std::string MimeProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    // Semantic equality handled by raw_equal
-    return "";
-}
-
-bool MimeProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
-    const auto chunks_a = parse_mime_memory(a);
-    const auto chunks_b = parse_mime_memory(b);
-
-    if (chunks_a.size() != chunks_b.size()) {
-        return false;
-    }
-
-    for (size_t i = 0; i < chunks_a.size(); ++i) {
-        if (chunks_a[i].data.index() != chunks_b[i].data.index()) {
-            return false;
-        }
-
-        if (std::holds_alternative<std::string>(chunks_a[i].data)) {
-            if (std::get<std::string>(chunks_a[i].data) != std::get<std::string>(chunks_b[i].data)) {
-                return false;
-            }
-        } else {
-            if (std::get<std::vector<uint8_t>>(chunks_a[i].data) != std::get<std::vector<uint8_t>>(chunks_b[i].data)) {
-                return false;
-            }
-        }
-    }
-
-    return true;
 }
 
 bool MimeProcessor::is_signed(const std::filesystem::path& file_path) const {

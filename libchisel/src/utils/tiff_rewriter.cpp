@@ -53,7 +53,6 @@ constexpr uint16_t kTypeShort = 3;
 constexpr uint16_t kTypeLong = 4;
 constexpr uint16_t kTypeLong8 = 16;
 constexpr uint16_t kDeflate = 8;
-constexpr std::size_t kLargeBlock = 200000;  // same split between iterations and iterations_large as PDF streams
 
 // --no-meta: camera, author and editing records, nothing that changes how the image looks or is read
 constexpr std::array<uint16_t, 11> kMetadataTags = {271, 272, 305, 306, 315, 316, 700, 33432, 33723, kExifIfd, kGpsIfd};
@@ -364,14 +363,6 @@ std::vector<uint8_t> zlib(const std::span<const uint8_t> data) {
     return out;
 }
 
-void for_each_block(const std::size_t n, const std::function<void(std::size_t)>& body) {
-    if (ThreadPool* pool = ThreadPool::current()) {
-        pool->parallel_for(n, body);
-    } else {
-        for (std::size_t i = 0; i < n; ++i) body(i);
-    }
-}
-
 /**
  * @brief The image data of one IFD, recompressed.
  */
@@ -456,7 +447,7 @@ std::optional<Encoded> encode(TIFF* tif, const Ifd& ifd, const Order& order, con
     // pick the predictor with a fast pass, then spend zopfli's time on the winner
     const std::size_t n = decoded->size();
     std::vector<std::size_t> plain_size(n), predicted_size(n);
-    for_each_block(n, [&](const std::size_t b) {
+    run_parallel(n, [&](const std::size_t b) {
         plain_size[b] = zlib(prepare((*decoded)[b], false)).size();
         predicted_size[b] = can_predict ? zlib(prepare((*decoded)[b], true)).size() : SIZE_MAX;
     });
@@ -469,10 +460,10 @@ std::optional<Encoded> encode(TIFF* tif, const Ifd& ifd, const Order& order, con
     Encoded encoded;
     encoded.predictor = can_predict && predicted_total < plain_total ? 2 : 1;
     encoded.blocks.resize(n);
-    for_each_block(n, [&](const std::size_t b) {
+    run_parallel(n, [&](const std::size_t b) {
         const auto data = prepare((*decoded)[b], encoded.predictor == 2);
         auto best = zlib(data);
-        const unsigned iterations = static_cast<unsigned>(data.size() < kLargeBlock ? options.iterations : options.iterations_large);
+        const unsigned iterations = options.zopfli_iterations(data.size());
         if (auto zopfli = ZopfliCompressor::compress(data, iterations, ZopfliFormat::ZLIB);
             !zopfli.empty() && zopfli.size() < best.size()) {
             best = std::move(zopfli);

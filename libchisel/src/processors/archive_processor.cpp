@@ -359,11 +359,6 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
     return tmp_archive;
 }
 
-std::string ArchiveProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    // TODO: define a meaningful checksum for archives if needed (optional)
-    return "";
-}
-
 bool ArchiveProcessor::is_signed(const std::filesystem::path& file_path) const {
     return archive_is_signed(file_path);
 }

@@ -84,13 +84,6 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief (Not Implemented) Compute a raw checksum.
-         * @param file_path Path to the file.
-         * @return An empty string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-        /**
          * @brief Compares two APE files by decoding them to raw PCM and comparing.
          *
          * @param a First APE file.

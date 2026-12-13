@@ -34,7 +34,7 @@ namespace chisel {
      * families now have their own Mp4Processor and AsfProcessor, which also
      * clean up the container structure instead of only handling cover art.
      */
-    class TagProcessor final : public IProcessor {
+    class TagProcessor final : public ContainerProcessor {
     public:
         // --- self-description ---
         [[nodiscard]] std::string_view get_name() const noexcept override {
@@ -72,19 +72,9 @@ namespace chisel {
         }
 
         // --- capabilities ---
-        [[nodiscard]] bool can_recompress() const noexcept override { return false; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
         // --- operations ---
-
-        /**
-         * @brief Recompresses one of the covered container formats.
-         * @param input Path to the source file.
-         * @param output Path to write the optimized file.
-         * @param options Processing options.
-         */
-        void recompress(const std::filesystem::path& input,
-                        const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
          * @brief Prepares extraction of embedded cover art.
@@ -103,14 +93,6 @@ namespace chisel {
         std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
         // --- integrity check ---
-
-        /**
-         * @brief Not implemented: can_recompress() == false means the executor
-         * never calls raw_equal() on this processor (only Phase 2's recompress()
-         * dispatch does, per processor_executor.cpp), so this and the inherited
-         * default raw_equal() are unreachable
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path&) const override { return ""; }
 
         /**
          * @brief True when a WAV file carries a C2PA manifest (C2PA chunk).

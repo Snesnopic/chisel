@@ -22,7 +22,7 @@ namespace chisel {
  * and the payloads that got smaller are re-encoded in place. The rest of the text is left
  * byte-identical: the markup itself is never minified.
  */
-class DataUriProcessor final : public IProcessor {
+class DataUriProcessor final : public ContainerProcessor {
 public:
     // --- self-description ---
     [[nodiscard]] std::string_view get_name() const noexcept override {
@@ -40,16 +40,9 @@ public:
     }
 
     // --- capabilities ---
-    [[nodiscard]] bool can_recompress() const noexcept override { return false; }
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
     // --- operations ---
-
-    /**
-     * @brief Not supported: only the embedded payloads get optimized.
-     */
-    void recompress(const std::filesystem::path&,
-                    const std::filesystem::path&, const ProcessingOptions&) override {}
 
     /**
      * @brief Extracts each distinct image or font payload to a file.
@@ -66,13 +59,6 @@ public:
      */
     std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
 
-    // --- integrity check ---
-
-    /**
-     * @brief Not needed: the processor never recompresses directly.
-     * @return An empty string.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 };
 
 } // namespace chisel

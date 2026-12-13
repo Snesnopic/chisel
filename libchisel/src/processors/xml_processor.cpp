@@ -412,11 +412,6 @@ std::filesystem::path XmlProcessor::finalize_extraction(const ExtractedContent& 
     return out_path;
 }
 
-std::string XmlProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    // not meaningful for XML, semantic equality is handled by raw_equal
-    return "";
-}
-
 bool XmlProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     // documents left as is may not parse at all
     if (const auto text_a = read_text(a), text_b = read_text(b); text_a && text_b && *text_a == *text_b) return true;

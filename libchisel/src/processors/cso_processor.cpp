@@ -4,6 +4,7 @@
 
 #include "../../include/cso_processor.hpp"
 #include "../../include/logger.hpp"
+#include "../../include/file_utils.hpp"
 #include "../../include/thread_pool.hpp"
 #include "../../include/zopfli_compressor.hpp"
 #include <libdeflate.h>
@@ -48,15 +49,6 @@ struct Damaged : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-uint64_t get_le(const uint8_t* p, const int n) {
-    uint64_t v = 0;
-    for (int i = n - 1; i >= 0; --i) v = v << 8 | p[i];
-    return v;
-}
-
-void put_le(uint8_t* p, uint64_t v, const int n) {
-    for (int i = 0; i < n; ++i, v >>= 8) p[i] = static_cast<uint8_t>(v);
-}
 
 struct Image {
     std::ifstream in;
@@ -113,8 +105,8 @@ std::string open_image(const fs::path& path, Image& img) {
     } else {
         throw Damaged("not a cso file");
     }
-    img.total = get_le(img.header + 8, 8);
-    img.block = static_cast<uint32_t>(get_le(img.header + 16, 4));
+    img.total = read_le(img.header + 8, 8);
+    img.block = static_cast<uint32_t>(read_le(img.header + 16, 4));
     img.shift = img.header[21];
     if (img.block == 0 || img.block > (1u << 24)) throw Damaged("bad block size");
     if (img.shift > 31) throw Damaged("bad index shift");
@@ -124,7 +116,7 @@ std::string open_image(const fs::path& path, Image& img) {
     bytes raw(4 * (img.blocks + 1));
     img.read_at(kHeaderSize, raw.data(), raw.size());
     img.index.resize(img.blocks + 1);
-    for (uint64_t i = 0; i <= img.blocks; ++i) img.index[i] = static_cast<uint32_t>(get_le(raw.data() + 4 * i, 4));
+    for (uint64_t i = 0; i <= img.blocks; ++i) img.index[i] = static_cast<uint32_t>(read_le(raw.data() + 4 * i, 4));
     if (img.pos(0) < kHeaderSize + raw.size() || img.pos(img.blocks) > img.size) throw Damaged("bad block index");
     for (uint64_t i = 0; i < img.blocks; ++i)
         if (img.pos(i + 1) < img.pos(i)) throw Damaged("bad block index");
@@ -246,18 +238,6 @@ uint32_t flag_of(const Format format, const Method m) {
     return format == Format::kCso2 && m == Method::kLz4 ? kFlag : 0;
 }
 
-void run_parallel(const size_t n, const std::function<void(size_t)>& body) {
-    if (ThreadPool* pool = ThreadPool::current()) {
-        pool->parallel_for(n, body);
-    } else {
-        for (size_t i = 0; i < n; ++i) body(i);
-    }
-}
-
-void check_stop() {
-    if (const ThreadPool* pool = ThreadPool::current(); pool && pool->stop_requested()) throw Interrupted{};
-}
-
 // blocks per batch, so that a multi-gigabyte image never sits in memory at once
 uint64_t batch_size(const uint32_t block) {
     return std::max<uint64_t>(1, (uint64_t{64} << 20) / block);
@@ -339,7 +319,7 @@ void CsoProcessor::recompress(const fs::path& input_path, const fs::path& output
             out.write(reinterpret_cast<const char*>(tail.data()), static_cast<std::streamsize>(tail.size()));
         }
         bytes raw(4 * newindex.size());
-        for (size_t i = 0; i < newindex.size(); ++i) put_le(raw.data() + 4 * i, newindex[i], 4);
+        for (size_t i = 0; i < newindex.size(); ++i) write_le(raw.data() + 4 * i, newindex[i], 4);
         out.seekp(kHeaderSize);
         out.write(reinterpret_cast<const char*>(raw.data()), static_cast<std::streamsize>(raw.size()));
         out.close();
@@ -362,24 +342,13 @@ void CsoProcessor::recompress(const fs::path& input_path, const fs::path& output
 
 bool CsoProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     using namespace cso_detail;
-    // a file chisel doesn't rewrite equals only an identical copy
-    auto same_bytes = [&] {
-        if (fs::file_size(a) != fs::file_size(b)) return false;
-        std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
-        std::vector<char> ba(1 << 20), bb(1 << 20);
-        while (fa && fb) {
-            fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
-            fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
-            if (fa.gcount() != fb.gcount() || std::memcmp(ba.data(), bb.data(), static_cast<size_t>(fa.gcount())) != 0) return false;
-        }
-        return true;
-    };
     try {
         Image x, y;
+        // a file chisel doesn't rewrite equals only an identical copy
         try {
-            if (!open_image(a, x).empty() || !open_image(b, y).empty()) return same_bytes();
+            if (!open_image(a, x).empty() || !open_image(b, y).empty()) return same_file_content(a, b);
         } catch (const Damaged&) {
-            return same_bytes();
+            return same_file_content(a, b);
         }
         if (std::memcmp(x.header, y.header, kHeaderSize) != 0) return false;
         // what lies between the index and the first block, and after the last one

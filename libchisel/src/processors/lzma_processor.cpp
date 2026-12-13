@@ -190,14 +190,6 @@ std::vector<uint8_t> encode_lzma_alone(std::span<const uint8_t> raw) {
     return drain(strm, raw);
 }
 
-void run_parallel(const std::size_t n, const std::function<void(std::size_t)>& body) {
-    if (ThreadPool* pool = ThreadPool::current()) {
-        pool->parallel_for(n, body);
-    } else {
-        for (std::size_t i = 0; i < n; ++i) body(i);
-    }
-}
-
 // the filter that compresses a sample of the data best at preset 0, if one beats no filter; measured on
 // executables and tarballs, it picks the winner at 9e for a tenth of one 9e run
 std::optional<lzma_vli> predict_bcj(std::span<const uint8_t> raw) {
@@ -287,26 +279,6 @@ std::filesystem::path LzmaProcessor::finalize_extraction(const ExtractedContent&
     Logger::log(LogLevel::Debug, "finished lzma finalization", get_name());
 
     return output_path;
-}
-
-bool LzmaProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
-    try {
-        const auto data_a = read_file(a);
-        const auto data_b = read_file(b);
-
-        std::string why;
-        const auto raw_a = decode_lzma(data_a, why);
-        const auto raw_b = decode_lzma(data_b, why);
-        if (!raw_a || !raw_b) {
-            Logger::log(LogLevel::Error, "raw_equal comparison failed, stream doesn't decode: " + why, get_name());
-            return false;
-        }
-
-        return *raw_a == *raw_b;
-    } catch (...) {
-        Logger::log(LogLevel::Error, "raw_equal comparison failed due to decoding error", get_name());
-        return false;
-    }
 }
 
 } // namespace chisel

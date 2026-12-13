@@ -18,6 +18,18 @@ ThreadPool* ThreadPool::current() noexcept {
     return t_current_pool;
 }
 
+void run_parallel(const std::size_t n, const std::function<void(std::size_t)>& body) {
+    if (ThreadPool* pool = ThreadPool::current()) {
+        pool->parallel_for(n, body);
+    } else {
+        for (std::size_t i = 0; i < n; ++i) body(i);
+    }
+}
+
+void check_stop() {
+    if (const ThreadPool* pool = ThreadPool::current(); pool && pool->stop_requested()) throw Interrupted{};
+}
+
 ThreadPool::ThreadPool(unsigned threads) {
     if (threads == 0) threads = 1;
     workers_.reserve(threads);

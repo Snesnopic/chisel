@@ -21,7 +21,7 @@ namespace chisel {
     /**
      * @brief Processor implementation for Rdb files.
      */
-    class RdbProcessor final : public IProcessor {
+    class RdbProcessor final : public ContainerProcessor {
     public:
         [[nodiscard]] std::string_view get_name() const noexcept override {
             return "RdbProcessor";
@@ -37,17 +37,11 @@ namespace chisel {
             return {kExts.data(), kExts.size()};
         }
 
-        [[nodiscard]] bool can_recompress() const noexcept override { return false; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
-
-        void recompress(const std::filesystem::path&,
-                        const std::filesystem::path&, const ProcessingOptions&) override {}
 
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
-
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path&) const override { return ""; }
     };
 
 } // namespace chisel

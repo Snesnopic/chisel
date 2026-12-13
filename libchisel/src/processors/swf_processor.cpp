@@ -18,13 +18,6 @@ namespace chisel {
 
 namespace {
 
-// matches pdf_processor's own threshold for switching to the (usually lower) large-payload iteration count
-constexpr size_t kLargeSwfPayloadThreshold = 200000;
-
-unsigned pick_iterations(const size_t data_size, const ProcessingOptions& options) {
-    return static_cast<unsigned>(data_size < kLargeSwfPayloadThreshold ? options.iterations : options.iterations_large);
-}
-
 } // namespace
 
 // inflate zlib payload
@@ -73,7 +66,7 @@ void SwfProcessor::recompress(const std::filesystem::path& input_path,
         }
 
         const auto compressed_payload = ZopfliCompressor::compress(
-            uncompressed_payload, pick_iterations(uncompressed_payload.size(), options), ZopfliFormat::ZLIB);
+            uncompressed_payload, options.zopfli_iterations(uncompressed_payload.size()), ZopfliFormat::ZLIB);
 
         std::ofstream out(output_path, std::ios::binary);
         if (!out) {

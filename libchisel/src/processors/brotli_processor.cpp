@@ -152,24 +152,4 @@ std::filesystem::path BrotliProcessor::finalize_extraction(const ExtractedConten
     return output_path;
 }
 
-bool BrotliProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
-    try {
-        const auto data_a = read_file(a);
-        const auto data_b = read_file(b);
-
-        std::string why;
-        const auto raw_a = decode_brotli(data_a, why);
-        const auto raw_b = decode_brotli(data_b, why);
-        if (!raw_a || !raw_b) {
-            Logger::log(LogLevel::Error, "raw_equal comparison failed, stream doesn't decode: " + why, get_name());
-            return false;
-        }
-
-        return *raw_a == *raw_b;
-    } catch (...) {
-        Logger::log(LogLevel::Error, "raw_equal comparison failed due to decoding error", get_name());
-        return false;
-    }
-}
-
 } // namespace chisel

@@ -148,24 +148,4 @@ std::filesystem::path Lz4Processor::finalize_extraction(const ExtractedContent& 
     return output_path;
 }
 
-bool Lz4Processor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
-    try {
-        const auto data_a = read_file(a);
-        const auto data_b = read_file(b);
-
-        std::string why;
-        const auto raw_a = decode_lz4(data_a, why);
-        const auto raw_b = decode_lz4(data_b, why);
-        if (!raw_a || !raw_b) {
-            Logger::log(LogLevel::Error, "RAW_EQUAL COMPARISON FAILED, STREAM DOESN'T DECODE: " + why, get_name());
-            return false;
-        }
-
-        return *raw_a == *raw_b;
-    } catch (...) {
-        Logger::log(LogLevel::Error, "RAW_EQUAL COMPARISON FAILED DUE TO DECODING ERROR", get_name());
-        return false;
-    }
-}
-
 } // namespace chisel

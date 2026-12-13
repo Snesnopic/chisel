@@ -115,41 +115,44 @@ public:
 
     /**
      * @brief Extract processable internal contents if supported.
+     *
+     * Only called when can_extract_contents() is true; the default extracts nothing.
      * @param input_path Path to the container file.
      * @return ExtractedContent with details about extracted files and temp dir,
      *         or std::nullopt if no processable content was found.
      */
     virtual std::optional<ExtractedContent> prepare_extraction(
-        const std::filesystem::path& input_path) = 0;
+        [[maybe_unused]] const std::filesystem::path& input_path) {
+        return std::nullopt;
+    }
 
     /**
      * @brief Rebuild the original container file after its contents have been modified.
+     *
+     * Only called when can_extract_contents() is true; the default rebuilds nothing.
      * @param content The ExtractedContent struct returned by prepare_extraction().
      * @param options Processing options, such as metadata preservation and iteration count, if applicable. Can be expanded.
      * @return Path to the newly created optimized temporary container, or an
      * empty path if finalization failed or was skipped.
      */
-    virtual std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) = 0;
+    virtual std::filesystem::path finalize_extraction([[maybe_unused]] const ExtractedContent &content,
+                                                      [[maybe_unused]] const ProcessingOptions &options) {
+        return {};
+    }
 
     // --- integrity check ---
 
     /**
-     * @brief Compute a raw checksum of the file.
-     * @param file_path Path to the file.
-     * @return Checksum string (algorithm is processor-specific).
-     */
-    [[nodiscard]] virtual std::string get_raw_checksum(const std::filesystem::path& file_path) const = 0;
-
-    /**
-     * @brief Compare two files at raw level (using checksums or direct comparison).
-     * @param a First file path.
-     * @param b Second file path.
-     * @return true if the two files are raw-equivalent.
+     * @brief Whether a recompressed file holds the same content as the original (`--verify-checksums`).
+     *
+     * Every processor that recompresses must say how its content is compared; only the
+     * first processor of a chain is asked.
+     * @param a Original file.
+     * @param b Recompressed file.
+     * @return true if both hold the same content.
      */
     [[nodiscard]] virtual bool raw_equal(const std::filesystem::path& a,
-                                         const std::filesystem::path& b) const {
-        return get_raw_checksum(a) == get_raw_checksum(b);
-    }
+                                         const std::filesystem::path& b) const = 0;
 
     /**
      * @brief Whether the file carries a digital signature that processing would invalidate.
@@ -168,6 +171,27 @@ public:
      * comes out with what went in, before the rebuilt file may replace the original.
      */
     [[nodiscard]] virtual bool checks_own_rebuild() const noexcept { return false; }
+};
+
+/**
+ * @brief Base of the processors that only extract and rebuild containers.
+ *
+ * The executor never recompresses their files directly, so recompress() and raw_equal() are never called.
+ */
+class ContainerProcessor : public IProcessor {
+public:
+    [[nodiscard]] bool can_recompress() const noexcept final { return false; }
+
+    void recompress([[maybe_unused]] const std::filesystem::path& input_path,
+                    [[maybe_unused]] const std::filesystem::path& output_path,
+                    [[maybe_unused]] const ProcessingOptions& options) final {
+        throw std::logic_error(std::string(get_name()) + " only rebuilds containers");
+    }
+
+    [[nodiscard]] bool raw_equal([[maybe_unused]] const std::filesystem::path& a,
+                                 [[maybe_unused]] const std::filesystem::path& b) const final {
+        return false;
+    }
 };
 
 } // namespace chisel

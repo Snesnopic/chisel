@@ -186,10 +186,6 @@ std::filesystem::path MkvProcessor::finalize_extraction(const ExtractedContent &
     return final_temp_path;
 }
 
-std::string MkvProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    return "";
-}
-
 bool MkvProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     const auto [source_read, difference] = compare_mkv_tracks(a, b);
     if (!source_read) {

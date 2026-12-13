@@ -79,27 +79,7 @@ public:
     void recompress(const std::filesystem::path& input,
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
 
-    /**
-     * @brief AVI is not treated as a container here.
-     * @return std::nullopt
-     */
-    std::optional<ExtractedContent> prepare_extraction(
-        [[maybe_unused]] const std::filesystem::path& input_path) override { return std::nullopt; }
-
-    /**
-     * @brief AVI is not treated as a container here.
-     * @return Empty path.
-     */
-    std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &) override { return {}; }
-
     // --- integrity check ---
-
-    /**
-     * @brief (Not implemented) Compute a raw checksum.
-     * @return An empty string.
-     * @note raw_equal() below does a real structural comparison instead.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
     /**
      * @brief Compares two files by their 'movi' LIST payload bytes, which

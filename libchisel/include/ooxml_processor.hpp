@@ -28,7 +28,7 @@ namespace chisel {
  * (dispatched to PngProcessor/ZopfliPngProcessor/JpegProcessor/etc. as appropriate).
  * finalize_extraction() then re-zips every part, in the original order, with deflate.
  */
-class OOXMLProcessor final : public IProcessor {
+class OOXMLProcessor final : public ContainerProcessor {
 public:
     // --- self-description ---
     [[nodiscard]] std::string_view get_name() const noexcept override {
@@ -75,12 +75,6 @@ public:
     // --- capabilities ---
 
     /**
-     * @brief Direct recompression is not supported (handled via extraction).
-     * @return false
-     */
-    [[nodiscard]] bool can_recompress() const noexcept override { return false; }
-
-    /**
      * @brief This processor extracts files from OOXML archives.
      * @return true
      */
@@ -88,12 +82,6 @@ public:
     [[nodiscard]] bool checks_own_rebuild() const noexcept override { return true; }
 
     // --- operations ---
-
-    /**
-     * @brief (Not Implemented) Direct recompression is not supported.
-     */
-    void recompress(const std::filesystem::path&,
-                    const std::filesystem::path&, const ProcessingOptions &) override {}
 
     /**
      * @brief Extracts all files from the OOXML (ZIP) container.
@@ -124,13 +112,6 @@ public:
     std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
     // --- integrity check ---
-
-    /**
-     * @brief (Not Implemented) Compute a raw checksum.
-     * @param file_path Path to the file.
-     * @return An empty string.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
     /**
      * @brief True when the package holds OPC digital signatures.

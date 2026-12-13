@@ -61,19 +61,6 @@ public:
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
 
     /**
-     * @brief GIF is not a container format.
-     * @return std::nullopt
-     */
-    std::optional<ExtractedContent> prepare_extraction(
-        [[maybe_unused]] const std::filesystem::path& input_path) override { return std::nullopt; }
-
-    /**
-     * @brief GIF is not a container format.
-     * @return Empty path.
-     */
-    std::filesystem::path finalize_extraction(const ExtractedContent &, const ProcessingOptions &) override { return {}; }
-
-    /**
      * @brief Compares two GIF files by decoding both to rendered frames and delays.
      * @param a First GIF file.
      * @param b Second GIF file.
@@ -82,15 +69,6 @@ public:
     [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 
     // --- integrity check ---
-
-    /**
-     * @brief (Not implemented) Compute a raw checksum.
-     * @return An empty string.
-     * @note Unused: the executor only calls raw_equal() for recompressing
-     *       processors, and raw_equal() here does a real pixel/delay
-     *       comparison rather than relying on this checksum.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
     /**
      * @brief True when the image carries a C2PA manifest (application extension).

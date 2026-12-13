@@ -83,14 +83,6 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief Gets the MD5 checksum from the FLAC STREAMINFO block.
-     * @param file_path Path to the FLAC file.
-     * @return A 32-character hex string of the raw audio MD5.
-     * @throws std::runtime_error if the STREAMINFO block cannot be read.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-    /**
      * @brief Compares two FLAC files by decoding them to raw PCM and comparing.
      * @param a First FLAC file.
      * @param b Second FLAC file.

@@ -789,10 +789,6 @@ std::filesystem::path PsdProcessor::finalize_extraction(const ExtractedContent& 
     return out_path;
 }
 
-std::string PsdProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    return "";
-}
-
 bool PsdProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     using namespace psd_format;
     // repacking is deterministic, so equal decoded channels give equal canonical documents

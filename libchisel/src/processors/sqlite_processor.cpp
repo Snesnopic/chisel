@@ -312,9 +312,5 @@ std::string dump_sqlite_db(const std::filesystem::path &file) {
 
     return dumpA == dumpB;
 }
-std::string SqliteProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw SQLite file
-    return "";
-}
 
 } // namespace chisel

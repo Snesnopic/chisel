@@ -60,18 +60,6 @@ void JsonProcessor::recompress(const std::filesystem::path& input_path,
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output_path.string(), get_name());
 }
 
-std::optional<ExtractedContent> JsonProcessor::prepare_extraction(const std::filesystem::path& /*input_path*/) {
-    return std::nullopt;
-}
-
-std::filesystem::path JsonProcessor::finalize_extraction(const ExtractedContent& /*content*/, const ProcessingOptions &/*options*/) {
-    return {};
-}
-
-std::string JsonProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    return "";
-}
-
 bool JsonProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     // files left as is may not parse at all
     if (read_file(a) == read_file(b)) return true;

@@ -67,8 +67,4 @@ std::filesystem::path DataUriProcessor::finalize_extraction(const ExtractedConte
     return out_path;
 }
 
-std::string DataUriProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    return "";
-}
-
 } // namespace chisel

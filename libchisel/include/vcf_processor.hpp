@@ -26,7 +26,7 @@ namespace chisel {
      * photos from VCF files, allowing them to be optimized by other processors,
      * and re-integrating them into the VCF file.
      */
-    class VcfProcessor final : public IProcessor {
+    class VcfProcessor final : public ContainerProcessor {
     public:
         // --- self-description ---
         [[nodiscard]] std::string_view get_name() const noexcept override {
@@ -44,16 +44,9 @@ namespace chisel {
         }
 
         // --- capabilities ---
-        [[nodiscard]] bool can_recompress() const noexcept override { return false; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
         // --- operations ---
-
-        /**
-         * @brief vCard is a container-only format for chisel.
-         */
-        void recompress(const std::filesystem::path&,
-                        const std::filesystem::path&, const ProcessingOptions&) override {}
 
         /**
          * @brief Scans the VCF file for Base64 encoded photos.
@@ -73,21 +66,6 @@ namespace chisel {
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
 
         // --- integrity check ---
-
-        /**
-         * @brief Compares two VCF files.
-         *
-         * @param a Path to the first file.
-         * @param b Path to the second file.
-         * @return true if files are byte-identical.
-         */
-        [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;
-
-        /**
-         * @brief (Not Implemented) Compute a raw checksum.
-         * @return An empty string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
     private:
         /**

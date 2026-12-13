@@ -330,8 +330,4 @@ bool PcxProcessor::raw_equal(const std::filesystem::path& a, const std::filesyst
     return get_all_pages(a) == get_all_pages(b);
 }
 
-std::string PcxProcessor::get_raw_checksum(const std::filesystem::path& /*file_path*/) const {
-    return "";
-}
-
 } // namespace chisel

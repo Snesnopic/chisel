@@ -194,12 +194,4 @@ std::filesystem::path VcfProcessor::finalize_extraction(const ExtractedContent& 
     return output_path;
 }
 
-bool VcfProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
-    return read_file(a) == read_file(b);
-}
-
-std::string VcfProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    return "";
-}
-
 } // namespace chisel

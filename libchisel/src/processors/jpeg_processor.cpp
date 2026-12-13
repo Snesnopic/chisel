@@ -289,10 +289,6 @@ bool JpegProcessor::raw_equal(const std::filesystem::path &a,
     }
     return true;
 }
-std::string JpegProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw JPEG data
-    return "";
-}
 
 bool JpegProcessor::is_signed(const std::filesystem::path& file_path) const {
     std::vector<uint8_t> data;

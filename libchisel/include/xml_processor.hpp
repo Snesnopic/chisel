@@ -104,13 +104,6 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief not meaningful for XML, returns an empty string.
-     * @param file_path path to the XML file.
-     * @return empty string.
-     */
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-    /**
      * @brief checks that two XML files have the same nodes, text and attribute values, compared verbatim.
      * @param a first XML file.
      * @param b second XML file.

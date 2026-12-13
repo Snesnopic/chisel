@@ -43,16 +43,6 @@ namespace chisel {
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
-        std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path&) override {
-            return std::nullopt;
-        }
-
-        std::filesystem::path finalize_extraction(const ExtractedContent&, const ProcessingOptions&) override {
-            return {};
-        }
-
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };
 

@@ -77,13 +77,6 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compute a raw checksum.
-         * @param file_path Path to the file.
-         * @return Checksum string.
-         */
-        [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
-
-        /**
          * @brief Compares every track of both files frame by frame, see compare_mkv_tracks().
          * @return False when the tracks differ or the first file can't be read, logging why.
          */

@@ -236,11 +236,6 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
     }
 }
 
-std::string ZopfliPngProcessor::get_raw_checksum(const std::filesystem::path&) const {
-    // TODO: implement checksum of raw PNG data
-    return "";
-}
-
 bool ZopfliPngProcessor::raw_equal(const std::filesystem::path &a,
                                  const std::filesystem::path &b) const {
     png_uint_32 wa, ha, wb, hb;

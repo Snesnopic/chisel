@@ -4,6 +4,7 @@
 
 #include "../../include/zarchive_processor.hpp"
 #include "../../include/logger.hpp"
+#include "../../include/file_utils.hpp"
 #include "../../include/thread_pool.hpp"
 #include <qpdf/QPDFCryptoImpl.hh>
 #include <qpdf/QPDFCryptoProvider.hh>
@@ -53,15 +54,6 @@ struct Damaged : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-uint64_t get_be(const uint8_t* p, const int n) {
-    uint64_t v = 0;
-    for (int i = 0; i < n; ++i) v = v << 8 | p[i];
-    return v;
-}
-
-void put_be(uint8_t* p, uint64_t v, const int n) {
-    for (int i = n - 1; i >= 0; --i, v >>= 8) p[i] = static_cast<uint8_t>(v);
-}
 
 uint64_t align8(const uint64_t v) {
     return (v + 7) & ~uint64_t{7};
@@ -77,24 +69,24 @@ struct Footer {
 
     void read(const uint8_t* p) {
         for (int s = 0; s < kSections; ++s) {
-            offset[s] = get_be(p + 16 * s, 8);
-            size[s] = get_be(p + 16 * s + 8, 8);
+            offset[s] = read_be(p + 16 * s, 8);
+            size[s] = read_be(p + 16 * s + 8, 8);
         }
         std::memcpy(hash, p + kHashOffset, 32);
-        total = get_be(p + 128, 8);
-        version = static_cast<uint32_t>(get_be(p + 136, 4));
-        magic = static_cast<uint32_t>(get_be(p + 140, 4));
+        total = read_be(p + 128, 8);
+        version = static_cast<uint32_t>(read_be(p + 136, 4));
+        magic = static_cast<uint32_t>(read_be(p + 140, 4));
     }
 
     void write(uint8_t* p) const {
         for (int s = 0; s < kSections; ++s) {
-            put_be(p + 16 * s, offset[s], 8);
-            put_be(p + 16 * s + 8, size[s], 8);
+            write_be(p + 16 * s, offset[s], 8);
+            write_be(p + 16 * s + 8, size[s], 8);
         }
         std::memcpy(p + kHashOffset, hash, 32);
-        put_be(p + 128, total, 8);
-        put_be(p + 136, version, 4);
-        put_be(p + 140, magic, 4);
+        write_be(p + 128, total, 8);
+        write_be(p + 136, version, 4);
+        write_be(p + 140, magic, 4);
     }
 };
 
@@ -153,9 +145,9 @@ std::string open_archive(const fs::path& path, Archive& a) {
     uint64_t cur = 0;
     for (size_t r = 0; r < records && cur < f.size[kData]; ++r) {
         const uint8_t* p = rec.data() + r * kRecordSize;
-        if (get_be(p, 8) != cur) throw Damaged("offset records don't match the data");
+        if (read_be(p, 8) != cur) throw Damaged("offset records don't match the data");
         for (size_t j = 0; j < kPerRecord && cur < f.size[kData]; ++j) {
-            const auto len = static_cast<uint32_t>(get_be(p + 8 + 2 * j, 2) + 1);
+            const auto len = static_cast<uint32_t>(read_be(p + 8 + 2 * j, 2) + 1);
             a.offset.push_back(cur);
             a.length.push_back(len);
             cur += len;
@@ -229,18 +221,6 @@ bytes recompress_block(const uint8_t* src, const size_t len, Counters& count) {
         count.saved += len - best.size();
     }
     return best;
-}
-
-void run_parallel(const size_t n, const std::function<void(size_t)>& body) {
-    if (ThreadPool* pool = ThreadPool::current()) {
-        pool->parallel_for(n, body);
-    } else {
-        for (size_t i = 0; i < n; ++i) body(i);
-    }
-}
-
-void check_stop() {
-    if (const ThreadPool* pool = ThreadPool::current(); pool && pool->stop_requested()) throw Interrupted{};
 }
 
 // hashes everything after the data section, the footer with its hash zeroed, and compares with the stored hash
@@ -327,8 +307,8 @@ void ZarchiveProcessor::recompress(const fs::path& input_path, const fs::path& o
         bytes rec(f.size[kRecords], 0);
         for (uint64_t i = 0, off = 0; i < n; off += newlen[i], ++i) {
             uint8_t* p = rec.data() + i / kPerRecord * kRecordSize;
-            if (i % kPerRecord == 0) put_be(p, off, 8);
-            put_be(p + 8 + 2 * (i % kPerRecord), newlen[i] - 1, 2);
+            if (i % kPerRecord == 0) write_be(p, off, 8);
+            write_be(p + 8 + 2 * (i % kPerRecord), newlen[i] - 1, 2);
         }
         emit(rec.data(), rec.size());
         // names, file tree and metadata as they are, moved back by what the blocks saved
@@ -364,24 +344,13 @@ void ZarchiveProcessor::recompress(const fs::path& input_path, const fs::path& o
 
 bool ZarchiveProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     using namespace zarchive_detail;
-    // a file chisel doesn't rewrite equals only an identical copy
-    auto same_bytes = [&] {
-        if (fs::file_size(a) != fs::file_size(b)) return false;
-        std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
-        std::vector<char> ba(1 << 20), bb(1 << 20);
-        while (fa && fb) {
-            fa.read(ba.data(), static_cast<std::streamsize>(ba.size()));
-            fb.read(bb.data(), static_cast<std::streamsize>(bb.size()));
-            if (fa.gcount() != fb.gcount() || std::memcmp(ba.data(), bb.data(), static_cast<size_t>(fa.gcount())) != 0) return false;
-        }
-        return true;
-    };
     try {
         Archive x, y;
+        // a file chisel doesn't rewrite equals only an identical copy
         try {
-            if (!open_archive(a, x).empty() || !open_archive(b, y).empty()) return same_bytes();
+            if (!open_archive(a, x).empty() || !open_archive(b, y).empty()) return same_file_content(a, b);
         } catch (const Damaged&) {
-            return same_bytes();
+            return same_file_content(a, b);
         }
         const Footer& fx = x.footer;
         const Footer& fy = y.footer;

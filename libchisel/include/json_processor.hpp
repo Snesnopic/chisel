@@ -54,13 +54,7 @@ public:
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path, const ProcessingOptions &options) override;
 
-    std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
-
-    std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions &options) override;
-
     // --- integrity check ---
-
-    [[nodiscard]] std::string get_raw_checksum(const std::filesystem::path& file_path) const override;
 
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
