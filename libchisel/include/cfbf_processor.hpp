@@ -4,7 +4,7 @@
 
 /**
  * @file cfbf_processor.hpp
- * @brief Processor for CFBF files.
+ * @brief Processor for CFBF (OLE Compound File Binary Format) containers.
  */
 
 #ifndef CHISEL_CFBF_PROCESSOR_HPP
@@ -18,9 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Processor for CFBF (Compound File Binary Format) files.
-     * @details Optimizes .doc, .xls, .ppt, and .msi files on Windows by removing
-     * unused sectors and defragmenting the OLE storage container.
+     * @brief Compacts OLE/CFBF containers on Windows by rebuilding streams into a fresh 512-byte-sector docfile.
+     * @details Copies streams (<4096 B first) via COM IStorage, restores CLSIDs/times, and verifies structure; disabled off Windows.
+     * @see https://github.com/Snesnopic/chisel/wiki/CfbfProcessor
      */
     class CfbfProcessor final : public IProcessor {
     public:
@@ -65,14 +65,16 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
+        /// @brief Rebuilds the CFBF docfile via Windows COM IStorage (512 B sectors); copies unchanged off Windows.
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
+        /// @brief Compares root/sub-storage CLSIDs and stream bytes via COM on Windows; unused off Windows.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                      const std::filesystem::path& b) const override;
 
         /**
-         * @brief True when an Authenticode (MSI, VBA project) or Office document signature is stored.
+         * @brief Checks for UTF-16LE DigitalSignature, _xmlsignatures, or _signatures directory entries.
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
     };

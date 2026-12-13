@@ -4,7 +4,7 @@
 
 /**
  * @file asf_processor.hpp
- * @brief Defines the IProcessor implementation for the ASF family (WMA/WMV).
+ * @brief Processor for ASF, WMA, and WMV container files.
  */
 
 #ifndef CHISEL_ASF_PROCESSOR_HPP
@@ -18,27 +18,8 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for the ASF family (WMA/WMV).
- *
- * recompress() never touches the Data Object (the actual audio/video
- * payload) -- only the Header Object around it: dropping Padding Objects,
- * and (when options.preserve_metadata is false) Content Description /
- * Extended Content Description objects, then patching the Header Object's
- * and Header Extension Object's own size (and object count) fields to
- * account for the removed bytes.
- *
- * Unlike MP4/QuickTime, ASF's seek indices (Simple Index Object: packet
- * numbers; Index Object: offsets relative to the start of the Data Object)
- * are never expressed as absolute file offsets, so removing bytes from the
- * Header Object never requires patching anything outside it -- confirmed
- * against the ASF specification, not assumed by analogy with MP4.
- *
- * Cover art extraction/reinsertion uses the same shared AudioMetadataUtil
- * logic TagProcessor uses for every other cover-art-only container; this
- * processor replaces TagProcessor for the ASF family specifically, for the
- * same reason Mp4Processor replaces it for MP4: ProcessorExecutor only ever
- * consults the first registered processor for a given format for both
- * capabilities, not a chain of complementary ones.
+ * @brief Strips ASF header padding and optional description objects and extracts cover art.
+ * @see https://github.com/Snesnopic/chisel/wiki/AsfProcessor
  */
 class AsfProcessor final : public IProcessor {
 public:
@@ -67,7 +48,7 @@ public:
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }
 
     /**
-     * @brief This processor also extracts cover art using AudioMetadataUtil.
+     * @brief Reports that cover art extraction via AudioMetadataUtil is supported.
      * @return true
      */
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
@@ -75,41 +56,38 @@ public:
     // --- operations ---
 
     /**
-     * @brief Strips Padding Objects (and, unless preserving metadata,
-     * Content Description / Extended Content Description objects) from the
-     * Header Object of a WMA/WMV/ASF file, patching container sizes to match.
-     * @param input Path to the source file.
-     * @param output Path to write the cleaned file.
-     * @param options Processing options.
-     * @throws std::runtime_error on a malformed or unreadable object structure.
+     * @brief Strips Header/Extension Padding Objects and, without metadata, Content Description objects.
+     * @param input Path to the source ASF/WMA/WMV file.
+     * @param output Path to write the rewritten file.
+     * @param options Processing options (preserve_metadata keeps Content/Extended Content Description).
+     * @throws std::runtime_error on a malformed or unreadable ASF object structure.
      */
     void recompress(const std::filesystem::path& input,
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
 
     /**
-     * @brief Extracts embedded cover art via AudioMetadataUtil.
+     * @brief Extracts embedded WM/Picture cover art via AudioMetadataUtil.
      * @param input_path Path to the source file.
-     * @return ExtractedContent with cover art files, or std::nullopt.
+     * @return ExtractedContent with cover art files, or std::nullopt if none found.
      */
     std::optional<ExtractedContent> prepare_extraction(
         const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Re-inserts optimized cover art via AudioMetadataUtil.
+     * @brief Reinserts extracted WM/Picture cover art via AudioMetadataUtil.
      * @param content Content descriptor from prepare_extraction.
-     * @param options Processing options.
-     * @return Path to the finalized file.
+     * @param options Unused.
+     * @return Path to the finalized file, or an empty path on failure.
      */
     std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
     // --- integrity check ---
 
     /**
-     * @brief Compares two files by their Data Object payload bytes, which
-     * recompress() never touches.
+     * @brief Compares the top-level ASF Data Object bytes of both files in 1 MiB chunks.
      * @param a First file.
      * @param b Second file.
-     * @return true if both files' Data Object bytes match exactly.
+     * @return true if both files have identical Data Object bytes.
      */
     [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 };

@@ -4,7 +4,7 @@
 
 /**
  * @file mng_processor.hpp
- * @brief Defines the IProcessor implementation for MNG and JNG image files.
+ * @brief Declares MngProcessor for MNG and JNG image files.
  */
 
 #ifndef CHISEL_MNG_PROCESSOR_HPP
@@ -18,11 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for MNG and JNG files.
-     *
-     * @details Performs lossless re-compression of MNG (Deflate streams)
-     * and JNG (JPEG streams + Deflate alpha channel).
-     * Uses Zopfli for Deflate and mozjpeg for JPEG optimization.
+     * @brief Recompresses MNG/JNG IDAT streams with Zopfli and JDAT/JDAA streams with mozjpeg.
+     * @details Skips files with indexed SAVE chunks and keeps each re-encoded stream only when smaller.
+     * @see https://github.com/Snesnopic/chisel/wiki/MngProcessor
      */
     class MngProcessor final : public IProcessor {
     public:
@@ -54,17 +52,17 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses an MNG or JNG file losslessly.
-         *
+         * @brief Re-encodes IDAT runs via Zopfli and JDAT/JDAA via jpeg::transcode (AsSource), skipping indexed SAVE.
          * @param input Path to the source file.
          * @param output Path to write the optimized file.
-         * @param options Processing options (including Zopfli iterations).
+         * @param options Processing options (Zopfli iterations and metadata policy).
          */
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         // --- integrity check ---
 
+        /// @brief Compares non-stream chunks verbatim, IDAT runs inflated, and JDAT/JDAA as decoded JPEG pixels.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                      const std::filesystem::path& b) const override;
     };

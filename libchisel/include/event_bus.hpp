@@ -4,7 +4,7 @@
 
 /**
  * @file event_bus.hpp
- * @brief Defines a simple, thread-safe publish/subscribe event bus.
+ * @brief Thread-safe, type-indexed publish/subscribe event bus.
  */
 
 #ifndef CHISEL_EVENT_BUS_HPP
@@ -20,7 +20,7 @@
 namespace chisel {
 
     /**
-     * @brief Simple type-safe publish/subscribe event bus.
+     * @brief Thread-safe synchronous publish/subscribe bus dispatching events by C++ type.
      *
      * @details EventBus allows decoupled communication between components.
      * Producers (e.g. ProcessorExecutor) can broadcast events without
@@ -35,7 +35,7 @@ namespace chisel {
         EventBus() = default;
 
         /**
-         * @brief Subscribe a handler to a specific event type.
+         * @brief Registers a callback invoked synchronously whenever an event of type Event is published.
          * @tparam Event The event struct type (e.g., FileProcessCompleteEvent).
          * @param handler Function to invoke when an event of this type is published.
          * The handler will receive a const reference to the event.
@@ -50,7 +50,7 @@ namespace chisel {
         }
 
         /**
-         * @brief Publish an event to all subscribers of its type.
+         * @brief Copies the subscriber list under lock and invokes each handler synchronously with event.
          * @tparam Event The event struct type.
          * @param event The event instance to publish.
          */
@@ -70,11 +70,11 @@ namespace chisel {
         }
 
     private:
-        ///< Type alias for the internal type-erased callback.
+        /// Type alias for the internal type-erased callback.
         using Callback = std::function<void(const void*)>;
-        ///< Map of event type_index to a vector of callbacks.
+        /// Map of event type_index to a vector of callbacks.
         std::unordered_map<std::type_index, std::vector<Callback>> subscribers_;
-        ///< Protects subscriber map during read/write.
+        /// Protects subscriber map during read/write.
         std::mutex mtx_;
     };
 

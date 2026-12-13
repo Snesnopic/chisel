@@ -4,7 +4,7 @@
 
 /**
  * @file pnm_processor.hpp
- * @brief Defines the IProcessor implementation for PNM (PPM/PGM) image files.
+ * @brief Declares PnmProcessor for Netpbm (PBM/PGM/PPM/PNM) image files.
  */
 
 #ifndef CHISEL_PNM_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for PNM files (PPM, PGM, PNM).
-     *
-     * @details This processor optimizes PNM files by ensuring they are stored
-     * in the binary ("raw") format (P5 for grayscale, P6 for RGB), which is
-     * significantly smaller than the ASCII format (P2/P3).
-     * Reading is handled by stb_image, writing by a custom internal implementation.
+     * @brief Converts PNM/PBM/PGM/PPM (P1-P6) images to binary P5 grayscale or P6 RGB (maxval 255).
+     * @details Decodes P5/P6 via stb_image and P1-P4 via a built-in parser; drops alpha channels.
+     * @see https://github.com/Snesnopic/chisel/wiki/PnmProcessor
      */
     class PnmProcessor final : public IProcessor {
     public:
@@ -56,12 +53,7 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a PNM file to its binary representation.
-         *
-         * Reads the image using stb_image. If it's grayscale, writes a P5 (Binary PGM).
-         * If it's color, writes a P6 (Binary PPM). Alpha channels are dropped as standard
-         * PNM doesn't support them.
-         *
+         * @brief Decodes P5/P6 (stb_image) or P1-P4 (built-in parser) and writes binary P5 or P6 at maxval 255.
          * @param input Path to the source PNM file.
          * @param output Path to write the optimized PNM file.
          * @param options Processing options.
@@ -71,6 +63,7 @@ namespace chisel {
 
         // --- integrity check ---
 
+        /// @brief Decodes both files via stb_image or P1-P4 parser and compares dimensions, channels, and pixels.
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file log_sink.hpp
- * @brief Defines the abstract interface for log destinations.
+ * @brief Defines LogLevel and the ILogSink interface for log output backends.
  *
  * This file contains the ILogSink interface and the LogLevel enumeration,
  * which decouple the Logger from the actual log output mechanism
@@ -19,7 +19,7 @@
 namespace chisel {
 
 /**
- * @brief Severity levels for log messages.
+ * @brief Ordered severity levels for filtering and tagging library log messages.
  *
  * These levels indicate the importance and type of a log entry.
  * They can be used by sinks to filter or format output accordingly.
@@ -34,7 +34,7 @@ enum class LogLevel {
 };
 
 /**
- * @brief Abstract sink interface for logging.
+ * @brief Abstract destination interface that receives log messages from Logger.
  *
  * Implementations of ILogSink define how log messages are delivered
  * (e.g. console, file, syslog). The Logger class delegates to the
@@ -44,7 +44,7 @@ struct ILogSink {
     virtual ~ILogSink() = default;
 
     /**
-     * @brief Log a message.
+     * @brief Receives a log entry from Logger while Logger's internal mutex is held.
      *
      * This is the core function called by the Logger facade.
      * Implementations must handle thread-safety if required.

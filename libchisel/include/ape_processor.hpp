@@ -4,7 +4,7 @@
 
 /**
  * @file ape_processor.hpp
- * @brief Defines the IProcessor implementation for Monkey's Audio (APE).
+ * @brief Processor for Monkey's Audio (.ape) files.
  */
 
 #ifndef CHISEL_APE_PROCESSOR_HPP
@@ -18,10 +18,8 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for Monkey's Audio (APE) files using MACLib.
-     *
-     * Performs a full decode and re-encode cycle to the highest
-     * compression level ("insane"). Also attempts to preserve APEv2 tags.
+     * @brief Recompresses Monkey's Audio files with MACLib at insane level and extracts cover art.
+     * @see https://github.com/Snesnopic/chisel/wiki/ApeProcessor
      */
     class ApeProcessor final : public IProcessor {
     public:
@@ -48,7 +46,7 @@ namespace chisel {
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
 
         /**
-         * @brief This processor extracts cover art using AudioMetadataUtil.
+         * @brief Reports that cover art extraction via AudioMetadataUtil is supported.
          * @return true
          */
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
@@ -56,43 +54,38 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses an APE file using MACLib.
-         *
-         * Performs a full decode and re-encode cycle using the
-         * "insane" compression level (APE_COMPRESSION_LEVEL_INSANE).
-         *
+         * @brief Decodes and re-encodes APE audio at APE_COMPRESSION_LEVEL_INSANE, preserving APEv2 and ID3v2 tags.
          * @param input Path to the source APE file.
-         * @param output Path to write the optimized APE file.
-         * @param options Processing options.
-         * @throws std::runtime_error if the MACLib encoder or decoder fails.
+         * @param output Path to write the recompressed APE file.
+         * @param options Processing options (preserve_metadata controls APEv2 and ID3v2 tag copying).
+         * @throws std::runtime_error if MACLib decoding or encoding fails.
          */
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
-         * @brief Extracts embedded cover art from the APE file.
+         * @brief Extracts embedded cover art from an APE file via AudioMetadataUtil.
          * @param input_path Path to the APE file.
-         * @return ExtractedContent struct with cover art files, or nullopt.
+         * @return ExtractedContent with cover art files, or std::nullopt if none found.
          */
         std::optional<ExtractedContent> prepare_extraction(
             const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Re-inserts optimized cover art into the APE file.
+         * @brief Reinserts extracted cover art into a copy of the APE file via AudioMetadataUtil.
          * @param content Content descriptor from prepare_extraction.
-         * @param options Processing options (e.g. metadata preservation).
-         * @return Path to the finalized APE file.
+         * @param options Unused.
+         * @return Path to the finalized APE file, or an empty path on failure.
          */
         std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
         // --- integrity check ---
 
         /**
-         * @brief Compares two APE files by decoding them to raw PCM and comparing.
-         *
+         * @brief Decodes both APE files with MACLib CRC checks and compares audio parameters and 16/24/32-bit PCM.
          * @param a First APE file.
          * @param b Second APE file.
-         * @return true if the decoded PCM data and audio parameters are identical.
+         * @return true if sample rate, channels, bit depth, and decoded PCM samples match.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };

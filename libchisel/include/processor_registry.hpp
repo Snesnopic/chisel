@@ -4,7 +4,7 @@
 
 /**
  * @file processor_registry.hpp
- * @brief Defines the registry for discovering and managing IProcessor instances.
+ * @brief Registry that owns built-in IProcessor instances and resolves them by MIME or extension.
  */
 
 #ifndef CHISEL_PROCESSOR_REGISTRY_HPP
@@ -18,7 +18,7 @@
 namespace chisel {
 
 /**
- * @brief Registry of all available processors in chisel.
+ * @brief Owns all registered IProcessor instances and resolves processors by MIME type or extension.
  *
  * @details The ProcessorRegistry owns and manages the lifetime of all concrete
  * IProcessor implementations. It provides lookup facilities to find
@@ -30,16 +30,16 @@ namespace chisel {
 class ProcessorRegistry {
 public:
     /**
-     * @brief Construct and register all built-in processors.
+     * @brief Instantiates and registers all 57 built-in processors in fixed pipeline order.
      *
-     * The constructor instantiates all known IProcessor implementations
+     * The constructor instantiates all built-in IProcessor implementations
      * (e.g. PngProcessor, JpegProcessor, FlacoutProcessor) and stores
      * them internally.
      */
     ProcessorRegistry();
 
     /**
-     * @brief Find all processors that support a given MIME type.
+     * @brief Returns all registered processors matching a MIME type exactly, in registration order.
      * @param mime MIME type string (e.g. "image/png").
      * @return A vector of non-owning pointers to processors that can
      * handle this MIME type.
@@ -47,14 +47,14 @@ public:
     [[nodiscard]] std::vector<IProcessor*> find_by_mime(const std::string& mime) const;
 
     /**
-     * @brief Checks whether the given MIME type is supported by at least one Processor.
+     * @brief Reports whether at least one registered processor accepts the exact MIME type string.
      * @param mime MIME type to check
      * @return true if this MIME type is supported by at least one Processor, false otherwise
      */
     [[nodiscard]] bool supports_mime(const std::string& mime) const;
 
     /**
-     * @brief Find all processors that support a given file extension.
+     * @brief Returns all registered processors matching a leading-dot extension case-insensitively.
      *
      * Comparison is case-insensitive.
      *
@@ -72,13 +72,13 @@ public:
     [[nodiscard]] FileCategory category(std::string_view extension) const;
 
     /**
-     * @brief Access all registered processors.
+     * @brief Returns a read-only view of all registered processor instances in registration order.
      * @return Constant reference to the internal vector of unique_ptr<IProcessor>.
      */
     [[nodiscard]] const std::vector<std::unique_ptr<IProcessor>>& all() const { return processors_; }
 
 private:
-    ///< Owned instances of all registered processors.
+    /// Owned instances of all registered processors.
     std::vector<std::unique_ptr<IProcessor>> processors_;
 };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file audio_metadata_util.hpp
- * @brief Utility definitions for AUDIO_METADATA_UTIL.
+ * @brief Cover art extraction/reinsertion, foreign ID3v2 preservation, and Ogg/MPEG tag utilities.
  */
 
 #ifndef CHISEL_AUDIO_METADATA_UTIL_HPP
@@ -25,7 +25,7 @@
 namespace chisel {
 
 /**
- * @brief Neutral, format-agnostic cover art metadata.
+ * @brief Format-agnostic cover art or Matroska attachment record passed across extraction and rebuild.
  *
  * This struct is the single source of truth across the pipeline:
  * - Extractors populate it from container-specific tags/blocks.
@@ -62,7 +62,7 @@ struct AudioCoverInfo {
 };
 
 /**
- * @brief Aggregated state for all covers from a single audio file.
+ * @brief Ordered list of AudioCoverInfo records extracted from one audio or Matroska file.
  *
  * Preserve order to guarantee identical reconstruction when required.
  */
@@ -71,12 +71,12 @@ struct AudioExtractionState {
 };
 
 /**
- * @brief Minimal utility for extracting and reinserting cover art from audio files.
+ * @brief TagLib and libFLAC helpers for cover art, Matroska attachments, and audio metadata blocks.
  *
  * Responsibilities:
  * - Extract: Read all embedded images from an audio container at input_path,
  * write them to temp_dir, and return normalized metadata in AudioExtractionState.
- * - Rebuild: Remove existing pictures and reinsert covers from state,
+ * - Rebuild: Replace or update covers from state,
  * computing technical fields (width/height/depth/colors) on the fly when required.
  *
  * Supported containers are decided by implementation (TagLib-based detection + format-specific code).
@@ -85,7 +85,7 @@ struct AudioExtractionState {
 class AudioMetadataUtil {
 public:
     /**
-     * @brief Extract all cover art from an audio file into a temporary directory.
+     * @brief Extracts covers (or Matroska attachments) via TagLib into temp_dir, named by detected MIME.
      * @param input_path Path to the audio container file.
      * @param temp_dir Directory where extracted images will be written.
      * @return AudioExtractionState holding normalized metadata for all covers.
@@ -94,10 +94,10 @@ public:
                                               const std::filesystem::path& temp_dir);
 
     /**
-     * @brief Reinsert (replace) cover art in an audio file from a previously extracted state.
+     * @brief Reinserts covers in place using libFLAC, raw Ogg/RIFF/AIFF edits, or TagLib by container.
      *
      * Implementations should:
-     * - Remove existing covers.
+     * - Replace or update existing covers (preserving FLAC/Ogg comment order and WAV/AIFF chunk order).
      * - Read final bytes from temp_file_path for each cover.
      * - Compute width/height/depth/colors from the final image when required (e.g., FLAC/OGG).
      * - Map picture_type and description back to container-specific fields.
@@ -111,7 +111,7 @@ public:
                               const AudioExtractionState& state);
 
     /**
-     * @brief Returns the ID3v2 tags a FLAC, APE, WavPack or Musepack file carries in front of its own header.
+     * @brief Reads leading ID3v2 tags (plus zero padding) preceding a FLAC, APE, WavPack, or MPC header.
      *
      * Those formats don't define them: their decoders skip them, but encoders don't write them back and TagLib may
      * rewrite or drop them, so they are kept aside and put back as they are.
@@ -122,7 +122,7 @@ public:
     static std::vector<uint8_t> foreignId3v2Tags(const std::filesystem::path& file);
 
     /**
-     * @brief Removes the text metadata of an Ogg Opus or MPEG audio file, keeping its pictures.
+     * @brief Strips text tags from Ogg Opus (fields) or MPEG (ID3v1, APE, non-APIC ID3v2) via TagLib.
      *
      * Opus keeps its vendor string and the pictures of its comment header; MPEG loses its ID3v1 and APE tags and
      * every ID3v2 frame but the pictures, the tag keeping its version. The audio stays as it is.
@@ -132,14 +132,14 @@ public:
     static bool removeTextTags(const std::filesystem::path& file);
 
     /**
-     * @brief Returns the metadata blocks of an Ogg FLAC stream as stored, except STREAMINFO.
+     * @brief Reads raw Ogg FLAC header metadata packets (4-byte header included) except STREAMINFO.
      * @param file Ogg FLAC file, with the current or the pre-1.1.1 mapping.
      * @return Each block with its 4-byte header, in stream order, or std::nullopt if the stream can't be read.
      */
     static std::optional<std::vector<std::vector<uint8_t>>> oggFlacMetadata(const std::filesystem::path& file);
 
     /**
-     * @brief Puts @p blocks in place of the metadata blocks an encoder wrote after STREAMINFO in an Ogg FLAC stream.
+     * @brief Replaces encoder-written VORBIS_COMMENT and APPLICATION packets in an Ogg FLAC stream.
      *
      * The encoder must have written its VORBIS_COMMENT block and then an APPLICATION placeholder for each other
      * block: when @p blocks has no VORBIS_COMMENT, the encoder's stays. Each block keeps the last-block flag of the
@@ -151,7 +151,7 @@ public:
     static bool putOggFlacMetadata(const std::filesystem::path& file, const std::vector<std::vector<uint8_t>>& blocks);
 
     /**
-     * @brief Writes @p dst as @p head followed by the content of @p src from byte @p skip on.
+     * @brief Rewrites @p dst atomically via a temp file as @p head plus @p src bytes starting at @p skip.
      * @param src Source file; it may be @p dst itself.
      * @param dst Destination file.
      * @param head Bytes to put in front, possibly none.
@@ -161,8 +161,7 @@ public:
                               std::span<const uint8_t> head, std::size_t skip);
 
     /**
-     * @brief Shared prepare_extraction() for audio processors that only expose cover
-     * art as extractable content (identical across wav/aiff/mpc/tta/dsf/dsdiff/asf/mp4/ogg/flac/ape).
+     * @brief Shared prepare_extraction() that extracts cover art via extractCovers() into a temp dir.
      * @param input_path Path to the source audio file.
      * @param temp_dir_prefix Format-specific prefix for the temp dir (e.g. "wav-processor").
      * @param tag Logger tag for the calling processor.
@@ -174,7 +173,7 @@ public:
         std::string_view tag);
 
     /**
-     * @brief Shared finalize_extraction() counterpart to prepareCoverExtraction().
+     * @brief Copies original to a temp file, reinserts covers, and restores any leading foreign ID3v2.
      * @param content The ExtractedContent produced by prepareCoverExtraction().
      * @param tag Logger tag for the calling processor.
      * @return Path to the finalized file, or an empty path on failure.
@@ -184,8 +183,7 @@ public:
         std::string_view tag);
 
     /**
-     * @brief Shared recompress() for processors that don't yet implement real
-     * recompression and just copy the input through unchanged.
+     * @brief Copies @p input unchanged to @p output for copy-only or no-op recompress() fallback paths.
      * @param input Source file path.
      * @param output Destination file path.
      * @param tag Logger tag for the calling processor.

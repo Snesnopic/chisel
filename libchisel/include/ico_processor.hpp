@@ -4,7 +4,7 @@
 
 /**
  * @file ico_processor.hpp
- * @brief Processor for ICO files.
+ * @brief Container processor for Windows ICO and CUR icon files.
  */
 
 #ifndef CHISEL_ICO_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Ico files.
+     * @brief Extracts the PNG entries of ICO/CUR files and rebuilds the icon directory after optimization; DIB entries stay as they are.
+     * @see https://github.com/Snesnopic/chisel/wiki/IcoProcessor
      */
     class IcoProcessor final : public ContainerProcessor {
     public:
@@ -46,8 +47,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Extracts the PNG entries of an ICO/CUR and keeps every DIB entry's bytes for the rebuild.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Rebuilds the ICO/CUR directory with the optimized PNG entries and the original DIB entries.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

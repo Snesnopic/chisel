@@ -4,7 +4,7 @@
 
 /**
  * @file jpeg_processor.hpp
- * @brief Defines the IProcessor implementation for JPEG files.
+ * @brief Lossless JPEG recompressor using mozjpeg and jpegultrascan.
  */
 
 #ifndef CHISEL_JPEG_PROCESSOR_HPP
@@ -18,11 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for JPEG files using mozjpeg.
-     *
-     * @details This processor provides lossless recompression by optimizing
-     * Huffman tables, similar to `jpegtran`. It does not perform
-     * a full decode and re-encode cycle.
+     * @brief Losslessly recompresses JPEG coefficients with mozjpeg and jpegultrascan, preserving MPF/XMP links.
+     * @details Compares baseline, mozjpeg progressive, and jpegultrascan scans; handles gain maps and motion photos.
+     * @see https://github.com/Snesnopic/chisel/wiki/JpegProcessor
      */
     class JpegProcessor final : public IProcessor {
     public:
@@ -52,15 +50,11 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Losslessly recompresses a JPEG file using mozjpeg.
-         *
-         * Uses `jpegtran` logic to perform a lossless transformation,
-         * optimizing Huffman tables and copying critical parameters.
-         *
+         * @brief Losslessly transcodes primary and MPF secondary JPEGs, picking the smallest allowed scan layout.
          * @param input Path to the source JPEG file.
          * @param output Path to write the optimized JPEG file.
-         * @param options Processing options.
-         * @throws std::runtime_error if libjpeg encounters a fatal error.
+         * @param options Processing options (preserve_metadata, jpeg_progressive).
+         * @throws std::runtime_error if file I/O or libjpeg encounters a fatal error.
          * @note This operation is lossless regarding image data.
          */
         void recompress(const std::filesystem::path& input,
@@ -69,19 +63,15 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two JPEG files pixel by pixel.
-         *
-         * Decodes both images into a raw pixel buffer (RGB or Grayscale)
-         * using libjpeg and compares the buffers and dimensions.
-         *
+         * @brief Decodes primary and MPF images via libjpeg and checks pixels, gaps, trailing data, and XMP media.
          * @param a Path to the first JPEG file.
          * @param b Path to the second JPEG file.
-         * @return true if pixel data and dimensions match, false otherwise.
+         * @return true if pixel data, MPF images, and trailing/XMP-linked media match.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 
         /**
-         * @brief True when the image carries a C2PA manifest (Content Credentials).
+         * @brief Returns true when the JPEG header carries a C2PA manifest (JUMBF in APP11).
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
     };

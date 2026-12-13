@@ -4,7 +4,7 @@
 
 /**
  * @file pcx_processor.hpp
- * @brief Defines the IProcessor implementation for PCX and DCX image files.
+ * @brief Declares PcxProcessor for PCX, PCC, and multi-page DCX image files.
  */
 
 #ifndef CHISEL_PCX_PROCESSOR_HPP
@@ -18,10 +18,9 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for PCX and DCX files.
- *
- * @details Performs lossless re-compression of PCX using a native RLE encoder.
- * Supports DCX multi-page containers by optimizing each internal PCX page.
+ * @brief Decodes PCX/PCC and multi-page DCX images and re-encodes scanlines with canonical 63-byte RLE.
+ * @details Preserves 256-color VGA palettes; zeroes header filler and sets DPI to 72 when !preserve_metadata.
+ * @see https://github.com/Snesnopic/chisel/wiki/PcxProcessor
  */
 class PcxProcessor final : public IProcessor {
 public:
@@ -51,11 +50,13 @@ public:
     [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
     // --- operations ---
+    /// @brief Re-encodes single PCX or multi-page DCX (up to 1024 pages) scanlines with canonical 63-byte RLE.
     void recompress(const std::filesystem::path& input,
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
 
     // --- integrity check ---
 
+    /// @brief Decodes all PCX/DCX pages and compares their interleaved pixel buffers and 256-color palettes.
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
 };

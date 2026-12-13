@@ -4,7 +4,7 @@
 
 /**
  * @file processor_executor.hpp
- * @brief Defines the main orchestrator for file processing.
+ * @brief Defines ProcessorExecutor, which runs the three-phase processing pipeline.
  *
  * This file contains the ProcessorExecutor class, which manages
  * the entire lifecycle of file analysis, recompression, and
@@ -32,7 +32,7 @@
 
 namespace chisel {
 /**
- * @brief Orchestrates the analysis, processing, and finalization of files.
+ * @brief Coordinates parallel analysis, recompression, and container finalization across a ThreadPool.
  *
  * @details ProcessorExecutor coordinates the three main phases of chisel:
  * - Phase 1: Analysis of input files and of the containers found in them, on the ThreadPool.
@@ -48,7 +48,7 @@ namespace chisel {
 class ProcessorExecutor {
 public:
     /**
-     * @brief Construct a ProcessorExecutor.
+     * @brief Constructs an executor bound to a registry, options, output target, event bus, and thread pool.
      *
      * @param registry Reference to a ProcessorRegistry with available processors.
      * @param options Processing options, such as metadata preservation, checksum verification and specific Processor settings.
@@ -65,7 +65,7 @@ public:
                                unsigned threads = std::thread::hardware_concurrency());
 
     /**
-     * @brief Entry point: process a list of input files.
+     * @brief Runs analysis, recompression, container finalization, and unchanged-file copying on inputs.
      *
      * This function executes the 3-phase processing pipeline. With an output path, it is the
      * output file when the only root is a file (unless it names a directory); otherwise it is a
@@ -78,7 +78,7 @@ public:
                  const std::vector<std::filesystem::path>& roots = {});
 
     /**
-     * @brief Moves an optimized temp file to its destination (in place, or into the output directory).
+     * @brief Moves a temp output to its final path, preserving metadata, ACLs, and hard-link/symlink targets.
      * @param nested True for files extracted from a container: they are always replaced in place,
      *               since Phase 3 rebuilds their container from them.
      * @return The destination and whether the user-visible file was replaced, or std::nullopt on failure.
@@ -87,7 +87,7 @@ public:
         const std::filesystem::path &original_file, const std::filesystem::path &temp_file, bool nested);
 
     /**
-     * @brief Checks if a stop has been requested.
+     * @brief Reports whether cooperative cancellation has been requested via request_stop().
      * @return true if the internal stop flag is set, false otherwise.
      * @note This reads the atomic stop flag with relaxed memory order.
      */
@@ -96,7 +96,7 @@ public:
     }
 
     /**
-     * @brief Request the executor and its thread pool to stop.
+     * @brief Sets the stop flag and requests the ThreadPool to discard pending tasks and cancel active ones.
      *
      * This is thread-safe and can be called from signal handlers
      * or other threads to request a graceful shutdown.
@@ -108,7 +108,7 @@ private:
     struct AnalysisRoot;
 
     /**
-     * @brief Maximum container nesting depth (archive-in-archive-in-archive...).
+     * @brief Maximum allowed container recursion depth (256) to prevent stack or temp-space exhaustion.
      *
      * Guards against maliciously crafted or accidental deeply-nested archives
      * exhausting the call stack or disk space (temp dirs accumulate until
@@ -117,7 +117,7 @@ private:
     static constexpr unsigned kMaxNestingDepth = 256;
 
     /**
-     * @brief Phase 1: Analyze a path.
+     * @brief Phase 1: validates a file, extracts container children, or queues it for Phase 2 recompression.
      *
      * If it's a file, it's added to work_list_.
      * If it's a container, its contents are extracted, the container is added to containers_,
@@ -133,13 +133,12 @@ private:
     void analyze_path(const std::filesystem::path& path, const std::optional<std::filesystem::path>& parent,
                       unsigned depth, bool keep_pixel_format, ContainerNode* parent_node, AnalysisRoot& root);
 
-    /// @brief Queues a path's analysis, publishing InputAnalyzeCompleteEvent after the last one of its input.
+    /// @brief Enqueues analyze_path() and emits InputAnalyzeCompleteEvent when a root's tree finishes.
     void schedule_analysis(const std::filesystem::path& path, const std::optional<std::filesystem::path>& parent,
                            unsigned depth, bool keep_pixel_format, ContainerNode* parent_node, AnalysisRoot& root);
 
     /**
-     * @brief Phases 2 and 3: recompress all files in work_list_ and rebuild every container in
-     * containers_ on the ThreadPool, waiting for both.
+     * @brief Runs Phase 2 recompression and overlapping Phase 3 container finalization until idle.
      *
      * Files are recompressed through their processors in registration order, the files that the most
      * rebuilding work waits on first. A container is rebuilt as soon as it has nothing left to wait
@@ -148,61 +147,60 @@ private:
     void process_work_list();
 
     /**
-     * @brief Queues a container's finalization, which releases its parent once done.
+     * @brief Enqueues finalize_container() for a ready container and releases its parent on completion.
      * @param front Whether it goes ahead of the tasks already waiting.
      */
     void schedule_finalize(ContainerNode& node, bool front = true);
 
-    /// @brief Marks one thing a container waits for as done, queuing its finalization if it was the last.
+    /// @brief Decrements a container's pending count and enqueues finalization when it reaches zero.
     void release(ContainerNode* node);
 
-    /// @brief Rebuilds one container from its processed contents and puts it in place.
+    /// @brief Rebuilds a container, checks size and re-extraction integrity, and moves the result into place.
     void finalize_container(ContainerNode& node);
 
-    /// @brief A file's size and modification time, to tell whether something else changed it.
+    /// @brief Snapshot of a file's byte size and last modification time for change detection.
     struct FileStamp {
         std::uintmax_t size = 0;
         std::filesystem::file_time_type mtime{};
         bool operator==(const FileStamp&) const = default;
     };
 
-    /// @brief The size and modification time of a file, if it can be read.
+    /// @brief Reads a file's size and last-write timestamp, returning std::nullopt on error.
     static std::optional<FileStamp> stamp_of(const std::filesystem::path& file);
 
-    /// @brief Whether an input that would be replaced in place is no longer as analysis found it.
+    /// @brief Checks whether an in-place input's size or mtime changed since Phase 1 analysis.
     [[nodiscard]] bool changed_since_analysis(const std::filesystem::path& file) const;
 
-    /// @brief Publishes a skip for every file Phase 2 never took up (a stop dropped it), once the pool is idle.
+    /// @brief Emits FileProcessSkippedEvent (Interrupted) for work items Phase 2 never started.
     void report_unprocessed_files();
 
-    /// @brief Publishes the skip of a container that something else changed during the run.
+    /// @brief Logs and emits ContainerFinalizeSkippedEvent (ChangedDuringRun) for a modified container.
     void report_changed(const ContainerNode& node);
 
-    /// @brief Publishes a skip for every container Phase 3 didn't rebuild, once the pool is idle.
+    /// @brief Emits ContainerFinalizeSkippedEvent (Interrupted) for containers Phase 3 did not finalize.
     void report_unfinished_containers();
 
-    /// @brief Directory for a file's Phase 2 temp outputs, on the same mount point as their destination.
+    /// @brief Chooses the temporary output directory for a Phase 2 job (same mount or system temp on macOS).
     [[nodiscard]] std::filesystem::path temp_dir_for(const std::filesystem::path& file, bool nested) const;
 
-    /// @brief Where a top-level input's result goes under the output path.
+    /// @brief Resolves a top-level input's destination path under output_dir_ relative to output_base_.
     [[nodiscard]] std::filesystem::path destination_for(const std::filesystem::path& input) const;
 
     /**
-     * @brief Keeps a container's Phase 2 result next to its temp file, under a name ending in the
-     * container's own, for Phase 3 to rebuild on.
+     * @brief Renames a container's Phase 2 temp output into a kept file for Phase 3 to rebuild upon.
      * @return The kept file, or std::nullopt on failure.
      */
     std::optional<std::filesystem::path> keep_for_finalize(const std::filesystem::path& file,
                                                            const std::filesystem::path& temp_file);
-    /// @brief Removes a container's kept Phase 2 result, once Phase 3 no longer needs it.
+    /// @brief Deletes and forgets a container's kept Phase 2 file once Phase 3 no longer needs it.
     void drop_kept(const std::filesystem::path& file);
 
-    /// @brief Copies the inputs that weren't written to the output path, unchanged.
+    /// @brief Copies non-junk inputs not already written under output_dir_ when copy_unchanged is true.
     void copy_unchanged_inputs(const std::vector<std::filesystem::path>& inputs) const;
 
     ThreadPool pool_;                            ///< Thread pool for all three phases
     ProcessingOptions m_options;
-    /// @brief A container extracted in Phase 1, rebuilt in Phase 3 once everything inside it is done.
+    /// @brief Tracks an extracted container, its pending child/self count, and rebuild priority.
     struct ContainerNode {
         ExtractedContent content;
         bool nested = false;                 ///< True if the container was itself extracted from another container
@@ -212,12 +210,13 @@ private:
         bool finalized = false;              ///< Set once Phase 3 has taken it up
     };
     std::deque<ContainerNode> containers_; ///< (Phase 1->3) Containers to be re-assembled; a deque keeps nodes in place
-    /// @brief A top-level input whose analysis, or that of something found inside it, is still queued or running.
+    /// @brief Tracks a top-level input path and its remaining in-flight Phase 1 analysis tasks.
     struct AnalysisRoot {
         std::filesystem::path path;
         std::atomic<std::size_t> outstanding{0}; ///< Analyses of this input not finished yet
     };
     std::mutex analysis_mutex_; ///< Guards containers_ and work_list_ while Phase 1 runs on the ThreadPool
+    /// @brief Describes a single Phase 2 recompression task and its scheduling priority.
     struct WorkItem {
         std::filesystem::path path;                            ///< Path to the file to be processed
         std::optional<std::filesystem::path> parent_container; ///< Path of the container this file was extracted from, if any
@@ -231,8 +230,7 @@ private:
     std::unordered_map<std::string, FileStamp> input_stamps_; ///< (Phase 1->3) Inputs to replace in place, as analysis found them; guarded by analysis_mutex_ in Phase 1
 
     /**
-     * @brief (Phase 2->3) Actual on-disk location of each successfully recompressed
-     * file, keyed by its pre-recompression path.
+     * @brief Maps pre-recompression paths to their Phase 2 output (or kept) locations for Phase 3.
      *
      * For "mixed" processors (can_recompress() && can_extract_contents(), e.g.
      * FlacoutProcessor, ApeProcessor, OggProcessor, MkvProcessor, XmlProcessor),

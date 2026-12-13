@@ -4,7 +4,7 @@
 
 /**
  * @file json_processor.hpp
- * @brief defines the IProcessor implementation for JSON files.
+ * @brief JSON minifier processor using yyjson.
  */
 
 #ifndef CHISEL_JSON_PROCESSOR_HPP
@@ -18,9 +18,9 @@
 namespace chisel {
 
 /**
- * @brief implements IProcessor for JSON files using yyjson.
- *
- * @details parses JSON documents to perform minification (recompression).
+ * @brief Minifies strict JSON files with yyjson while keeping numeric literals verbatim.
+ * @details Non-strict inputs (such as JSON with comments) are left unchanged.
+ * @see https://github.com/Snesnopic/chisel/wiki/JsonProcessor
  */
 class JsonProcessor : public IProcessor {
 public:
@@ -55,11 +55,13 @@ public:
 
     // --- operations ---
 
+    /// @brief Minifies strict JSON via yyjson (YYJSON_READ_NUMBER_AS_RAW), leaving non-strict files unchanged.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path, const ProcessingOptions &options) override;
 
     // --- integrity check ---
 
+    /// @brief Compares raw bytes first, else parses both with yyjson (raw numbers) and compares minified output.
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
 };

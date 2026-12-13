@@ -4,7 +4,7 @@
 
 /**
  * @file gif_animation_compare.hpp
- * @brief Compares two GIFs by their played timeline instead of their raw frame arrays.
+ * @brief Streaming timeline-based GIF animation equivalence comparator using stb_image internals.
  */
 
 #ifndef CHISEL_GIF_ANIMATION_COMPARE_HPP
@@ -16,8 +16,7 @@
 namespace chisel {
 
 /**
- * @brief Result of gif_animations_equal(): whether the two animations play
- * back identically, and (when they don't) why.
+ * @brief Result of gif_animations_equal() indicating equality and the mismatch or error reason.
  */
 struct GifCompareResult {
     bool equal = false;
@@ -25,8 +24,7 @@ struct GifCompareResult {
 };
 
 /**
- * @brief Compares two GIFs by the sequence of distinct canvases they render
- * and how long each is shown, not by their raw stb_image frame arrays.
+ * @brief Streams both GIFs via stbi__gif_load_next and compares merged RGBA canvases, delays, and size.
  *
  * @details A recompressor is allowed to merge consecutive frames that render
  * the same canvas into one, summing their delays -- that's legitimate L2

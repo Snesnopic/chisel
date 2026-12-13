@@ -4,7 +4,7 @@
 
 /**
  * @file swf_processor.hpp
- * @brief Processor for SWF files.
+ * @brief Declares SwfProcessor for recompressing Flash SWF files.
  */
 
 #ifndef CHISEL_SWF_PROCESSOR_HPP
@@ -18,7 +18,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Swf files.
+     * @brief Recompresses FWS and CWS Flash files as CWS using Zopfli zlib; skips LZMA (ZWS) files.
+     * @see https://github.com/Snesnopic/chisel/wiki/SwfProcessor
      */
     class SwfProcessor final : public IProcessor {
     public:
@@ -45,9 +46,11 @@ namespace chisel {
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
+        /// @brief Recompresses FWS/CWS payloads into CWS with Zopfli zlib (large-payload threshold 200000 bytes).
         void recompress(const std::filesystem::path& input_path,
                         const std::filesystem::path& output_path, const ProcessingOptions &options) override;
 
+        /// @brief Checks SWF version equality and compares uncompressed FWS/CWS payloads byte for byte.
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };
 

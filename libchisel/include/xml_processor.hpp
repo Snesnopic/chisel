@@ -4,7 +4,7 @@
 
 /**
  * @file xml_processor.hpp
- * @brief defines the IProcessor implementation for XML files.
+ * @brief Declares XmlProcessor for XML minification and embedded data URI extraction.
  */
 
 #ifndef CHISEL_XML_PROCESSOR_HPP
@@ -16,12 +16,13 @@
 namespace chisel {
 
 /**
- * @brief implements IProcessor for XML files.
+ * @brief Minifies ASCII-compatible XML markup and extracts embedded base64 data URI assets.
  *
- * @details minifies by dropping whitespace inside tags and around the root element,
+ * @details Minifies by dropping whitespace inside tags and around the root element,
  * leaving text, attribute values, comments, CDATA and the DOCTYPE byte-identical,
- * and recompresses base64 images embedded in attributes as data URIs.
+ * and extracts base64 images and fonts embedded as data URIs.
  * Documents whose encoding isn't ASCII-compatible (e.g. UTF-16) are left untouched.
+ * @see https://github.com/Snesnopic/chisel/wiki/XmlProcessor
  */
 class XmlProcessor : public IProcessor {
 public:
@@ -81,7 +82,7 @@ public:
     // --- operations ---
 
     /**
-     * @brief writes the minified XML, or a copy of the input if it can't be minified safely.
+     * @brief Minifies ASCII-compatible well-formed XML tags/prolog whitespace, or copies the input unchanged.
      * @param input_path path to the original XML file.
      * @param output_path path where the minified XML should be written.
      * @param options Processing options.
@@ -90,15 +91,15 @@ public:
                     const std::filesystem::path& output_path, const ProcessingOptions &options) override;
 
     /**
-     * @brief extracts base64 encoded assets (e.g. data:image/png;base64,...) into temporary files.
+     * @brief Extracts distinct base64 image and font data URIs into temporary files via extract_data_uris().
      * @param input_path path to the XML file.
-     * @return ExtractedContent containing paths to extracted binary assets, or std::nullopt.
+     * @return ExtractedContent containing paths to extracted binary assets (empty list if none found).
      */
     std::optional<ExtractedContent> prepare_extraction(
         const std::filesystem::path& input_path) override;
 
     /**
-     * @brief puts the assets that got smaller back into their data URIs.
+     * @brief Reinserts any data URI payloads that shrank into the XML text via reinsert_data_uris().
      * @param content the ExtractedContent struct with processor state and file paths.
      * @param options Processing options (e.g. metadata preservation).
      * @return path to the rebuilt XML file, or an empty path if no asset changed.
@@ -108,7 +109,7 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief checks that two XML files have the same nodes, text and attribute values, compared verbatim.
+     * @brief Checks byte equality or compares pugixml trees verbatim (nodes, depths, names, values, attributes).
      * @param a first XML file.
      * @param b second XML file.
      * @return true if the documents are equivalent.
@@ -117,7 +118,7 @@ public:
                                  const std::filesystem::path& b) const override;
 
     /**
-     * @brief True when the document carries an XML signature or a C2PA manifest (SVG).
+     * @brief Returns true when the XML contains an xmldsig or C2PA manifest namespace URI.
      */
     [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 };

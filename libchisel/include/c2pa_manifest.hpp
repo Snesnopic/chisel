@@ -4,7 +4,7 @@
 
 /**
  * @file c2pa_manifest.hpp
- * @brief Detection of C2PA manifests embedded where each container format keeps them.
+ * @brief Format-specific C2PA manifest detectors for BMFF, RIFF, TIFF, JXL, ID3v2, and GIF.
  */
 
 #ifndef CHISEL_C2PA_MANIFEST_HPP
@@ -15,32 +15,32 @@
 namespace chisel::c2pa {
 
 /**
- * @brief Checks an ISO BMFF file (MP4, MOV, M4A, HEIF...) for a top-level C2PA uuid box.
+ * @brief Scans top-level ISO BMFF boxes for a uuid box matching the C2PA JUMBF UUID.
  */
 bool bmff_has_manifest(const std::filesystem::path& path);
 
 /**
- * @brief Checks a RIFF file (WAV, AVI, WebP) for a top-level C2PA chunk.
+ * @brief Walks top-level chunks of a RIFF container (WAV, AVI, WebP) for a "C2PA" chunk.
  */
 bool riff_has_manifest(const std::filesystem::path& path);
 
 /**
- * @brief Checks a TIFF or BigTIFF file for the C2PA tag (52545) in any IFD of its main chain.
+ * @brief Walks the main IFD chain of a classic TIFF or BigTIFF file for C2PA tag 52545.
  */
 bool tiff_has_manifest(const std::filesystem::path& path);
 
 /**
- * @brief Checks a JPEG XL container for a JUMBF box holding a C2PA manifest store.
+ * @brief Scans a JXL container for a C2PA jumb/jumd box or a brob box wrapping a jumb box.
  */
 bool jxl_has_manifest(const std::filesystem::path& path);
 
 /**
- * @brief Checks the ID3v2 tag at the start of a file (e.g. MP3) for a C2PA GEOB frame.
+ * @brief Scans a leading ID3v2 tag for the C2PA MIME strings (application/c2pa or manifest-store).
  */
 bool id3_has_manifest(const std::filesystem::path& path);
 
 /**
- * @brief Checks a GIF file for the C2PA application extension.
+ * @brief Scans a GIF file for the C2PA application extension header (0x21 0xFF 0x0B "C2PA_GIF").
  */
 bool gif_has_manifest(const std::filesystem::path& path);
 

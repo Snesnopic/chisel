@@ -4,7 +4,7 @@
 
 /**
  * @file flacout_processor.hpp
- * @brief Defines the IProcessor implementation for FLAC audio files using flacoutcpp.
+ * @brief FLAC audio processor using flacoutcpp and AudioMetadataUtil.
  */
 
 #ifndef CHISEL_FLACOUT_PROCESSOR_HPP
@@ -18,16 +18,8 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for FLAC files using flacoutcpp.
- *
- * flacoutcpp searches a much larger part of the LPC/apodization/block-size
- * parameter space than libFLAC's own encoder, at the cost of a from-scratch
- * decode/encode pass. Registered in ProcessorRegistry in place of the old
- * libFLAC-based FlacProcessor, which is no longer instantiated.
- *
- * Cover art extraction/reinsertion uses the same shared AudioMetadataUtil
- * logic every other cover-art-only container uses; FlacProcessor used to
- * handle this and it was left unwired when it was retired.
+ * @brief Recompresses FLAC audio with flacoutcpp and extracts embedded cover art for image optimization.
+ * @see https://github.com/Snesnopic/chisel/wiki/FlacoutProcessor
  */
 class FlacoutProcessor final : public IProcessor {
 public:
@@ -54,13 +46,13 @@ public:
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }
 
     /**
-     * @brief This processor also extracts cover art using AudioMetadataUtil.
+     * @brief Reports that embedded cover art can be extracted via AudioMetadataUtil.
      * @return true
      */
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
     /**
-     * @brief Extracts embedded cover art via AudioMetadataUtil.
+     * @brief Extracts embedded cover art from a FLAC file via AudioMetadataUtil.
      * @param input_path Path to the source file.
      * @return ExtractedContent with cover art files, or std::nullopt.
      */
@@ -68,26 +60,26 @@ public:
         const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Re-inserts optimized cover art via AudioMetadataUtil.
+     * @brief Reinserts optimized cover art into the FLAC file via AudioMetadataUtil.
      * @param content Content descriptor from prepare_extraction.
-     * @param options Processing options.
+     * @param options Processing options (unused).
      * @return Path to the finalized file.
      */
     std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
     /**
-     * @brief Recompresses a FLAC file using flacoutcpp's DP-based optimizer.
+     * @brief Recompresses a FLAC file with flacoutcpp, using exhaustive search if flac_exhaustive is set.
      * @param input Path to the source FLAC file.
      * @param output Path to write the optimized FLAC file.
-     * @param options Processing options.
-     * @throws std::runtime_error if flacoutcpp fails to decode or encode the file.
+     * @param options Processing options (preserve_metadata, flac_exhaustive).
+     * @throws std::runtime_error if flacoutcpp fails on an undamaged input.
      */
     void recompress(const std::filesystem::path &input, const std::filesystem::path &output, const ProcessingOptions &options) override;
 
     // --- integrity check ---
 
     /**
-     * @brief Compares two FLAC files by decoding them to raw PCM and comparing.
+     * @brief Decodes both FLAC files to PCM with libFLAC (stripping leading ID3v2 tags) and compares audio.
      * @param a First FLAC file.
      * @param b Second FLAC file.
      * @return true if the decoded PCM data and audio parameters are identical.

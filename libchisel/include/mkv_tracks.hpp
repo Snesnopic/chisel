@@ -4,7 +4,7 @@
 
 /**
  * @file mkv_tracks.hpp
- * @brief Reads what a Matroska file's tracks hold, frame by frame, without libmatroska.
+ * @brief Independent EBML/Matroska track, frame digest, and SeekHead/Cues index verifier.
  *
  * Kept independent of the libraries that rewrite Matroska files, so that it can tell whether a rewrite
  * kept every frame of every track.
@@ -17,14 +17,14 @@
 
 namespace chisel {
 
+/// @brief Outcome of compare_mkv_tracks(): whether source parsed and the first difference found.
 struct MkvTrackComparison {
     bool source_read = false;  ///< false when the source itself couldn't be read, so nothing was compared
     std::string difference;    ///< empty when every track holds the same frames
 };
 
 /**
- * @brief Compares the tracks of two Matroska files: codec, codec private data, every frame in order,
- * block additions and discard padding.
+ * @brief Compares Matroska tracks by CRC32/Adler32 frame digests, side data, and result SeekHead/Cues.
  */
 MkvTrackComparison compare_mkv_tracks(const std::filesystem::path& source, const std::filesystem::path& result);
 

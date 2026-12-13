@@ -4,7 +4,7 @@
 
 /**
  * @file data_uri_processor.hpp
- * @brief Defines the IProcessor implementation for text files embedding base64 data URIs.
+ * @brief Processor for HTML, CSS, and Markdown files with base64 data URIs.
  */
 
 #ifndef CHISEL_DATA_URI_PROCESSOR_HPP
@@ -16,11 +16,9 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for HTML, CSS and Markdown files embedding base64 data URIs.
- *
- * @details Images and fonts embedded as data URIs are extracted for the executor to optimize,
- * and the payloads that got smaller are re-encoded in place. The rest of the text is left
- * byte-identical: the markup itself is never minified.
+ * @brief Extracts base64 image and font data URIs from HTML, CSS, and Markdown and reinserts smaller ones.
+ * @details Leaves all surrounding markup and unchanged payloads byte-identical without minification.
+ * @see https://github.com/Snesnopic/chisel/wiki/DataUriProcessor
  */
 class DataUriProcessor final : public ContainerProcessor {
 public:
@@ -49,17 +47,17 @@ public:
     // --- operations ---
 
     /**
-     * @brief Extracts each distinct image or font payload to a file.
+     * @brief Extracts each distinct canonical base64 image or font data URI payload to a temp file.
      * @param input_path Path to the text file.
-     * @return The extracted files, possibly none.
+     * @return ExtractedContent with the extracted payload files (possibly empty).
      */
     std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Re-encodes the payloads that got smaller.
-     * @param content The ExtractedContent struct from `prepare_extraction`.
-     * @param options Processing options.
-     * @return Path to the rebuilt file, or an empty path if no payload changed.
+     * @brief Base64-encodes and splices back every extracted payload that shrank below its decoded size.
+     * @param content ExtractedContent from prepare_extraction.
+     * @param options Unused.
+     * @return Path to the rebuilt temporary file, or an empty path if no payload shrank.
      */
     std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
 

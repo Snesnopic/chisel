@@ -4,7 +4,7 @@
 
 /**
  * @file cab_processor.hpp
- * @brief Defines the IProcessor implementation for Microsoft Cabinet (.cab) files.
+ * @brief Processor for Microsoft Cabinet (.cab, .xsn) files.
  */
 
 #ifndef CHISEL_CAB_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for Microsoft Cabinet (.cab) files.
- *
- * @details Recompresses MSZIP (raw Deflate) blocks within MSCF cabinet files
- * using libdeflate at the maximum level. Multi-volume and signed CABs are
- * skipped. Only folders using MSZIP compression (type 0x0001) are touched;
- * other folder types are copied verbatim.
+ * @brief Recompresses MSZIP blocks in MSCF cabinets with libdeflate level 12.
+ * @details Skips multi-volume, signed, or per-folder/data reserved CABs; copies non-MSZIP folders verbatim.
+ * @see https://github.com/Snesnopic/chisel/wiki/CabProcessor
  */
 class CabProcessor final : public IProcessor {
 public:
@@ -57,12 +54,14 @@ public:
 
     // --- operations ---
 
+    /// @brief Recompresses MSZIP CFDATA blocks with libdeflate 12, stripping empty RESERVE headers if smaller.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path,
                     const ProcessingOptions& options) override;
 
     // --- integrity check ---
 
+    /// @brief Compares decompressed MSZIP blocks and verbatim non-MSZIP blocks across all CAB folders.
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
 

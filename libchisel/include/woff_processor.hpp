@@ -4,7 +4,7 @@
 
 /**
  * @file woff_processor.hpp
- * @brief Processor for WOFF files.
+ * @brief Declares WoffProcessor for WOFF 1.0 font recompression.
  */
 
 #ifndef CHISEL_WOFF_PROCESSOR_HPP
@@ -18,7 +18,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Woff files.
+     * @brief Recompresses WOFF 1.0 font tables and XML metadata with zlib level 9 and Zopfli.
+     * @see https://github.com/Snesnopic/chisel/wiki/WoffProcessor
      */
     class WoffProcessor final : public IProcessor {
     public:
@@ -46,9 +47,11 @@ namespace chisel {
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
+        /// @brief Recompresses WOFF tables and metadata with zlib 9 and Zopfli, keeping whichever is smaller.
         void recompress(const std::filesystem::path& input_path,
                         const std::filesystem::path& output_path, const ProcessingOptions &options) override;
 
+        /// @brief Compares inflated WOFF table tags, lengths, and bytes, plus inflated metadata if both have it.
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };
 

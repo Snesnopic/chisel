@@ -4,7 +4,7 @@
 
 /**
  * @file zopflipng_processor.hpp
- * @brief Defines the IProcessor implementation for PNG files using ZopfliPNG.
+ * @brief Declares ZopfliPngProcessor for PNG recompression with ZopfliPNG.
  */
 
 #ifndef CHISEL_ZOPFLIPNG_PROCESSOR_HPP
@@ -18,12 +18,12 @@
 namespace chisel {
 
     /**
-     * @brief Implements an aggressive IProcessor for PNGs using ZopfliPNG.
+     * @brief Recompresses PNG IDAT streams losslessly via ZopfliPNG, preserving ancillary chunks and tail data.
      *
-     * @details This processor uses Google's Zopfli compression algorithm
-     * to re-compress PNG IDAT streams. It is significantly slower
-     * than the default PngProcessor but may achieve better compression.
-     * It is intended to be run in a pipeline (e.g., after PngProcessor).
+     * @details Runs ZopfliPNGOptimize with options.iterations and options.iterations_large
+     * (searching all 8 non-brute-force filter strategies when iterations > 15), carries
+     * ancillary chunks verbatim, and preserves data after IEND.
+     * @see https://github.com/Snesnopic/chisel/wiki/ZopfliPngProcessor
      */
     class ZopfliPngProcessor final : public IProcessor {
     public:
@@ -53,10 +53,11 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Optimizes a PNG file using ZopfliPNG.
+         * @brief Losslessly recompresses a PNG via ZopfliPNGOptimize, keeping ancillary chunks and post-IEND tail.
          *
-         * Uses the `ZopfliPNGOptimize` function to re-compress the file
-         * with a specified number of iterations (e.g., 15).
+         * Uses options.iterations and options.iterations_large, searches all 8 heuristic
+         * filter strategies when iterations > 15, keeps colortype for APNG/color-bound
+         * chunks/keep_pixel_format, and copies damaged or unsupported files unchanged.
          *
          * @param input Path to the source PNG file.
          * @param output Path to write the optimized PNG file.
@@ -69,14 +70,14 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two PNG files pixel by pixel.
+         * @brief Decodes both PNGs to RGBA16 via libpng and compares dimensions, pixels, and post-IEND tail bytes.
          *
-         * Decodes both images into a raw RGBA8 buffer using libpng
-         * and compares the buffers and dimensions.
+         * Decodes both images to big-endian RGBA16 via libpng so 16-bit samples are
+         * compared whole, then compares dimensions, pixels, and bytes after IEND.
          *
          * @param a Path to the first PNG file.
          * @param b Path to the second PNG file.
-         * @return true if pixel data and dimensions match, false otherwise.
+         * @return true if dimensions, pixels, and trailing data match, false otherwise.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };

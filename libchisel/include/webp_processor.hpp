@@ -4,7 +4,7 @@
 
 /**
  * @file webp_processor.hpp
- * @brief Defines the IProcessor implementation for WebP image files.
+ * @brief Declares WebpProcessor for lossless static and animated WebP recompression.
  */
 
 #ifndef CHISEL_WEBP_PROCESSOR_HPP
@@ -18,12 +18,13 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for WebP files using libwebp.
+     * @brief Recompresses lossless static and animated WebP images with libwebp lossless preset 9.
      *
-     * @details This processor performs a decode and re-encode cycle
-     * *only* for lossless WebP files (static or animated), applying
-     * the highest compression settings (`-m 6`, `-q 100` equivalent).
-     * Lossy WebP files, and animated WebPs with any lossy frame, are skipped.
+     * @details Decodes and re-encodes only lossless WebP files (static or animated)
+     * with WebPConfigLosslessPreset(..., 9), carrying ICCP always and EXIF/XMP per
+     * preserve_metadata. Lossy files, animations with any lossy frame, and malformed
+     * containers are copied unchanged.
+     * @see https://github.com/Snesnopic/chisel/wiki/WebpProcessor
      */
     class WebpProcessor final : public IProcessor {
     public:
@@ -53,13 +54,12 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a lossless WebP file using libwebp.
+         * @brief Re-encodes lossless static/animated WebP at preset 9, copying lossy or malformed inputs unchanged.
          *
-         * If the input file is lossy (or an animation with any lossy frame),
-         * it is skipped. Static lossless files are decoded and re-encoded
-         * at the maximum lossless preset (level 9). Animated lossless files
-         * are decoded frame-by-frame via WebPAnimDecoder and re-assembled via
-         * WebPAnimEncoder, which picks minimal per-frame regions/dispose/blend.
+         * Lossy files, animations with any lossy frame, and malformed containers are
+         * copied unchanged. Static lossless files use WebPConfigLosslessPreset level 9;
+         * animated lossless files use WebPAnimEncoder with minimize_size = 1 and
+         * allow_mixed = 0. ICCP is always kept; EXIF and XMP follow preserve_metadata.
          *
          * @param input Path to the source WebP file.
          * @param output Path to write the optimized WebP file.
@@ -72,7 +72,7 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two WebP files pixel by pixel.
+         * @brief Compares decoded RGBA8 pixels for static WebP, or composited frames, timestamps, and loop count.
          *
          * For static images, decodes both into a raw RGBA8 buffer and
          * compares dimensions and pixels. For animations, decodes both
@@ -86,7 +86,7 @@ namespace chisel {
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 
         /**
-         * @brief True when the image carries a C2PA manifest (C2PA chunk).
+         * @brief Returns true when the WebP RIFF container carries a top-level C2PA chunk.
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
     };

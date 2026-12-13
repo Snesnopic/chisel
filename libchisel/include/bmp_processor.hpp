@@ -4,7 +4,7 @@
 
 /**
  * @file bmp_processor.hpp
- * @brief Defines the IProcessor implementation for BMP image files using rupertwh/bmplib.
+ * @brief Processor for BMP and DIB image files using bmplib.
  */
 
 #ifndef CHISEL_BMP_PROCESSOR_HPP
@@ -19,12 +19,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for BMP files using bmplib.
-     *
-     * @details This processor optimizes BMP files by detecting if they utilize
-     * a color palette. If so, it attempts to apply RLE (Run-Length Encoding)
-     * compression (RLE4 or RLE8 via BMP_RLE_AUTO). For standard RGB images,
-     * it rewrites the file ensuring a minimal header structure.
+     * @brief Recompresses BMP/DIB images with bmplib using RLE4/RLE8 and 1-bit Huffman 1D for indexed data.
+     * @details Keeps ICC profiles, optional DPI metadata, and 64-bit layout; writes non-indexed RGB/RGBA uncompressed.
+     * @see https://github.com/Snesnopic/chisel/wiki/BmpProcessor
      */
     class BmpProcessor final : public IProcessor {
     public:
@@ -54,15 +51,10 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a BMP file.
-         *
-         * Opens the file using bmplib. If the image has a palette, it loads
-         * indices and palette, then saves using BMP_RLE_AUTO to find the
-         * best RLE compression. If RGB, it saves standard uncompressed data.
-         *
+         * @brief Re-encodes BMP via bmplib with BMP_RLE_AUTO (plus Huffman 1D for <=2 colors) or uncompressed RGB.
          * @param input Path to the source BMP file.
-         * @param output Path to write the optimized BMP file.
-         * @param options Processing options.
+         * @param output Path to write the recompressed BMP file.
+         * @param options Processing options (preserve_metadata controls DPI resolution preservation).
          * @throws std::runtime_error if reading or writing fails.
          */
         void recompress(const std::filesystem::path& input,
@@ -71,14 +63,10 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two BMP files by decoding pixels.
-         *
-         * Decodes both files to raw buffers (RGB or Indexed) and compares
-         * content and dimensions.
-         *
+         * @brief Decodes both BMP files with bmplib and compares their pixel buffers and color palettes.
          * @param a First BMP file.
          * @param b Second BMP file.
-         * @return true if logical image data matches.
+         * @return true if both files decode to identical pixel and palette buffers.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };

@@ -4,7 +4,7 @@
 
 /**
  * @file gz_processor.hpp
- * @brief Defines the IProcessor implementation for gzip (.gz, .tgz) files.
+ * @brief Gzip (.gz, .tgz, .svgz, .emz, .wmz) DEFLATE recompressor.
  */
 
 #ifndef CHISEL_GZ_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for gzip-compressed files (.gz, .tgz, .svgz, etc.).
- *
- * @details Recompresses the raw DEFLATE payload using libdeflate at level 12.
- * When @p preserve_metadata is false, optional gzip header fields (FNAME,
- * FEXTRA, FCOMMENT, FHCRC) are stripped and MTIME is zeroed, matching
- * the behaviour of Leanify. Multi-member gzip files are handled correctly.
+ * @brief Recompresses gzip members with libdeflate level 12 and Zopfli, skipping FEXTRA streams.
+ * @details Strips FHCRC, and drops FNAME, FCOMMENT, and MTIME when preserve_metadata is false.
+ * @see https://github.com/Snesnopic/chisel/wiki/GzProcessor
  */
 class GzProcessor final : public IProcessor {
 public:
@@ -59,12 +56,14 @@ public:
 
     // --- operations ---
 
+    /// @brief Recompresses each gzip member with libdeflate 12 and conditional Zopfli; skips FEXTRA files.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path,
                     const ProcessingOptions& options) override;
 
     // --- integrity check ---
 
+    /// @brief Decompresses all gzip members of both files with libdeflate and compares the raw bytes.
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
 };

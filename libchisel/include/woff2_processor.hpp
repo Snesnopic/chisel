@@ -4,7 +4,7 @@
 
 /**
  * @file woff2_processor.hpp
- * @brief Processor for WOFF2 files.
+ * @brief Declares Woff2Processor for WOFF2 font recompression.
  */
 
 #ifndef CHISEL_WOFF2_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Woff2 files.
+     * @brief Decodes WOFF2 fonts to TTF and re-encodes them with libwoff2 at Brotli quality 11.
+     * @see https://github.com/Snesnopic/chisel/wiki/Woff2Processor
      */
     class Woff2Processor final : public IProcessor {
     public:
@@ -44,9 +45,11 @@ namespace chisel {
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
+        /// @brief Converts WOFF2 to TTF and re-encodes at brotli_quality 11, keeping extended metadata when enabled.
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
+        /// @brief Decodes both WOFF2 files to TTF with libwoff2 and compares the resulting bytes.
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };
 

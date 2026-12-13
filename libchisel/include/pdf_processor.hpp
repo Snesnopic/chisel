@@ -4,7 +4,7 @@
 
 /**
  * @file pdf_processor.hpp
- * @brief Defines the IProcessor implementation for PDF files using qpdf.
+ * @brief Declares PdfProcessor and PdfImageLayout for PDF files.
  */
 
 #ifndef CHISEL_PDF_PROCESSOR_HPP
@@ -32,15 +32,9 @@ struct PdfImageLayout {
 };
 
 /**
- * @brief Implements IProcessor for PDF files using qpdf and Zopfli.
- *
- * @details This processor has a hybrid role:
- * 1. (Container) It extracts raw PDF streams (images, fonts, etc.)
- * to a temp directory, allowing other processors to optimize them.
- * 2. (Recompressor) During finalization, it re-compresses any
- * internal Flate streams (like text or vector data) using Zopfli.
- *
- * It uses `qpdf` for all PDF parsing and manipulation.
+ * @brief Optimizes PDFs via qpdf and Zopfli: merges duplicate streams, extracts assets, and re-flates streams.
+ * @details Runs extraction in prepare_extraction() and all stream recompression plus rebuild checks in finalize_extraction().
+ * @see https://github.com/Snesnopic/chisel/wiki/PdfProcessor
  */
 class PdfProcessor final : public ContainerProcessor {
 public:
@@ -63,51 +57,37 @@ public:
     }
 
     /**
-     * @brief This processor extracts embedded streams.
+     * @brief Returns true; extracts embedded files, images, and metadata streams.
      * @return true
      */
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
+    /// @brief Returns true; finalize_extraction() compares the rebuilt PDF object tree against the source.
     [[nodiscard]] bool checks_own_rebuild() const noexcept override { return true; }
 
     /**
-     * @brief Extracts all decodable streams from a PDF file.
-     *
-     * Uses `qpdf` to iterate through all objects. Any object that is
-     * a decodable stream (image, font, text) is uncompressed and
-     * saved to a file in a temporary directory.
-     *
+     * @brief Extracts JPEG/JP2, XMP, embedded files, and PNG-wrapped images after merging duplicates; skips RC4 v4+.
      * @param input_path Path to the PDF file.
-     * @return An ExtractedContent struct populated with paths to the
-     * raw, extracted stream files.
+     * @return ExtractedContent with extracted asset paths and PdfState, or std::nullopt if skipped.
      */
     std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Rebuilds the PDF with optimized streams.
-     *
-     * This method does two things:
-     * 1. Re-embeds streams (like images) that were optimized in the
-     * temp directory by other processors.
-     * 2. Re-compresses internal Flate streams (text, vector graphics)
-     * using Zopfli for better compression.
-     *
-     * Uses `QPDFWriter` to write a new, optimized PDF, linearized only if the original was.
-     *
+     * @brief Reinjects assets, re-flates streams via Zopfli (200 KB split), writes with QPDFWriter, and verifies.
      * @param content The ExtractedContent struct from `prepare_extraction`.
      * @param options Processing options (e.g. metadata preservation).
      * @return Path to the newly created temporary PDF file.
-     * @throws std::runtime_error if qpdf fails.
+     * @throws std::runtime_error if qpdf or rebuild verification fails.
      */
     std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
     /**
-     * @brief True when the PDF holds a signature dictionary (/ByteRange): rewriting the file invalidates it.
+     * @brief True when the file contains "/ByteRange" (indicating a PDF signature dictionary).
      */
     [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 
 private:
     /**
-     * @brief Holds metadata about an extracted PDF stream.
+     * @brief Metadata and extraction paths tracked per PDF stream object.
      */
     struct StreamInfo {
         bool decodable = false;       ///< True if qpdf could decode the stream
@@ -119,7 +99,7 @@ private:
     };
 
     /**
-     * @brief Holds the state of a PDF extraction process.
+     * @brief Extraction state mapping PDF object IDs to StreamInfo records.
      */
     struct PdfState {
         std::unordered_map<int, StreamInfo> streams; ///< Info for each object index

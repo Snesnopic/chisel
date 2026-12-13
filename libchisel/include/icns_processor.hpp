@@ -4,7 +4,7 @@
 
 /**
  * @file icns_processor.hpp
- * @brief Processor for ICNS files.
+ * @brief Container processor for Apple ICNS icon files.
  */
 
 #ifndef CHISEL_ICNS_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Icns files.
+     * @brief Extracts icon blocks (PNG, JP2, or raw) from ICNS containers and rebuilds them after optimization.
+     * @see https://github.com/Snesnopic/chisel/wiki/IcnsProcessor
      */
     class IcnsProcessor final : public ContainerProcessor {
     public:
@@ -45,8 +46,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Extracts each ICNS block payload as .png, .jp2, or .bin and records its OSType.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Reassembles optimized block payloads into a new ICNS file with updated block and file sizes.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

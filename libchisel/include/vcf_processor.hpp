@@ -4,7 +4,7 @@
 
 /**
  * @file vcf_processor.hpp
- * @brief Defines the IProcessor implementation for VCF (vCard) files.
+ * @brief Declares VcfProcessor for extracting and reinserting vCard photos.
  */
 
 #ifndef CHISEL_VCF_PROCESSOR_HPP
@@ -20,11 +20,12 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for VCF (vCard) files.
+     * @brief Extracts base64 PHOTO entries from vCard files and reinserts optimized images wrapped at 74 chars.
      *
      * @details This processor acts as a container, extracting Base64 encoded
      * photos from VCF files, allowing them to be optimized by other processors,
      * and re-integrating them into the VCF file.
+     * @see https://github.com/Snesnopic/chisel/wiki/VcfProcessor
      */
     class VcfProcessor final : public ContainerProcessor {
     public:
@@ -53,7 +54,7 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Scans the VCF file for Base64 encoded photos.
+         * @brief Extracts base64-encoded PHOTO; entries (encoding=b or encoding=base64) to temporary image files.
          *
          * @param input_path Path to the source vCard file.
          * @return ExtractedContent containing temporary files for each photo found.
@@ -61,7 +62,7 @@ namespace chisel {
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Rebuilds the VCF file with optimized photos.
+         * @brief Re-encodes extracted photos to base64 folded at 74 columns using the file's original line endings.
          *
          * @param content The extracted content structure.
          * @param options Processing options.
@@ -73,7 +74,7 @@ namespace chisel {
 
     private:
         /**
-         * @brief Stores the position of a photo within the VCF text.
+         * @brief Byte range and header prefix of an extracted base64 PHOTO value in the vCard text.
          */
         struct PhotoPosition {
             std::size_t start;       ///< start of the Base64 string

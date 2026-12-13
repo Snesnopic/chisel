@@ -1,6 +1,6 @@
 /**
  * @file lzma_processor.hpp
- * @brief Processor for LZMA files.
+ * @brief Stream container processor for .xz and legacy .lzma files using liblzma.
  */
 
 #ifndef CHISEL_LZMA_PROCESSOR_HPP
@@ -15,7 +15,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Lzma files.
+     * @brief Decompresses .xz and .lzma streams and repacks at preset 9e, testing BCJ filters for .xz.
+     * @see https://github.com/Snesnopic/chisel/wiki/LzmaProcessor
      */
     class LzmaProcessor final : public ContainerProcessor {
     public:
@@ -39,8 +40,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Decodes concatenated .xz or legacy .lzma streams via lzma_auto_decoder into a temp file.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Repacks .lzma or .xz at preset 9e, choosing the smallest of raw, predicted BCJ, and source filters.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

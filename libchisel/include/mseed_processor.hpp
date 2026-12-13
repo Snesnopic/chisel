@@ -4,7 +4,7 @@
 
 /**
  * @file mseed_processor.hpp
- * @brief Defines the IProcessor implementation for MiniSEED seismic data files.
+ * @brief Declares MseedProcessor for MiniSEED seismic data files.
  */
 
 #ifndef CHISEL_MSEED_PROCESSOR_HPP
@@ -16,19 +16,16 @@
 #include <span>
 
 /**
- * @brief Represents MS3Record.
+ * @brief Forward declaration of libmseed's MiniSEED record struct.
  */
 struct MS3Record; // forward declaration
 
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for MiniSEED files (.mseed) using libmseed.
-     *
-     * @details This processor performs a full read-unpack-repack cycle.
-     * It reads all trace data from the input file and re-packs it
-     * into a new file, applying optimal encodings (like Steim2 for
-     * integers) and record lengths.
+     * @brief Recompresses MiniSEED 2/3 files with mseedout and verifies decoded traces with libmseed.
+     * @details Copies the input unchanged if mseedout fails or produces an empty file.
+     * @see https://github.com/Snesnopic/chisel/wiki/MseedProcessor
      */
     class MseedProcessor final : public IProcessor {
     public:
@@ -54,29 +51,16 @@ namespace chisel {
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
         /**
-         * @brief Recompresses a MiniSEED file using libmseed.
-         *
-         * Reads the full trace list, unpacks data samples, and then
-         * re-packs the data using `mstl3_pack_segment`. It attempts
-         * to use optimal encodings like Steim2 and falls back to
-         * uncompressed formats (like 32-bit int) if packing fails.
-         *
+         * @brief Calls mseedout::recompress_mseed(), copying the input unchanged on failure or empty output.
          * @param input Path to the source MiniSEED file.
          * @param output Path to write the optimized MiniSEED file.
          * @param options Processing options.
-         * @throws std::runtime_error if libmseed fails to read or write.
          */
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
-         * @brief Compares two MiniSEED files by decoding all traces and samples.
-         *
-         * This performs a deep, sample-level comparison. It unpacks
-         * both files and compares trace IDs, segment counts, start times,
-         * sample counts, sample types, sample rates, and finally
-         * the raw sample data itself (with float tolerance).
-         *
+         * @brief Unpacks traces with libmseed and compares IDs, segments, rates, and samples (1e-6 float, 1e-9 double).
          * @param a First MiniSEED file.
          * @param b Second MiniSEED file.
          * @return true if all traces and sample data are identical.
@@ -85,15 +69,11 @@ namespace chisel {
 
     private:
         /**
-         * @brief Internal helper to determine an optimal record length.
-         *
-         * Logic is based on the original format version, sample type,
-         * and sample count to select a power-of-2 record length.
-         *
+         * @brief Computes a power-of-two record length in [256, 131072] (always 131072 for v3); currently unused.
          * @param original_version The MiniSEED format version (2 or 3).
          * @param sampleType The libmseed sample type char (e.g., 'i', 'f', 'd').
          * @param sample_count The number of samples in the record.
-         * @return An appropriate record length (e.g., 256, 4096).
+         * @return Power-of-two record length between 256 and 131072.
          */
         static int choose_reclen(uint8_t original_version, char sampleType,  int64_t sample_count);
     };

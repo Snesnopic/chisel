@@ -4,7 +4,7 @@
 
 /**
  * @file cso_processor.hpp
- * @brief Processor for CSO (compressed ISO, v1 and v2) and ZSO disc images.
+ * @brief Processor for CSO v1/v2 and ZSO compressed disc images.
  */
 
 #ifndef CHISEL_CSO_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Recompresses every block of a CSO or ZSO image in the codecs its format allows.
-     *
-     * @details CSO v1 blocks are raw deflate (libdeflate, zopfli), ZSO blocks LZ4 (LZ4HC at its highest level);
-     * CSO v2 blocks keep their codec, deflate or LZ4. A block keeps its own bytes unless a candidate takes less room
-     * and decodes back to the same data; blocks stored uncompressed become compressed when a candidate is smaller
-     * than a block. Header, block size, index shift and block order stay as they are.
+     * @brief Recompresses CSO v1/v2 and ZSO blocks with libdeflate 12, zopfli, and LZ4HC at max level.
+     * @details Keeps each CSO v2 block's codec, round-trip verifies every candidate in 64 MiB batches, and preserves header and layout.
+     * @see https://github.com/Snesnopic/chisel/wiki/CsoProcessor
      */
     class CsoProcessor final : public IProcessor {
     public:
@@ -48,10 +45,11 @@ namespace chisel {
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
+        /// @brief Recompresses CSO/ZSO blocks with libdeflate 12, zopfli, or LZ4HC max and verifies the index.
         void recompress(const std::filesystem::path& input_path,
                         const std::filesystem::path& output_path, const ProcessingOptions& options) override;
 
-        /// Decodes every block of both files and compares what a reader gets from them.
+        /// @brief Compares headers, gaps, trailing bytes, and decoded blocks of both CSO/ZSO images.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;
     };
 

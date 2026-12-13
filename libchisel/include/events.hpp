@@ -4,7 +4,7 @@
 
 /**
  * @file events.hpp
- * @brief Defines all event data structures used by the EventBus.
+ * @brief Defines SkipReason and EventBus notification structs for all three pipeline phases.
  *
  * These lightweight structs are used with EventBus to notify subscribers
  * about progress, errors, and results during processing.
@@ -20,8 +20,8 @@
 
 namespace chisel {
 
-/**
- * @brief Events published during the three main phases of processing.
+/*
+ * Events published during the three main phases of processing.
  *
  * These lightweight structs are used with EventBus to notify subscribers
  * (e.g. CLI, report generator, GUI) about progress, errors, and results.
@@ -29,10 +29,10 @@ namespace chisel {
  */
 
 /**
- * @brief Why a file was left as it is.
+ * @brief Classifies why a file or container was left unmodified by the pipeline.
  */
 enum class SkipReason {
-    Junk,           ///< System or metadata file, e.g. .DS_Store or Thumbs.db
+    Junk,           ///< System metadata file (.DS_Store, desktop.ini, or ._ AppleDouble prefix)
     Empty,          ///< Zero bytes long
     Unsupported,    ///< No processor handles its format
     Signed,         ///< Left untouched to keep its digital signature valid
@@ -69,7 +69,7 @@ constexpr bool is_unsupported(const SkipReason reason) noexcept {
 // --- Phase 1: Analysis ---
 
 /**
- * @brief Emitted when analysis of a file begins.
+ * @brief Published when Phase 1 begins analyzing a file after initial skip checks pass.
  */
 struct FileAnalyzeStartEvent {
     std::filesystem::path path; ///< Path of the file being analyzed
@@ -77,7 +77,7 @@ struct FileAnalyzeStartEvent {
 };
 
 /**
- * @brief Emitted when analysis of a file completes.
+ * @brief Published when Phase 1 extracts a container or schedules a file for Phase 2.
  */
 struct FileAnalyzeCompleteEvent {
     std::filesystem::path path;     ///< Path of the analyzed file
@@ -90,7 +90,7 @@ struct FileAnalyzeCompleteEvent {
 };
 
 /**
- * @brief Emitted when a top-level input and everything found inside it has been analyzed.
+ * @brief Published once a top-level input and every nested file extracted from it have been analyzed.
  *
  * Inputs are analyzed in parallel, so this is where a consumer can present one input's findings together.
  */
@@ -99,7 +99,7 @@ struct InputAnalyzeCompleteEvent {
 };
 
 /**
- * @brief Emitted when analysis of a file fails.
+ * @brief Published when Phase 1 extraction fails on a container processor that cannot recompress.
  */
 struct FileAnalyzeErrorEvent {
     std::filesystem::path path; ///< Path of the file
@@ -108,7 +108,7 @@ struct FileAnalyzeErrorEvent {
 };
 
 /**
- * @brief Emitted when a file is skipped during analysis (e.g., junk file, unsupported).
+ * @brief Published when Phase 1 skips a file (junk, empty, read-only, unsupported, signed, or no-op).
  */
 struct FileAnalyzeSkippedEvent {
     std::filesystem::path path; ///< Path of the skipped file
@@ -120,7 +120,7 @@ struct FileAnalyzeSkippedEvent {
 // --- Phase 2: Processing ---
 
 /**
- * @brief Emitted when recompression of a file begins.
+ * @brief Published when a Phase 2 worker starts recompressing a work item.
  */
 struct FileProcessStartEvent {
     std::filesystem::path path; ///< Path of the file being processed
@@ -129,7 +129,7 @@ struct FileProcessStartEvent {
 };
 
 /**
- * @brief Emitted when processing of a file completes successfully.
+ * @brief Published when Phase 2 produces a smaller verified file and moves or keeps it.
  */
 struct FileProcessCompleteEvent {
     std::filesystem::path path;             ///< Path of the processed file
@@ -143,7 +143,7 @@ struct FileProcessCompleteEvent {
 };
 
 /**
- * @brief Emitted when processing of a file fails with an exception.
+ * @brief Published when Phase 2 fails due to pipeline, integrity, move, or exception error.
  */
 struct FileProcessErrorEvent {
     std::filesystem::path path; ///< Path of the file
@@ -153,7 +153,7 @@ struct FileProcessErrorEvent {
 };
 
 /**
- * @brief Emitted when a file is skipped during processing (e.g., no size improvement).
+ * @brief Published when Phase 2 skips a file (no improvement, interrupted, unsupported, or changed).
  */
 struct FileProcessSkippedEvent {
     std::filesystem::path path; ///< Path of the skipped file
@@ -166,7 +166,7 @@ struct FileProcessSkippedEvent {
 // --- Phase 3: Finalization ---
 
 /**
- * @brief Emitted when finalization (re-assembly) of a container begins.
+ * @brief Published when Phase 3 begins rebuilding a container from its processed contents.
  */
 struct ContainerFinalizeStartEvent {
     std::filesystem::path path; ///< Path of the container being finalized
@@ -174,20 +174,20 @@ struct ContainerFinalizeStartEvent {
 };
 
 /**
- * @brief Emitted when finalization of a container completes successfully.
+ * @brief Published when Phase 3 finishes a container, whether replaced with a smaller rebuild or kept.
  */
 struct ContainerFinalizeCompleteEvent {
-    std::filesystem::path path;             ///< path of the container (input)
+    std::filesystem::path path;             ///< Path of the container (input)
     std::optional<std::filesystem::path> parent_container; ///< Container the file was extracted from, if any
-    std::filesystem::path destination;      ///< final path of the container
-    uintmax_t original_size = 0;
-    uintmax_t final_size = 0;
-    bool replaced = false;                  ///< consistency with file events
-    std::chrono::milliseconds duration{0};///< added for reporting
+    std::filesystem::path destination;      ///< Final path where the container was written (or original path if unchanged)
+    uintmax_t original_size = 0;            ///< Original container size in bytes
+    uintmax_t final_size = 0;               ///< Final container size in bytes
+    bool replaced = false;                  ///< True if the container was replaced or written to the output path
+    std::chrono::milliseconds duration{0};///< Time spent in finalize_extraction()
 };
 
 /**
- * @brief Emitted when finalization of a container fails.
+ * @brief Published when Phase 3 fails to rebuild, verify, or move a container.
  */
 struct ContainerFinalizeErrorEvent {
     std::filesystem::path path; ///< Path of the container
@@ -196,7 +196,7 @@ struct ContainerFinalizeErrorEvent {
 };
 
 /**
- * @brief Emitted when a container is left as it was without being rebuilt, e.g. because a stop was requested.
+ * @brief Published when Phase 3 skips rebuilding a container (interrupted or changed during run).
  *
  * Every container that was extracted ends with exactly one of ContainerFinalizeCompleteEvent,
  * ContainerFinalizeErrorEvent or this event.

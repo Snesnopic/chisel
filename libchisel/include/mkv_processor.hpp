@@ -4,7 +4,7 @@
 
 /**
  * @file mkv_processor.hpp
- * @brief Processor for MKV files.
+ * @brief Declares MkvProcessor for Matroska and WebM files.
  */
 
 #ifndef CHISEL_MKV_PROCESSOR_HPP
@@ -22,7 +22,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Mkv files.
+     * @brief Optimizes MKV/MKA/WebM containers via mkclean and extracts cover art via AudioMetadataUtil.
+     * @see https://github.com/Snesnopic/chisel/wiki/MkvProcessor
      */
     class MkvProcessor final : public IProcessor {
     public:
@@ -54,7 +55,7 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a Matroska file.
+         * @brief Runs mkclean (--optimize --unsafe --quiet --keep-info) and keeps output only if raw_equal() passes.
          * @param input Path to the source MKV/WebM file.
          * @param output Path to write the optimized file.
          * @param options Processing options.
@@ -63,7 +64,7 @@ namespace chisel {
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
-         * @brief Prepares extraction of MKV contents.
+         * @brief Extracts embedded cover art and image attachments into a temp dir via AudioMetadataUtil.
          * @param input_path Path to the MKV file.
          * @return ExtractedContent struct or nullopt.
          */
@@ -71,7 +72,7 @@ namespace chisel {
             const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Rebuilds the MKV file from extracted contents.
+         * @brief Reinserts cover art via AudioMetadataUtil::rebuildCovers() and verifies tracks with raw_equal().
          * @param content The ExtractedContent struct.
          * @param options Processing options.
          * @return Path to the finalized MKV file.
@@ -81,7 +82,7 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares every track of both files frame by frame, see compare_mkv_tracks().
+         * @brief Compares track codecs, private data, frames, and padding via compare_mkv_tracks().
          * @return False when the tracks differ or the first file can't be read, logging why.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;

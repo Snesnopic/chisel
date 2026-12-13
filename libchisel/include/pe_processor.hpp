@@ -4,7 +4,7 @@
 
 /**
  * @file pe_processor.hpp
- * @brief Defines the IProcessor implementation for Windows Portable Executable (PE) files.
+ * @brief Declares PeProcessor for Windows Portable Executable (PE32/PE32+) files.
  */
 
 #ifndef CHISEL_PE_PROCESSOR_HPP
@@ -22,11 +22,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for PE files (EXE, DLL, etc.).
-     *
-     * @details This processor acts as a container, traversing the PE resource tree
-     * to find and optimize embedded images (icons, bitmaps, etc.). It updates
-     * RVAs and sizes to maintain binary integrity.
+     * @brief Extracts PE resource entries, compacts shrunk .rsrc payloads, and updates PE headers and checksum.
+     * @details Falls back to in-place overwrite on non-standard resource layouts and clears Authenticode on edit.
+     * @see https://github.com/Snesnopic/chisel/wiki/PeProcessor
      */
     class PeProcessor final : public ContainerProcessor {
     public:
@@ -60,26 +58,24 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Scans the PE file for embedded resources.
-         *
+         * @brief Traverses PE32/PE32+ resources (skipping RT_GROUP_CURSOR/ICON) and extracts leaf payloads to temp dir.
          * @param input_path Path to the source PE file.
          * @return ExtractedContent containing temporary files for each resource found.
          */
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Rebuilds the PE file with optimized resources.
-         *
+         * @brief Compacts shrunk .rsrc payloads (or overwrites in place), shifts sections/RVAs, and updates checksum.
          * @param content The extracted content structure.
          * @param options Processing options.
-         * @return Path to the rebuilt PE file.
+         * @return Path to the rebuilt PE file, or empty path if no resource shrank.
          */
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
 
         // --- integrity check ---
 
         /**
-         * @brief True for Authenticode-signed executables.
+         * @brief True when DataDirectory[4] (Authenticode security table) has non-zero address and size.
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 
@@ -155,17 +151,17 @@ namespace chisel {
         };
 
         /**
-         * @brief Calculates the PE checksum using the standard 16-bit 1s-complement algorithm.
+         * @brief Computes the 16-bit ones-complement PE checksum (skipping CheckSum at opt_hdr+64) plus file size.
          */
         [[nodiscard]] static uint32_t calculate_pe_checksum(std::span<const uint8_t> raw_data, uint32_t pe_pos);
 
         /**
-         * @brief Translates a Relative Virtual Address (RVA) to a physical file offset.
+         * @brief Translates an RVA to a file offset using max(VirtualSize, SizeOfRawData), or 0 if unmapped.
          */
         [[nodiscard]] static uint32_t rva_to_offset(uint32_t rva, const std::vector<ImageSectionHeader>& sections);
 
         /**
-         * @brief Recursively traverses the PE resource directory tree.
+         * @brief Recursively walks the PE resource tree (max depth 10, each entry visited once), skipping top-level types 12 and 14.
          */
         static void traverse_rsrc(const std::vector<uint8_t>& data, uint32_t rsrc_base_offset,
                                   uint32_t dir_offset, std::vector<RsrcEntry>& rsrc_data,
@@ -174,13 +170,13 @@ namespace chisel {
                                   const std::string &name = "", int depth = 0);
 
         /**
-         * @brief Parses and validates the DOS/PE/optional headers and section table.
+         * @brief Validates DOS/PE32/PE32+ headers, alignments, data directories (clamped to 16), and section table.
          * @return std::nullopt if the file isn't a valid PE, or bounds checks fail.
          */
         [[nodiscard]] static std::optional<PeLayout> parse_layout(const std::vector<uint8_t>& raw_data);
 
         /**
-         * @brief Finds the section table index whose VirtualAddress matches the given RVA range start.
+         * @brief Finds the section index containing rva using max(VirtualSize, SizeOfRawData).
          * @return -1 if not found.
          */
         [[nodiscard]] static int find_section_by_rva(const PeLayout& layout, uint32_t rva);

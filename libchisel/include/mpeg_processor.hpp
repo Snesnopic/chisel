@@ -4,7 +4,7 @@
 
 /**
  * @file mpeg_processor.hpp
- * @brief Defines the IProcessor implementation for MPEG Audio (MP3) files.
+ * @brief Declares MpegProcessor for MPEG Audio (MP3) files.
  */
 
 #ifndef CHISEL_MPEG_PROCESSOR_HPP
@@ -18,11 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for MPEG Audio (MP3) files.
-     *
-     * @details This processor acts as a container for extracting and
-     * re-inserting cover art (ID3v2 APIC tags), allowing the image
-     * files to be processed by image optimizers.
+     * @brief Repacks MP3 Layer III frames with mp3packercpp and extracts cover art via AudioMetadataUtil.
+     * @details Leaves Layer I/II and truncated last-frame files untouched; strips text tags if !preserve_metadata.
+     * @see https://github.com/Snesnopic/chisel/wiki/MpegProcessor
      */
     class MpegProcessor final : public IProcessor {
     public:
@@ -47,7 +45,7 @@ namespace chisel {
 
         // --- capabilities ---
         /**
-         * @brief This processor can recompress with mp3packercpp.
+         * @brief Returns true; recompresses MP3 Layer III frames with mp3packercpp.
          * @return true
          */
         [[nodiscard]] bool can_recompress() const noexcept override {
@@ -55,7 +53,7 @@ namespace chisel {
         }
 
         /**
-         * @brief This processor extracts cover art.
+         * @brief Returns true; extracts embedded cover art via AudioMetadataUtil.
          * @return true
          */
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
@@ -63,14 +61,14 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Performs lossless MP3 recompression via mp3ackercpp.
+         * @brief Repacks Layer III via mp3packercpp (recompress_huffman, keep_crc, preserve_xing); skips Layer I/II.
          * @throws std::runtime_error On compression failure or IO error.
          */
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
-         * @brief Extracts embedded cover art (ID3v2 APIC tags) using AudioMetadataUtil.
+         * @brief Extracts embedded cover art into a temp dir via AudioMetadataUtil::extractCovers().
          * @param input_path Path to the MP3 file.
          * @return ExtractedContent struct with cover art files, or nullopt.
          */
@@ -78,9 +76,9 @@ namespace chisel {
             const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Re-inserts optimized cover art into the MP3 file.
+         * @brief Copies the MP3 and reinserts optimized cover art via AudioMetadataUtil::rebuildCovers().
          * @param content Content descriptor from prepare_extraction.
-         * @param options Processing options (e.g. metadata preservation).
+         * @param options Processing options (unused here).
          * @return Path to the finalized MP3 file.
          */
         std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
@@ -88,8 +86,7 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two MP3 files by decoding them to raw PCM (via
-         * mp3packercpp's minimp3-based decoder) and comparing.
+         * @brief Decodes both files with mp3packer::decode_pcm() and compares channels, sample rate, and samples.
          * @param a First MP3 file.
          * @param b Second MP3 file.
          * @return true if the decoded PCM data and audio parameters are identical.

@@ -4,7 +4,7 @@
 
 /**
  * @file jp2_processor.hpp
- * @brief defines the IProcessor implementation for JPEG 2000 files.
+ * @brief JPEG 2000 (.jp2, .j2k, .j2c) lossless recompressor using OpenJPEG.
  */
 
 #ifndef CHISEL_JP2_PROCESSOR_HPP
@@ -18,9 +18,9 @@
 namespace chisel {
 
 /**
- * @brief implements IProcessor for JPEG 2000 files using libopenjp2.
- *
- * @details performs lossless re-encoding of JPEG 2000 files.
+ * @brief Losslessly re-encodes JPEG 2000 codestreams with OpenJPEG 5/3 wavelets while preserving JP2 boxes.
+ * @details Drops XML/UUID/IPR/association/resolution boxes and COM markers when preserve_metadata is false.
+ * @see https://github.com/Snesnopic/chisel/wiki/Jp2Processor
  */
 class Jp2Processor : public IProcessor {
 public:
@@ -56,11 +56,13 @@ public:
 
     // --- operations ---
 
+    /// @brief Decodes with OpenJPEG and re-encodes losslessly (5/3 wavelet), preserving JP2 container boxes.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path, const ProcessingOptions &options) override;
 
     // --- integrity check ---
 
+    /// @brief Decodes both JPEG 2000 files via OpenJPEG and compares area, component layout, and raw samples.
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
 };

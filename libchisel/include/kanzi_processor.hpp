@@ -4,7 +4,7 @@
 
 /**
  * @file kanzi_processor.hpp
- * @brief Processor for KANZI files.
+ * @brief Stream container processor for Kanzi (.knz) files.
  */
 
 #ifndef CHISEL_KANZI_PROCESSOR_HPP
@@ -18,7 +18,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Kanzi files.
+     * @brief Decompresses Kanzi (.knz) streams for inner optimization and repacks at level 9 with autoBlock.
+     * @see https://github.com/Snesnopic/chisel/wiki/KanziProcessor
      */
     class KanziProcessor : public ContainerProcessor {
     public:
@@ -48,8 +49,10 @@ namespace chisel {
             return true;
         }
 
+        /// @brief Decompresses the .knz stream to stream.raw with kanzi::BlockDecompressor (jobs=1).
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Compresses the inner file to .knz via kanzi::BlockCompressor (level 9, autoBlock, 64-bit checksum).
         std::filesystem::path finalize_extraction(const ExtractedContent& content,
                                                   const ProcessingOptions& options) override;
     };

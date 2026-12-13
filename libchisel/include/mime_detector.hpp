@@ -4,7 +4,7 @@
 
 /**
  * @file mime_detector.hpp
- * @brief Utility definitions for MIME_DETECTOR.
+ * @brief File and buffer MIME type detection backed by qadmimes.
  */
 
 #ifndef CHISEL_MIME_DETECTOR_HPP
@@ -18,22 +18,23 @@
 namespace chisel {
 
     /**
-     * @brief Provides cross-platform file type detection.
+     * @brief Detects MIME types from filesystem paths or raw byte buffers using qadmimes.
      *
      * This class abstracts the underlying mechanism for detecting MIME types.
      */
     class MimeDetector {
     public:
         /**
-         * @brief Detect the MIME type of a file.
+         * @brief Detects a file's MIME type via qadmimes (with .wua/.zar ZArchive check); octet-stream on error.
          *
          * @param path The filesystem path to the file.
-         * @return A string representing the MIME type (e.g., "image/jpeg").
+         * @return MIME type string (e.g., "image/jpeg"), or "application/octet-stream" if detection throws.
          */
         static std::string detect(const std::filesystem::path& path);
 
         /**
-         * @brief Detect the MIME type of in-memory data from its content alone.
+         * @brief Detects the MIME type of an in-memory byte span using qadmimes.
+         * @param data Raw bytes to inspect.
          * @return The MIME type, or an empty string if the content isn't recognized.
          */
         static std::string detect(std::span<const uint8_t> data);

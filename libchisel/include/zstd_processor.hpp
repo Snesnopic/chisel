@@ -4,7 +4,7 @@
 
 /**
  * @file zstd_processor.hpp
- * @brief Processor for ZSTD files.
+ * @brief Declares ZstdProcessor for extracting and recompressing Zstandard streams.
  */
 
 #ifndef CHISEL_ZSTD_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Zstd files.
+     * @brief Extracts Zstandard (.zst) streams to a temporary file and recompresses the payload at zstd level 22.
+     * @see https://github.com/Snesnopic/chisel/wiki/ZstdProcessor
      */
     class ZstdProcessor final : public ContainerProcessor {
     public:
@@ -43,8 +44,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Decompresses all concatenated zstd frames into a temporary file, returning nullopt if damaged.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Compresses the extracted payload into a single .zst frame at zstd level 22.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

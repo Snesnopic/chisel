@@ -4,7 +4,7 @@
 
 /**
  * @file zarchive_processor.hpp
- * @brief Processor for ZArchive files (Cemu's .wua, Xenia's .zar).
+ * @brief Declares ZarchiveProcessor for ZArchive (.wua, .zar) block recompression.
  */
 
 #ifndef CHISEL_ZARCHIVE_PROCESSOR_HPP
@@ -18,12 +18,13 @@
 namespace chisel {
 
     /**
-     * @brief Recompresses every 64 KiB block of a ZArchive with zstd's strongest levels.
+     * @brief Recompresses 64 KiB ZArchive blocks with zstd levels 19 and 22, updating offsets and SHA-256.
      *
-     * @details ZArchive's writer stores each block with zstd level 6, or raw when that doesn't shrink it. Each
-     * block is decoded and encoded again at levels 19 and 22, keeping its own bytes unless a candidate is
-     * smaller and decodes back to the same data. Names, file tree and metadata are copied as they are; the
-     * offset records, section offsets and the footer's SHA-256 are written anew.
+     * @details Each 64 KiB block is decoded and encoded again at zstd levels 19 and 22 (with
+     * contentSizeFlag=0), keeping its stored bytes unless a candidate is smaller and decodes
+     * back to the same data. Names, file tree and metadata are copied as they are; the offset
+     * records, section offsets and the footer's SHA-256 are written anew.
+     * @see https://github.com/Snesnopic/chisel/wiki/ZarchiveProcessor
      */
     class ZarchiveProcessor final : public IProcessor {
     public:
@@ -48,10 +49,11 @@ namespace chisel {
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
+        /// @brief Recompresses 64 KiB blocks with zstd 19/22, verifies decode-back, and updates records and SHA-256.
         void recompress(const std::filesystem::path& input_path,
                         const std::filesystem::path& output_path, const ProcessingOptions& options) override;
 
-        /// Decodes every block of both files and compares the data, names, file tree and metadata.
+        /// @brief Compares decoded 64 KiB blocks, names, tree, and metadata, and checks b's footer SHA-256.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;
     };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file zopfli_compressor.hpp
- * @brief Compression utility for ZOPFLI_COMPRESSOR.
+ * @brief Stateless Zopfli wrapper supporting ZLIB, raw DEFLATE, and GZIP output formats.
  */
 
 #ifndef CHISEL_ZOPFLI_COMPRESSOR_HPP
@@ -17,33 +17,27 @@
 namespace chisel {
 
     /**
-     * @brief Specifies the output format for Zopfli compression.
+     * @brief Output container framing for ZopfliCompressor::compress() (ZLIB, raw DEFLATE, or GZIP).
      */
     enum class ZopfliFormat {
         /**
-         * @brief Zlib format (RFC 1950).
-         * Includes a zlib header, DEFLATE stream, and Adler32 checksum.
-         * Used by PNG (IDAT chunks) and PDF (/FlateDecode streams).
+         * @brief RFC 1950 zlib stream produced by ZopfliZlibCompress() (header, DEFLATE, Adler-32).
          */
         ZLIB,
 
         /**
-         * @brief Raw DEFLATE format (RFC 1951).
-         * Contains only the compressed data stream with no headers or footers.
-         * Used by ZIP archives (including OOXML like .docx, .xlsx) and inside Gzip.
+         * @brief Raw RFC 1951 dynamic-Huffman DEFLATE stream produced by ZopfliDeflate() (btype=2, final=1).
          */
         DEFLATE,
 
         /**
-         * @brief Gzip format (RFC 1952).
-         * Includes a gzip header, DEFLATE stream, and CRC32 checksum footer.
-         * Used by standalone .gz files.
+         * @brief RFC 1952 gzip stream produced by ZopfliGzipCompress() (header, DEFLATE, CRC-32 footer).
          */
         GZIP
     };
 
     /**
-     * @brief Static compression helper using the Zopfli algorithm.
+     * @brief Stateless, thread-safe Zopfli compressor integrated with ThreadPool parallelism and stop checks.
      *
      * @details This class encapsulates calls to the Zopfli library, providing
      * a unified interface for compressing raw byte buffers into Zlib, Deflate,
@@ -52,12 +46,10 @@ namespace chisel {
     class ZopfliCompressor {
     public:
         /**
-         * @brief Compresses a raw buffer using the Zopfli algorithm.
+         * @brief Compresses @p input with Zopfli (blocksplitting=1, default 15 iters); throws Interrupted on stop.
          *
          * @param input The raw input data to be compressed.
-         * @param iterations The number of Zopfli iterations. Higher values result
-         * in better compression but significantly slower performance.
-         * Standard values range from 15 (default) to 50+.
+         * @param iterations Number of Zopfli iterations (0 defaults to 15).
          * @param format The desired output container format (ZLIB, DEFLATE, or GZIP).
          * @return A vector containing the compressed data.
          */

@@ -4,7 +4,7 @@
 
 /**
  * @file stl_processor.hpp
- * @brief Defines the IProcessor implementation for STL 3D model files.
+ * @brief Declares StlProcessor for converting ASCII STL models to binary STL.
  */
 
 #ifndef CHISEL_STL_PROCESSOR_HPP
@@ -18,12 +18,13 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for STL 3D model files.
+ * @brief Converts ASCII STL files to 50-byte-per-triangle binary STL and optionally zeroes binary headers.
  *
  * @details Converts ASCII STL files to the compact binary format, which is
  * geometrically lossless (coordinates preserved to IEEE 754 float32 precision).
  * Binary STL files are passed through unchanged; if @p preserve_metadata is
  * false, the 80-byte free-form header is zeroed to remove authoring tool info.
+ * @see https://github.com/Snesnopic/chisel/wiki/StlProcessor
  */
 class StlProcessor final : public IProcessor {
 public:
@@ -56,12 +57,14 @@ public:
 
     // --- operations ---
 
+    /// @brief Converts ASCII STL to binary STL; zeroes the 80-byte binary header when preserve_metadata is false.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path,
                     const ProcessingOptions& options) override;
 
     // --- integrity check ---
 
+    /// @brief Compares parsed triangles: exact float32 vertices, normals within 1e-5, and exact uint16 attributes.
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
 };

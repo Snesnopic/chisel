@@ -4,7 +4,7 @@
 
 /**
  * @file mp4_processor.hpp
- * @brief Defines the IProcessor implementation for the MP4/QuickTime (ISOBMFF) family.
+ * @brief Declares Mp4Processor for MP4, QuickTime, and 3GP ISOBMFF containers.
  */
 
 #ifndef CHISEL_MP4_PROCESSOR_HPP
@@ -18,21 +18,8 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for the MP4/QuickTime family (ISOBMFF).
- *
- * recompress() never touches the encoded audio/video bitstream (mdat) -- only
- * the box structure around it: dropping free/skip/wide padding atoms, and
- * (when options.preserve_metadata is false) udta/meta metadata atoms, then
- * patching every parent box's declared size and every stco/co64 chunk-offset
- * table entry to account for the removed bytes. Fragmented files (any moof
- * box present) are left untouched -- the offset bookkeeping fragmentation
- * needs is out of scope here.
- *
- * Cover art extraction/reinsertion uses the same shared AudioMetadataUtil
- * logic TagProcessor uses for every other cover-art-only container; this
- * processor replaces TagProcessor for the MP4 family specifically, since
- * ProcessorExecutor only ever consults the first registered processor for a
- * given format for both capabilities, not a chain of complementary ones.
+ * @brief Strips ISOBMFF padding and optional metadata boxes, patches stco/co64 offsets, and extracts cover art.
+ * @see https://github.com/Snesnopic/chisel/wiki/Mp4Processor
  */
 class Mp4Processor final : public IProcessor {
 public:
@@ -63,7 +50,7 @@ public:
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }
 
     /**
-     * @brief This processor also extracts cover art using AudioMetadataUtil.
+     * @brief Returns true; extracts embedded cover art via AudioMetadataUtil.
      * @return true
      */
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
@@ -71,9 +58,7 @@ public:
     // --- operations ---
 
     /**
-     * @brief Strips padding (and, unless preserving metadata, udta/meta atoms)
-     * from an MP4/QuickTime file, patching container sizes and chunk-offset
-     * tables to match. Fragmented files are copied through unchanged.
+     * @brief Drops free/skip/wide (and udta/meta if !preserve_metadata), patching stco/co64; skips moof files.
      * @param input Path to the source file.
      * @param output Path to write the cleaned file.
      * @param options Processing options.
@@ -83,7 +68,7 @@ public:
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
 
     /**
-     * @brief Extracts embedded cover art via AudioMetadataUtil.
+     * @brief Extracts embedded cover art into a temp dir via AudioMetadataUtil::prepareCoverExtraction().
      * @param input_path Path to the source file.
      * @return ExtractedContent with cover art files, or std::nullopt.
      */
@@ -91,7 +76,7 @@ public:
         const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Re-inserts optimized cover art via AudioMetadataUtil.
+     * @brief Reinserts optimized cover art via AudioMetadataUtil::finalizeCoverExtraction().
      * @param content Content descriptor from prepare_extraction.
      * @param options Processing options.
      * @return Path to the finalized file.
@@ -101,12 +86,10 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief Compares two files by their mdat payload bytes and per-track
-     * sample/chunk counts, without touching the box structure otherwise.
+     * @brief Compares track count, stsz/stz2 sample counts, and concatenated top-level mdat payload bytes.
      * @param a First file.
      * @param b Second file.
-     * @return true if every mdat's bytes and every track's sample/chunk
-     * counts match exactly.
+     * @return true if track count, sample counts, and mdat payload bytes match.
      */
     [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 

@@ -4,7 +4,7 @@
 
 /**
  * @file jxl_processor.hpp
- * @brief Defines the IProcessor implementation for JPEG XL files.
+ * @brief Lossless JPEG XL (.jxl) recompressor using libjxl.
  */
 
 #ifndef CHISEL_JXL_PROCESSOR_HPP
@@ -18,11 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for JPEG XL (.jxl) files using libjxl.
-     *
-     * @details This processor performs a full decode and re-encode cycle
-     * to ensure the file is saved with lossless settings
-     * (e.g., "modular" mode, effort 9).
+     * @brief Re-encodes lossless JPEG XL frames at effort 9 with libjxl, skipping lossy and jbrd files.
+     * @details Preserves color profile/ICC and Exif/xml /jumb boxes when preserve_metadata is true.
+     * @see https://github.com/Snesnopic/chisel/wiki/JxlProcessor
      */
     class JxlProcessor final : public IProcessor {
     public:
@@ -52,15 +50,10 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a JXL file losslessly using libjxl.
-         *
-         * Performs a full decode and re-encode cycle, forcing
-         * lossless settings (JxlEncoderSetFrameLossless) and
-         * high effort (level 9).
-         *
+         * @brief Decodes lossless JXL frames and re-encodes at effort 9; copies lossy and jbrd files unchanged.
          * @param input Path to the source JXL file.
          * @param output Path to write the optimized JXL file.
-         * @param options Processing options.
+         * @param options Processing options (preserve_metadata).
          * @throws std::runtime_error if libjxl init or processing fails.
          */
         void recompress(const std::filesystem::path& input,
@@ -69,11 +62,7 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two JXL files pixel by pixel.
-         *
-         * Decodes both images into a raw RGBA8 buffer using libjxl
-         * and compares the buffers and dimensions.
-         *
+         * @brief Decodes both JXL files to RGBA8 with libjxl and compares dimensions and pixel buffers.
          * @param a Path to the first JXL file.
          * @param b Path to the second JXL file.
          * @return true if pixel data and dimensions match, false otherwise.
@@ -81,7 +70,7 @@ namespace chisel {
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 
         /**
-         * @brief True when the image carries a C2PA manifest (jumb box).
+         * @brief Returns true when the JXL container holds a C2PA manifest in a jumb or brob box.
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
     };

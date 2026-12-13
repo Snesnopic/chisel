@@ -4,7 +4,7 @@
 
 /**
  * @file optigif_processor.hpp
- * @brief Defines the IProcessor implementation for GIF files using optigif.
+ * @brief Declares OptigifProcessor for GIF files.
  */
 
 #ifndef CHISEL_OPTIGIF_PROCESSOR_HPP
@@ -18,14 +18,8 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for GIF files using optigif.
- *
- * optigif rebuilds frame structure (crop, disposal, transparency, palettes)
- * and searches LZW dictionary restart points on the same in-memory model.
- * Registered in ProcessorRegistry in place of the old gifsicle-based
- * GifProcessor and flexiGIF-based FlexiGifProcessor, which each only did one
- * half of that job and handed the file back and forth; both have since been
- * removed.
+ * @brief Losslessly recompresses GIFs with optigif (restructure, LZW restart search at alignment 640).
+ * @see https://github.com/Snesnopic/chisel/wiki/OptigifProcessor
  */
 class OptigifProcessor final : public IProcessor {
 public:
@@ -55,7 +49,7 @@ public:
     // --- operations ---
 
     /**
-     * @brief Losslessly recompresses a GIF file using optigif.
+     * @brief Runs optigif::recompress_file() with restructure, LZW restart search (alignment 640), and pool sharing.
      * @param input Path to the source GIF file.
      * @param output Path to write the optimized GIF file.
      * @param options Processing options.
@@ -65,10 +59,10 @@ public:
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
 
     /**
-     * @brief Compares two GIF files by decoding both to rendered frames and delays.
+     * @brief Compares played canvas sequences and durations of both GIFs via gif_animations_equal().
      * @param a First GIF file.
      * @param b Second GIF file.
-     * @return true if every decoded frame and delay is identical.
+     * @return true if both GIFs play back identical canvases and durations.
      */
     [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 

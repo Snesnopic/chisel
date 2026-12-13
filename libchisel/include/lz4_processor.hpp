@@ -14,8 +14,9 @@
 namespace chisel {
 
 /**
- * @brief Processor for standalone LZ4 compressed files.
- * @details Decompresses LZ4 frames and recompresses them using LZ4HC at the maximum compression level (12).
+ * @brief Decompresses LZ4 frames for inner optimization and repacks at LZ4HC level 12.
+ * @details Disables frame content and block checksums when preserve_metadata is false.
+ * @see https://github.com/Snesnopic/chisel/wiki/Lz4Processor
  */
 class Lz4Processor final : public ContainerProcessor {
 public:
@@ -39,8 +40,10 @@ public:
 
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+    /// @brief Decompresses all concatenated LZ4 frames into a temporary file, or returns std::nullopt if damaged.
     std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+    /// @brief Recompresses the extracted file into an LZ4HC level 12 frame via LZ4F_compressFrame.
     std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
 };
 

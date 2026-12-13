@@ -4,7 +4,7 @@
 
 /**
  * @file bzip2_processor.hpp
- * @brief Processor for BZIP2 files.
+ * @brief Processor for bzip2 (.bz2) compressed streams.
  */
 
 #ifndef CHISEL_BZIP2_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Bzip2 files.
+     * @brief Extracts concatenated bzip2 streams for recursive processing and re-encodes at block size 9.
+     * @see https://github.com/Snesnopic/chisel/wiki/Bzip2Processor
      */
     class Bzip2Processor final : public ContainerProcessor {
     public:
@@ -43,8 +44,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Decodes all concatenated bzip2 streams to a temp file, or returns std::nullopt if damaged.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Re-encodes the extracted payload with bzlib at blockSize100k 9 and default workFactor 0.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

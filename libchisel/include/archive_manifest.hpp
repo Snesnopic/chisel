@@ -4,7 +4,7 @@
 
 /**
  * @file archive_manifest.hpp
- * @brief Archive extraction that remembers every entry, so the archive can be rebuilt as it was.
+ * @brief Libarchive manifest extraction, rebuilding, signature detection, and read-back verification.
  */
 
 #ifndef CHISEL_ARCHIVE_MANIFEST_HPP
@@ -23,7 +23,7 @@ struct archive_entry;
 namespace chisel {
 
 /**
- * @brief An archive entry as read, and where its data was extracted.
+ * @brief One libarchive entry header with its extracted regular-file path and ZIP store flag.
  */
 struct ArchiveItem {
     std::shared_ptr<archive_entry> entry; ///< original header: name, type, times, mode, owner, links
@@ -31,7 +31,7 @@ struct ArchiveItem {
 };
 
 /**
- * @brief Every entry of an archive, in archive order.
+ * @brief Ordered list of archive entries and the detected libarchive format code.
  */
 struct ArchiveManifest {
     std::vector<ArchiveItem> items;
@@ -39,7 +39,7 @@ struct ArchiveManifest {
 };
 
 /**
- * @brief Extracts the regular entries of an archive into dest_dir, keeping a manifest of all entries.
+ * @brief Extracts regular non-hardlink entries via libarchive into dest_dir and records all headers.
  *
  * Symlinks, hardlinks, directories and special files are only recorded, never created on disk.
  * Entries whose path is unsafe or collides with an earlier one (e.g. differing only by case on
@@ -51,22 +51,21 @@ std::optional<ArchiveManifest> read_archive_manifest(const std::filesystem::path
                                                      std::string_view tag);
 
 /**
- * @brief libarchive's message for its last error, or a placeholder when it gave none.
+ * @brief Returns archive_error_string(a), or "no reason given" when libarchive sets none.
  */
 std::string archive_error(archive* a);
 
 /**
- * @brief Where to extract an entry: its own path under dest_dir, or a folder of its own when that
- * path is unsafe, already taken or too long.
+ * @brief Resolves a safe extraction path under dest_dir, falling back to `.chisel-<n>/entry<ext>`.
  */
 std::filesystem::path entry_extraction_path(std::string name, const std::filesystem::path& dest_dir,
                                             std::size_t index);
 
-/// @brief Paths of the extracted entries, for the executor to process.
+/// @brief Returns paths of all regular entries extracted to disk in manifest order.
 std::vector<std::filesystem::path> manifest_files(const ArchiveManifest& manifest);
 
 /**
- * @brief Whether a zip carries a digital signature that repacking would invalidate.
+ * @brief Checks a ZIP for an APK v2+ signing block or package signature entries via libarchive.
  *
  * Detects signed JAR/APK/XPI entries, the APK Signature Scheme v2+ block, and the signature
  * parts of APPX/MSIX, NuGet, OPC (OOXML, XPS, VSIX), ODF, EPUB and iOS app packages.
@@ -74,14 +73,14 @@ std::vector<std::filesystem::path> manifest_files(const ArchiveManifest& manifes
 bool archive_is_signed(const std::filesystem::path& input);
 
 /**
- * @brief Reads a rebuilt archive back and compares it with the manifest it was written from.
+ * @brief Re-reads a rebuilt archive via libarchive and compares entry headers and bytes with manifest.
  * @return Empty when every entry has the manifest's name, type, link and current data, in order;
  * otherwise the first difference.
  */
 std::string compare_archive_manifest(const std::filesystem::path& rebuilt, const ArchiveManifest& manifest);
 
 /**
- * @brief Writes the manifest's entries, in order, with their original headers and current data.
+ * @brief Writes manifest entries to a libarchive writer, keeping store/deflate and bare ZIP mimetype.
  * @param a A writer already set to the output format and opened.
  */
 bool write_archive_manifest(archive* a, const ArchiveManifest& manifest, std::string_view tag);

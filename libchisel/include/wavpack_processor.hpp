@@ -4,7 +4,7 @@
 
 /**
  * @file wavpack_processor.hpp
- * @brief Defines the IProcessor implementation for WavPack audio files.
+ * @brief Declares WavPackProcessor for WavPack audio recompression and cover extraction.
  */
 
 #ifndef CHISEL_WAVPACK_PROCESSOR_HPP
@@ -18,10 +18,12 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for WavPack files (.wv) using libwavpack.
+     * @brief Recompresses WavPack (.wv) audio losslessly at very-high xmode 6 and extracts APEv2 cover art.
      *
-     * Performs a full decode and re-encode cycle using the highest
-     * compression settings. Also handles copying of APEv2 tags.
+     * Decodes and re-encodes with libwavpack using CONFIG_VERY_HIGH_FLAG | CONFIG_EXTRA_MODE
+     * (xmode 6), merging sibling .wvc correction files via OPEN_WVC, and copies APEv2 tags
+     * and leading ID3v2 tags when preserve_metadata is true.
+     * @see https://github.com/Snesnopic/chisel/wiki/WavPackProcessor
      */
     class WavPackProcessor final : public IProcessor {
     public:
@@ -51,12 +53,11 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a WavPack file using libwavpack.
+         * @brief Re-encodes WavPack losslessly with CONFIG_VERY_HIGH_FLAG and xmode 6; passes standalone .wvc through.
          *
-         * Performs a full decode and re-encode cycle using the
-         * "very high" compression flag (CONFIG_VERY_HIGH_FLAG).
-         * This processor correctly handles both single (.wv) and
-         * dual-file (.wv + .wvc) inputs.
+         * Decodes with OPEN_TAGS | OPEN_WVC (merging sibling .wvc correction files)
+         * and re-encodes losslessly with CONFIG_VERY_HIGH_FLAG | CONFIG_EXTRA_MODE
+         * (xmode 6), copying APEv2 tags and leading ID3v2 tags when preserving metadata.
          *
          * @param input Path to the source WavPack file (.wv).
          * @param output Path to write the optimized WavPack file.
@@ -67,7 +68,7 @@ namespace chisel {
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
-         * @brief Extracts embedded APEv2 cover art for separate reoptimization.
+         * @brief Extracts embedded cover art via AudioMetadataUtil into a temporary directory.
          * @param input_path Path to the source file.
          * @return ExtractedContent struct or nullopt if no cover art was found.
          */
@@ -75,7 +76,7 @@ namespace chisel {
             const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Rebuilds the file from extracted cover art content.
+         * @brief Reinserts optimized cover art via AudioMetadataUtil while preserving foreign leading ID3v2 tags.
          * @param content The ExtractedContent struct.
          * @param options Processing options.
          * @return Path to the finalized file.
@@ -85,7 +86,7 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two WavPack files by decoding them to raw PCM and comparing.
+         * @brief Compares decoded WavPack PCM samples and parameters, or raw bytes for standalone .wvc files.
          *
          * @param a First WavPack file.
          * @param b Second WavPack file.

@@ -4,7 +4,7 @@
 
 /**
  * @file rdb_processor.hpp
- * @brief Processor for RDB files.
+ * @brief Declares RdbProcessor for extracting and rebuilding RDB archives.
  */
 
 #ifndef CHISEL_RDB_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Rdb files.
+     * @brief Extracts embedded payloads from RDB archives and rebuilds the archive with updated offsets and sizes.
+     * @see https://github.com/Snesnopic/chisel/wiki/RdbProcessor
      */
     class RdbProcessor final : public ContainerProcessor {
     public:
@@ -43,8 +44,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Extracts all in-bounds, non-empty RDB entries to numbered .bin files in a temporary directory.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Reassembles the RDB header, UTF-16 index with updated offsets and sizes, and processed payloads.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file jpeg_transcode.hpp
- * @brief Lossless re-encoding of one JPEG image held in memory, shared by the processors that carry JPEG data.
+ * @brief Lossless in-memory JPEG coefficient transcoding (mozjpeg + jpegultrascan) and pixel decoding.
  */
 
 #ifndef CHISEL_JPEG_TRANSCODE_HPP
@@ -19,7 +19,7 @@
 namespace chisel::jpeg {
 
 /**
- * @brief Which markers of an image survive re-encoding.
+ * @brief Policy controlling which APP/COM markers and replacement XMP/EXIF survive transcoding.
  */
 struct MarkerPolicy {
     bool keep_all = true;                    ///< preserve metadata
@@ -29,7 +29,7 @@ struct MarkerPolicy {
 };
 
 /**
- * @brief Which scan layouts a re-encoding may choose from.
+ * @brief Controls whether transcode() may switch between progressive and baseline scan layouts.
  */
 enum class ScanMode {
     Smallest, ///< progressive or sequential, whichever is smaller
@@ -37,9 +37,7 @@ enum class ScanMode {
 };
 
 /**
- * @brief Losslessly re-encodes one JPEG image held in memory. Under ScanMode::Smallest it keeps the smallest of a
- *        progressive encoding with mozjpeg's scans, one with the scans jpegultrascan finds, and a baseline one: on
- *        small images the headers of the progressive scans outweigh their gain.
+ * @brief Losslessly transcodes DCT coefficients via mozjpeg, trying progressive, jpegultrascan, and baseline.
  * @throws Interrupted when a stop is requested during the scan search.
  * @param clean Set when libjpeg read the image to exactly the end of @p in, without warnings; otherwise the image
  *        is damaged and @p out is left empty.
@@ -49,7 +47,7 @@ bool transcode(std::span<const uint8_t> in, const MarkerPolicy& policy, ScanMode
                bool& clean);
 
 /**
- * @brief Decoded samples of an image.
+ * @brief Interleaved 8-bit decoded pixel buffer with image width, height, and channel count.
  */
 struct Pixels {
     int width = 0;
@@ -60,7 +58,7 @@ struct Pixels {
 };
 
 /**
- * @brief Decodes the first image of a JPEG held in memory.
+ * @brief Decodes a JPEG from memory into interleaved scanlines in @p px using libjpeg.
  * @return False if it can't be decoded.
  */
 bool decode_pixels(std::span<const uint8_t> in, Pixels& px);

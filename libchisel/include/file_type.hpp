@@ -4,7 +4,7 @@
 
 /**
  * @file file_type.hpp
- * @brief Defines the central enumeration for container formats and utility functions.
+ * @brief ContainerFormat enum, format lookup tables, and format conversion helpers.
  *
  * This file provides the core ContainerFormat enum, which classifies all
  * archive-like formats chisel can interact with. It also provides maps
@@ -23,10 +23,7 @@
 namespace chisel {
 
 /**
- * @brief Enumerates all known container types chisel can process.
- *
- * This is used to identify formats that can be extracted (e.g., Zip, Odf)
- * or formats that are containers but treated as single files (e.g., Pdf).
+ * @brief Classifies container and archive formats handled across libchisel processors.
  */
 enum class ContainerFormat {
     Zip,
@@ -69,7 +66,7 @@ enum class ContainerFormat {
     Unknown
 };
 
-///< Map linking MIME type strings to their corresponding ContainerFormat.
+/// @brief Maps MIME type strings to ContainerFormat values (used by ArchiveProcessor).
 inline const std::unordered_map<std::string, ContainerFormat> mime_to_format = {
     { "application/zip",              ContainerFormat::Zip },
     { "application/x-zip-compressed", ContainerFormat::Zip },
@@ -124,7 +121,7 @@ inline const std::unordered_map<std::string, ContainerFormat> mime_to_format = {
 };
 
 /**
- * @brief Converts a ContainerFormat enum to its lowercase string representation.
+ * @brief Maps a ContainerFormat value to its lowercase extension/identifier string (or "unknown").
  * @param fmt The ContainerFormat enum value.
  * @return A string (e.g., "zip", "pdf", "unknown").
  */
@@ -172,7 +169,7 @@ inline std::string container_format_to_string(const ContainerFormat fmt) {
 }
 
 /**
- * @brief Parses a string (typically a file extension) into a ContainerFormat.
+ * @brief Parses a case-insensitive extension string (without leading dot) into a ContainerFormat.
  *
  * The input string is case-insensitive (e.g., "zip", "Zip", "ZIP" all work).
  *
@@ -231,22 +228,18 @@ inline std::optional<ContainerFormat> parse_container_format(const std::string &
 }
 
 /**
- * @brief Checks if a format is readable by the archive processor (libarchive).
+ * @brief Reports whether fmt is any ContainerFormat other than ContainerFormat::Unknown.
  * @param fmt The ContainerFormat to check.
- * @return true if the format is supported for reading.
+ * @return True if fmt != ContainerFormat::Unknown.
  */
 inline bool can_read_format(const ContainerFormat fmt) {
     return fmt != ContainerFormat::Unknown;
 }
 
 /**
- * @brief Checks if a format is writable by the archive processor (libarchive).
- *
- * This is used to determine if an archive can be *re-created*.
- * Formats like RAR can be read but not written.
- *
+ * @brief Reports whether fmt is writable (false for Wim, Cfbf, Mp4, and Unknown).
  * @param fmt The ContainerFormat to check.
- * @return true if libarchive supports writing this format.
+ * @return True if the format is in the writable ContainerFormat set.
  */
 inline bool can_write_format(const ContainerFormat fmt) {
     // libarchive doesn't write on RAR, WIM
@@ -291,7 +284,7 @@ inline bool can_write_format(const ContainerFormat fmt) {
     }
 }
 
-///< Map linking common file extensions (lowercase) to their primary MIME type.
+/// @brief Maps lowercase leading-dot extensions to primary MIME type strings.
 static const std::unordered_map<std::string, std::string> ext_to_mime = {
     // archives
     {".zip",    "application/zip"},

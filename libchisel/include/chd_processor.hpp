@@ -4,7 +4,7 @@
 
 /**
  * @file chd_processor.hpp
- * @brief Processor for MAME CHD (Compressed Hunks of Data) v5 disc and disk images.
+ * @brief Processor for MAME CHD v5 disc and disk images.
  */
 
 #ifndef CHISEL_CHD_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Recompresses every hunk of a CHD v5 with the smallest of the codecs its header lists.
-     *
-     * @details Hunks in lzma, zlib, huff, flac, cdlz, cdzl and cdfl, and uncompressed ones, are decoded and
-     * encoded again with a harder search (LZMA nice lengths, zopfli, FLAC precision and model search); a
-     * hunk keeps its own bytes unless a candidate is smaller and decodes back to the same data. The codec
-     * list, hunk size, header, metadata and SHA-1s stay as they are, so chdman and libchdr read the result.
+     * @brief Recompresses CHD v5 hunks with LZMA1, libdeflate/zopfli, and FLAC across header-listed codecs.
+     * @details Retries lzma, zlib, huff, flac, cdlz, cdzl, cdfl, and raw hunks in 64 MiB batches, keeping header, metadata, and SHA-1s intact.
+     * @see https://github.com/Snesnopic/chisel/wiki/ChdProcessor
      */
     class ChdProcessor final : public IProcessor {
     public:
@@ -48,10 +45,11 @@ namespace chisel {
         [[nodiscard]] bool can_recompress() const noexcept override { return true; }
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
+        /// @brief Recompresses CHD v5 hunks using LZMA1 (nice 16..273), libdeflate 12/zopfli, and FLAC level 8.
         void recompress(const std::filesystem::path& input_path,
                         const std::filesystem::path& output_path, const ProcessingOptions& options) override;
 
-        /// Decodes every hunk of both files, regenerating CD sector ECC, and compares the data.
+        /// @brief Compares headers, metadata, and decoded hunks (with CD ECC regenerated) and CRC-16s.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;
     };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file thread_pool.hpp
- * @brief Defines a simple, modern, and thread-safe thread pool.
+ * @brief Fixed-size ThreadPool with cooperative cancellation and nested parallel_for() work sharing.
  *
  * This file contains the ThreadPool class used by ProcessorExecutor
  * to parallelize file processing tasks.
@@ -27,7 +27,7 @@ namespace chisel {
 
 // custom stop token to replace std::stop_token
 /**
- * @brief Represents stop_token.
+ * @brief Lightweight read-only view of a ThreadPool's atomic stop flag for cooperative cancellation.
  */
 class stop_token {
     const std::atomic<bool>* stop_flag_{nullptr};
@@ -35,19 +35,19 @@ public:
     stop_token() = default;
     explicit stop_token(const std::atomic<bool>* flag) : stop_flag_(flag) {}
 
+    /// @brief Reports whether cancellation has been requested (acquire load).
     [[nodiscard]] bool stop_requested() const noexcept {
         return stop_flag_ && stop_flag_->load(std::memory_order_acquire);
     }
 };
 
 /**
- * @brief Thrown out of a pool task's work once a stop is requested: what it was doing is incomplete
- *        and must be discarded.
+ * @brief Exception thrown when a parallel_for() loop is aborted by a stop request.
  */
 struct Interrupted {};
 
 /**
- * @brief A simple fixed-size thread pool for executing tasks concurrently.
+ * @brief Fixed-size worker pool with priority queuing, cooperative stop, and nested parallel_for().
  *
  * @details This pool uses std::thread internally. It handles joining on
  * destruction and supports cooperative cancellation via a custom stop_token.
@@ -59,20 +59,19 @@ struct Interrupted {};
 class ThreadPool {
 public:
     /**
-     * @brief Constructs the thread pool and starts worker threads.
+     * @brief Starts the worker thread pool (defaults to hardware_concurrency() / 2, minimum 1).
      * @param threads The number of worker threads to create. Defaults to
      * half the hardware concurrency, or 1 if that's zero.
      */
     explicit ThreadPool(unsigned threads = std::thread::hardware_concurrency() / 2);
 
     /**
-     * @brief Destructor.
-     * Automatically requests stop and joins all worker threads.
+     * @brief Sets the stop flag, wakes workers, and joins all worker threads.
      */
     ~ThreadPool();
 
     /**
-     * @brief Enqueues a task to be executed by a worker thread.
+     * @brief Appends a task accepting stop_token to the back of the queue and returns its future.
      *
      * The task must be a callable that accepts a `stop_token`.
      *
@@ -87,7 +86,7 @@ public:
     }
 
     /**
-     * @brief Like enqueue(), but the task runs before the tasks already waiting.
+     * @brief Prepends a task accepting stop_token to the front of the queue and returns its future.
      */
     template<class F>
     auto enqueue_front(F&& f) -> std::future<std::invoke_result_t<F, stop_token>> {
@@ -95,12 +94,12 @@ public:
     }
 
     /**
-     * @brief Blocks the calling thread until all pending tasks are complete.
+     * @brief Blocks until all queued and running tasks have completed.
      */
     void wait_idle();
 
     /**
-     * @brief Runs @p body(i) for every i in [0, n) and returns once all of them are done.
+     * @brief Executes @p body(i) for i in [0, n), sharing work with idle pool workers when called on a worker.
      *
      * @details Called from one of this pool's tasks, the iterations are shared with idle workers, and the
      * caller runs iterations itself rather than block while any are left; it can be nested. Called from
@@ -111,33 +110,32 @@ public:
     void parallel_for(std::size_t n, const std::function<void(std::size_t)>& body);
 
     /**
-     * @brief parallel_for() for C libraries: runs @p body(arg, i) for every i in [0, n) on the pool
-     *        @p pool points to. It doesn't throw Interrupted: the caller asks stop_requested_c() instead.
+     * @brief C-callback wrapper around parallel_for() that suppresses Interrupted exceptions.
      */
     static void parallel_for_c(void* pool, std::size_t n, void (*body)(void* arg, std::size_t i), void* arg);
 
     /**
-     * @brief Whether a stop was requested.
+     * @brief Reports whether a stop has been requested on this pool (acquire load).
      */
     [[nodiscard]] bool stop_requested() const noexcept { return stop_flag_.load(std::memory_order_acquire); }
 
     /**
-     * @brief stop_requested() for C libraries, on the pool @p pool points to: nonzero once a stop is requested.
+     * @brief C-callable wrapper returning 1 if the pool has a stop requested, or 0 otherwise.
      */
     static int stop_requested_c(void* pool);
 
     /**
-     * @brief The pool whose worker is running the calling thread, or nullptr.
+     * @brief Returns the ThreadPool owning the calling worker thread, or nullptr outside any worker.
      */
     [[nodiscard]] static ThreadPool* current() noexcept;
 
     /**
-     * @brief Number of worker threads.
+     * @brief Returns the number of worker threads owned by this pool.
      */
     [[nodiscard]] std::size_t size() const noexcept { return workers_.size(); }
 
     /**
-     * @brief Requests all worker threads to stop and clears the task queue.
+     * @brief Sets the stop flag, discards all unstarted queued tasks, and wakes workers and wait_idle().
      *
      * Pending tasks that have not started will be discarded.
      * Tasks currently running will be notified via their stop_token.
@@ -146,7 +144,7 @@ public:
 
 private:
     /**
-     * @brief The iterations of one parallel_for() call, owned by its caller's stack.
+     * @brief Stack-allocated coordination state for one active parallel_for() invocation.
      */
     struct LoopGroup {
         const std::function<void(std::size_t)>* body = nullptr;
@@ -181,7 +179,7 @@ private:
     }
 
     /**
-     * @brief Runs one unclaimed iteration of the newest open loop, if there is one.
+     * @brief Claims and executes one iteration from the most recently pushed active LoopGroup.
      * @param lock A lock on queue_mutex_, released while the iteration runs.
      * @return true if an iteration ran.
      */

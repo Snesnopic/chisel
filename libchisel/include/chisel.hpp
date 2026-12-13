@@ -4,7 +4,7 @@
 
 /**
  * @file chisel.hpp
- * @brief Public API for the Chisel library.
+ * @brief High-level blocking API and observer interface for libchisel.
  */
 
 #ifndef CHISEL_HPP
@@ -33,7 +33,7 @@
 namespace chisel {
 
 /**
- * @brief Interface for receiving progress and status events during execution.
+ * @brief Callback interface for per-file progress, skip, error, and log notifications.
  * @note Callbacks are invoked concurrently from multiple worker threads during
  * the recompression phase (one per in-flight file), not serialized onto a
  * single thread. Implementations must synchronize any shared state they touch.
@@ -42,13 +42,13 @@ struct ChiselObserver {
     virtual ~ChiselObserver() = default;
 
     /**
-     * @brief Called when processing of a file begins.
+     * @brief Invoked when recompression of a file or finalization of a container begins.
      * @param path Path to the file.
      */
     virtual void onFileStart([[maybe_unused]] const std::filesystem::path& path) {}
 
     /**
-     * @brief Called when processing of a file finishes.
+     * @brief Invoked when a file finishes, is skipped in Phase 2 (with zero sizes), or a container finishes.
      * @param path Path to the file.
      * @param size_before Original file size.
      * @param size_after New file size.
@@ -60,7 +60,7 @@ struct ChiselObserver {
                               [[maybe_unused]] bool replaced) {}
 
     /**
-     * @brief Called when an error occurs during processing.
+     * @brief Invoked when recompression or container finalization fails with an error.
      * @param path Path to the file.
      * @param error Error message.
      */
@@ -68,7 +68,7 @@ struct ChiselObserver {
                              [[maybe_unused]] const std::string& error) {}
 
     /**
-     * @brief Called when a file is left untouched without being processed.
+     * @brief Invoked when a file is skipped during analysis or a container is skipped during finalization.
      * @param path Path to the file.
      * @param reason Why, e.g. "Digitally signed", "Empty file" or "Unsupported format".
      */
@@ -76,8 +76,8 @@ struct ChiselObserver {
                                [[maybe_unused]] const std::string& reason) {}
 
     /**
-     * @brief Called to log a message.
-     * @param level Log level.
+     * @brief Invoked for each library log message forwarded through an internal BridgeLogSink.
+     * @param level Integer value of chisel::LogLevel.
      * @param msg Log message.
      * @param tag Log tag.
      */
@@ -86,14 +86,15 @@ struct ChiselObserver {
 };
 
 /**
- * @brief Main interface for the Chisel library.
+ * @brief Blocking facade that configures and runs the three-phase lossless recompression pipeline.
  *
- * @details Wraps the optimization pipeline into a simple, blocking API.
- * Uses PIMPL idiom to hide internal dependencies.
+ * @details Wraps ProcessorRegistry, EventBus, and ProcessorExecutor behind a PIMPL interface.
  */
 class Chisel {
 public:
+    /// @brief Constructs a Chisel instance with default options and all built-in processors.
     Chisel();
+    /// @brief Requests stop on any active run and destroys the instance.
     ~Chisel();
 
     Chisel(const Chisel&) = delete;
@@ -104,46 +105,39 @@ public:
     // --- Configuration ---
 
     /**
-     * @brief Enable or disable metadata preservation.
-     * Default: true.
+     * @brief Controls whether processors preserve non-essential metadata (default: true).
      */
     Chisel& preserveMetadata(bool val);
 
     /**
-     * @brief Enable or disable raw checksum verification.
-     * Default: false.
+     * @brief Controls post-recompression integrity verification via IProcessor::raw_equal() (default: false).
      */
     Chisel& verifyChecksums(bool val);
 
     /**
-     * @brief Enable or disable the optimization of digitally signed files, which invalidates their signatures.
-     * Default: false (signed files are left untouched).
+     * @brief Controls whether digitally signed files are processed, invalidating signatures (default: false).
      */
     Chisel& breakSignatures(bool val);
 
     /**
-     * @brief Enable or disable dry-run mode.
-     * Default: false.
+     * @brief Controls dry-run mode, running recompression without writing output files (default: false).
      */
     Chisel& dryRun(bool val);
 
     /**
-     * @brief Set the number of worker threads to use.
-     * Default: hardware concurrency / 2.
+     * @brief Sets the worker thread count; 0 selects hardware_concurrency() / 2, minimum 1.
      */
     Chisel& threads(unsigned val);
 
     /**
-     * @brief Checks whether the input file is processable by any of the currently registered Processors.
-     * Matches as recompress() does: by detected MIME type, then by extension when no processor takes that type.
-     * @param path File to check
-     * @return True if the file is compatible with any of the processors, false otherwise
+     * @brief Checks whether a regular file matches any registered processor by MIME type or extension.
+     * @param path File to check.
+     * @return True if the path is a regular file supported by MIME type or extension, false otherwise.
      */
     [[nodiscard]] bool isCompatible(const std::filesystem::path &path) const;
 
     /**
-     * @brief Returns an std::set of string_views, containing all file extensions that have at least
-     * one Processor that support it.
+     * @brief Collects the sorted set of all file extensions supported by registered processors.
      * @return A set of string views with all supported extensions.
      */
     [[nodiscard]] std::set<std::string_view> supportedExtensions() const;
@@ -156,70 +150,60 @@ public:
     [[nodiscard]] FileCategory category(std::string_view extension) const;
 
     /**
-     * @brief Returns an std::set of string_views, containing all mime types that have at least
-     * one Processor that support it.
-     * @return A set of string views with all supported mime types.
+     * @brief Collects the sorted set of all MIME types supported by registered processors.
+     * @return A set of string views with all supported MIME types.
      */
     [[nodiscard]] std::set<std::string_view> supportedMimeTypes() const;
 
     /**
-     * @brief Returns the current version of the library as a string_view.
+     * @brief Returns the libchisel version string from the CHISEL_VERSION build macro.
      * @return The current version of libchisel.
      */
     [[nodiscard]] static std::string_view version();
     /**
-     * @brief Set a separate output directory, mirroring the inputs' folder structure.
-     * A single input file is written to this path as a file, unless it's an existing directory.
-     * Files that can't be improved are copied unchanged, unless copyUnchanged(false).
-     * Default: empty (in-place).
+     * @brief Sets a separate output file or directory instead of replacing inputs in place (default: empty).
+     * @note A single input file writes directly to this path unless it is an existing directory; otherwise the inputs' folder structure is mirrored below it.
      */
     Chisel& outputDirectory(const std::filesystem::path& dir);
 
     /**
-     * @brief With an output directory, copy the files that can't be improved there as they are.
-     * When false, the output directory gets only the files that got smaller.
-     * Default: true.
+     * @brief Controls copying unimproved inputs into the output directory (default: true).
      */
     Chisel& copyUnchanged(bool val);
 
     /**
-     * @brief Let a JPEG switch between baseline and progressive, whichever is smaller.
-     * When false, each JPEG keeps its scan type: baseline stays baseline, progressive stays progressive.
-     * Default: true.
+     * @brief Allows JPEGs to switch between baseline and progressive scans when smaller (default: true).
      */
     Chisel& progressiveJpeg(bool val);
 
     /**
-     * @brief Search FLAC encodings exhaustively, encoding every block size and predictor exactly.
-     * Smaller files, at many times the time. When false, flacoutcpp works from its estimates.
-     * Default: false.
+     * @brief Enables exhaustive FLAC block-size and predictor search in flacoutcpp (default: false).
      */
     Chisel& exhaustiveFlac(bool val);
 
     // --- Observability ---
 
     /**
-     * @brief Sets the observer for progress events.
-     * The caller retains ownership of the observer.
+     * @brief Registers a non-owning observer for file progress and log callbacks (nullptr disables).
      */
     void setObserver(ChiselObserver* observer) const;
 
     // --- Execution ---
 
     /**
-     * @brief Recompresses a list of files. Blocks until completion.
+     * @brief Runs the blocking three-phase pipeline on the given paths and waits for completion.
      * @param paths List of file paths to process.
      */
     void recompress(const std::vector<std::filesystem::path>& paths) const;
 
     /**
-     * @brief Recompresses a single file. Blocks until completion.
+     * @brief Runs the blocking three-phase pipeline on a single file path.
      * @param path Path to the file to process.
      */
     void recompress(const std::filesystem::path& path) const;
 
     /**
-     * @brief Recompresses a list of files. Blocks until completion.
+     * @brief Converts string paths to filesystem paths and runs the blocking pipeline on them.
      * @param paths List of file paths (as strings) to process.
      */
     void recompress(const std::vector<std::string>& paths) const;
@@ -227,13 +211,13 @@ public:
     // --- Control ---
 
     /**
-     * @brief Requests cancellation. Thread-safe.
+     * @brief Requests cooperative cancellation of the currently running ProcessorExecutor (thread-safe).
      */
     void stop() const;
 
 private:
     /**
-     * @brief Represents Impl.
+     * @brief Holds internal registry, event bus, options, observer, and active executor pointer.
      */
     struct Impl;
     std::unique_ptr<Impl> impl_;

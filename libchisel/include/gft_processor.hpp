@@ -4,7 +4,7 @@
 
 /**
  * @file gft_processor.hpp
- * @brief Processor for GFT files.
+ * @brief Container processor for GFT files wrapping an embedded image.
  */
 
 #ifndef CHISEL_GFT_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Gft files.
+     * @brief Extracts and re-wraps the embedded image payload inside GFT containers.
+     * @see https://github.com/Snesnopic/chisel/wiki/GftProcessor
      */
     class GftProcessor final : public ContainerProcessor {
     public:
@@ -44,8 +45,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Extracts the payload after the GFT header (magic "TGF") as a PNG, JPEG, GIF, or raw binary.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Rebuilds the GFT file by prepending the original header to the optimized payload.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file tiff_processor.hpp
- * @brief Defines the IProcessor implementation for TIFF image files.
+ * @brief Declares TiffProcessor for lossless Deflate recompression of TIFF files.
  */
 
 #ifndef CHISEL_TIFF_PROCESSOR_HPP
@@ -18,17 +18,13 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for TIFF files using libtiff.
+     * @brief Recompresses TIFF/BigTIFF strips and tiles with Deflate via tiff_rewriter, preserving IFD structure.
      *
-     * @details This processor standardizes TIFF files by decoding them
-     * to a raw RGBA8 pixel buffer and re-encoding them using
-     * maximum Deflate (Zip) compression. Since that conversion is only
-     * bit-exact for already-8-bit-per-sample integer data, low-bit-depth
-     * (1/2/4-bit) palette images are instead re-encoded keeping their
-     * original indexed layout and colormap. Files with 16/32-bit samples,
-     * floating point data, or CMYK color (which would be silently destroyed
-     * by the forced RGBA8 round-trip) are detected upfront and copied
-     * through unchanged instead.
+     * @details Decodes uncompressed, LZW, PackBits, or Deflate strips (and Deflate
+     * tiles) via libtiff, chooses predictor 1 or 2 with libdeflate level 12, encodes
+     * with the smaller of libdeflate 12 and Zopfli, keeps all other IFD entries byte
+     * for byte, and verifies read-back before keeping the output.
+     * @see https://github.com/Snesnopic/chisel/wiki/TiffProcessor
      */
     class TiffProcessor final : public IProcessor {
     public:
@@ -58,7 +54,7 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses the image data of a TIFF with Deflate, keeping every other entry byte for byte.
+         * @brief Rewrites TIFF image data via rewrite_tiff(), copying input unchanged on skip or read-back mismatch.
          *
          * See rewrite_tiff(). A file that can't be rewritten safely, or whose rewrite doesn't read back as
          * the original, is copied unchanged.
@@ -73,7 +69,7 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares the decoded image data of every IFD, see compare_tiff().
+         * @brief Compares all TIFF IFDs' decoded samples and stored sub-IFD/thumbnail bytes via compare_tiff().
          *
          * @param a First TIFF file.
          * @param b Second TIFF file.
@@ -82,7 +78,7 @@ namespace chisel {
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 
         /**
-         * @brief True when the image carries a C2PA manifest (tag 52545).
+         * @brief Returns true when any main-chain TIFF/BigTIFF IFD contains C2PA tag 52545.
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
     };

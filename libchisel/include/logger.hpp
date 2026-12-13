@@ -4,7 +4,7 @@
 
 /**
  * @file logger.hpp
- * @brief Provides a static, thread-safe logging facade.
+ * @brief Static thread-safe Logger facade dispatching messages to registered ILogSink instances.
  *
  * This file defines the Logger class, which serves as the global entry
  * point for all logging within the library. It delegates log messages
@@ -24,7 +24,7 @@ namespace chisel {
 
 
 /**
- * @brief Static logging facade for chisel.
+ * @brief Process-wide, mutex-synchronized logging facade forwarding messages to registered sinks.
  *
  * Provides a global, thread-safe entry point for logging. It delegates
  * log messages to all registered ILogSink implementations.
@@ -32,21 +32,18 @@ namespace chisel {
 class Logger {
 public:
     /**
-     * @brief Add a new log sink to the logger.
-     * The Logger takes ownership of the sink.
-     * This operation is thread-safe.
+     * @brief Appends an owned non-null ILogSink to the global sink list (thread-safe).
      * @param sink Unique pointer to a sink implementation.
      */
     static void add_sink(std::unique_ptr<ILogSink> sink);
 
     /**
-     * @brief Remove all configured sinks.
-     * This operation is thread-safe.
+     * @brief Removes and destroys all registered log sinks (thread-safe).
      */
     static void clear_sinks();
 
     /**
-     * @brief Remove a single previously-registered sink by identity.
+     * @brief Unregisters and destroys the sink matching a raw pointer, if present (thread-safe).
      *
      * Used by callers that register a scoped sink (e.g. Chisel::recompress()'s
      * observer bridge) and need to unregister exactly that instance afterwards,
@@ -58,8 +55,7 @@ public:
     static void remove_sink(const ILogSink* sink);
 
     /**
-     * @brief Log a message to all registered sinks.
-     * This operation is thread-safe.
+     * @brief Dispatches a log message and tag to every registered sink under lock (thread-safe).
      * @param level Severity level.
      * @param msg Message text.
      * @param tag Optional tag (default: "chisel").
@@ -69,9 +65,9 @@ public:
                     std::string_view tag = "chisel");
 
     /**
-     * @brief Converts a LogLevel enum to its string representation.
+     * @brief Maps LogLevel to its uppercase label ("ALL", "DEBUG", "INFO", "WARN", "ERROR", "OFF").
      * @param level The enum value.
-     * @return A constant string (e.g., "DEBUG", "INFO").
+     * @return Constant C-string label (e.g., "DEBUG", "INFO", "WARN"), or "" for unknown values.
      */
     static const char* level_to_string(const LogLevel level) {
         switch (level) {
@@ -86,8 +82,7 @@ public:
     }
 
     /**
-     * @brief Converts a string to its LogLevel enum representation.
-     * Case-sensitive. Returns LogLevel::Error if not matched.
+     * @brief Parses an uppercase level name ("ALL", "DEBUG", "INFO", "WARNING", "OFF"), defaulting to Error.
      * @param level The string value (e.g., "DEBUG", "INFO").
      * @return The corresponding LogLevel enum.
      */
@@ -105,9 +100,9 @@ public:
         return LogLevel::Error; // Default fallback
     }
 private:
-    ///< List of all registered sink implementations.
+    /// List of all registered sink implementations.
     static std::vector<std::unique_ptr<ILogSink>> sinks_;
-    ///< Protects access to the sinks_ vector.
+    /// Protects access to the sinks_ vector.
     static std::mutex mtx_;
 };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file sqlite_processor.hpp
- * @brief Defines the IProcessor implementation for SQLite database files.
+ * @brief Declares SqliteProcessor for compacting SQLite 3 databases.
  */
 
 #ifndef CHISEL_SQLITE_PROCESSOR_HPP
@@ -18,11 +18,10 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for SQLite database files using sqlite3.
+     * @brief Compacts SQLite 3 databases with VACUUM INTO while preserving WAL mode and legacy schema format 1.
      *
-     * @details This processor optimizes SQLite databases by performing
-     * a `VACUUM` and `ANALYZE` operation, which rebuilds the
-     * database file and updates statistics, potentially reducing file size.
+     * @details Skips databases with -wal, -shm, or -journal sidecars and schema formats 2 or 3.
+     * @see https://github.com/Snesnopic/chisel/wiki/SqliteProcessor
      */
     class SqliteProcessor final : public IProcessor {
     public:
@@ -52,20 +51,14 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses (optimizes) an SQLite database file.
+         * @brief Runs VACUUM INTO from an immutable read-only handle and restores WAL mode when set in the header.
          *
-         * Runs `VACUUM INTO` directly on the input database to produce the
-         * optimized output in one step, then opens that output and runs
-         * `ANALYZE` on it. `VACUUM INTO` is used instead of a plain filesystem
-         * copy because it reads through SQLite's normal (WAL-aware) query
-         * path: a database with an active, uncheckpointed `-wal` journal
-         * would otherwise have all not-yet-checkpointed data silently
-         * dropped by a naive file copy of just the main `.db` file.
+         * Copies the input unchanged if a -wal/-shm/-journal sidecar exists, the schema format is 2 or 3,
+         * opening or vacuuming fails, or the input changes during the read.
          *
          * @param input Path to the source SQLite file.
          * @param output Path to write the optimized SQLite file.
          * @param options Processing options.
-         * @throws std::runtime_error if sqlite3 fails to open or execute commands.
          */
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
@@ -73,16 +66,14 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two SQLite databases by their logical content.
+         * @brief Compares SQLite header fields, integrity_check, sqlite_master schema, and sorted table rows.
          *
-         * Performs a full SQL dump of both databases (schema and data)
-         * and compares the resulting text output. This ensures that
-         * files are considered equal even if their binary structure
-         * differs (e.g., after a VACUUM).
+         * Opens both files read-only with `?immutable=1` and hex-encodes BLOBs so
+         * row reordering from VACUUM still compares equal.
          *
          * @param a Path to the first SQLite file.
          * @param b Path to the second SQLite file.
-         * @return true if the SQL dumps of both databases are identical.
+         * @return true if header fields, schema, and sorted row data match.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };

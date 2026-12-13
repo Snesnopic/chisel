@@ -4,7 +4,7 @@
 
 /**
  * @file ogg_processor.hpp
- * @brief Processor for OGG files.
+ * @brief Declares OggProcessor for Ogg audio and video containers.
  */
 
 #ifndef CHISEL_OGG_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for Ogg (Vorbis/Opus/FLAC) files.
-     *
-     * @details Supports two main operations:
-     * 1. Recompression of Ogg FLAC streams (lossless audio optimization).
-     * 2. Extraction and optimization of embedded cover art for all Ogg variants
-     * (Vorbis, Opus, FLAC) via TagLib.
+     * @brief Recompresses Ogg Theora, Vorbis, and FLAC streams, strips Opus comments, and extracts cover art.
+     * @details Uses rehuff_theora, OptiVorbis, libFLAC level 8, and AudioMetadataUtil; skips chained streams.
+     * @see https://github.com/Snesnopic/chisel/wiki/OggProcessor
      */
     class OggProcessor final : public IProcessor {
     public:
@@ -60,12 +57,7 @@ namespace chisel {
         // operations
 
         /**
-         * @brief Attempts to recompress Ogg-FLAC streams.
-         *
-         * If the input is Ogg FLAC, decodes and re-encodes with maximum compression,
-         * preserving Vorbis comments. If input is lossy (Vorbis/Opus), performs a
-         * direct copy to preserve data.
-         *
+         * @brief Re-encodes Theora (rehuff_theora), Vorbis (OptiVorbis), Ogg-FLAC (libFLAC 8/LPC16); strips Opus tags.
          * @param input Path to the source Ogg file.
          * @param output Path to write the optimized file.
          * @param options Processing options.
@@ -74,7 +66,7 @@ namespace chisel {
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
-         * @brief Extracts cover art (METADATA_BLOCK_PICTURE) using TagLib.
+         * @brief Extracts embedded cover art into a temp dir via AudioMetadataUtil::prepareCoverExtraction().
          * @param input_path Path to the Ogg file.
          * @return ExtractedContent struct or nullopt.
          */
@@ -82,9 +74,9 @@ namespace chisel {
             const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Re-inserts optimized cover art into the processed file.
+         * @brief Reinserts optimized cover art via AudioMetadataUtil::finalizeCoverExtraction().
          * @param content The ExtractedContent struct.
-         * @param options Processing options (e.g. metadata preservation).
+         * @param options Processing options (unused here).
          * @return Path to the finalized Ogg file.
          */
         std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
@@ -92,10 +84,10 @@ namespace chisel {
         // integrity check
 
         /**
-         * @brief Compares two Ogg files.
+         * @brief Compares Ogg-FLAC PCM, Theora digests + side hashes, Opus packets/granules, or trusts single Vorbis.
          * @param a First Ogg file.
          * @param b Second Ogg file.
-         * @return true if files are identical.
+         * @return true if audio/video streams match under the codec-specific check.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };

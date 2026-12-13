@@ -4,7 +4,7 @@
 
 /**
  * @file ooxml_processor.hpp
- * @brief Defines the IProcessor implementation for Office Open XML (OOXML) files.
+ * @brief Declares OOXMLProcessor for OOXML and Open Packaging Conventions (OPC) ZIP packages.
  */
 
 #ifndef CHISEL_OOXML_PROCESSOR_HPP
@@ -18,15 +18,9 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for Office Open XML (OOXML) files and other OPC packages.
- *
- * @details This processor handles .docx, .xlsx and .pptx files and their variants,
- * plus the other formats built on Open Packaging Conventions: XLSB, add-ins, Visio
- * drawings, Office themes, XPS/OpenXPS, DWFx and 3MF. It treats them as ZIP archives
- * and extracts their contents; embedded images (PNG/JPG) and other recognized parts
- * are optimized independently by the executor recursing into each extracted file
- * (dispatched to PngProcessor/ZopfliPngProcessor/JpegProcessor/etc. as appropriate).
- * finalize_extraction() then re-zips every part, in the original order, with deflate.
+ * @brief Extracts OPC/OOXML ZIP parts and rewrites via zip_rewriter (libarchive deflate 9 fallback).
+ * @details Skips non-ZIP inputs (e.g. encrypted OLE Office files), allows deflating stored parts, and verifies output.
+ * @see https://github.com/Snesnopic/chisel/wiki/OOXMLProcessor
  */
 class OOXMLProcessor final : public ContainerProcessor {
 public:
@@ -79,46 +73,36 @@ public:
     // --- capabilities ---
 
     /**
-     * @brief This processor extracts files from OOXML archives.
+     * @brief Returns true; extracts OOXML/OPC ZIP entries for optimization.
      * @return true
      */
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
+    /// @brief Returns true; finalize_extraction() verifies the rebuilt archive before returning.
     [[nodiscard]] bool checks_own_rebuild() const noexcept override { return true; }
 
     // --- operations ---
 
     /**
-     * @brief Extracts all files from the OOXML (ZIP) container.
-     *
-     * Uses libarchive to unzip the package into a temporary directory.
-     * Files that aren't ZIP packages (e.g. encrypted Office documents) are skipped.
-     *
+     * @brief Verifies ZIP magic and extracts parts via read_zip_manifest(), falling back to read_archive_manifest().
      * @param input_path Path to the OOXML file.
-     * @return An ExtractedContent struct.
+     * @return An ExtractedContent struct, or std::nullopt if not a ZIP or unreadable.
      */
     std::optional<ExtractedContent> prepare_extraction(
         const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Rebuilds the OOXML archive from the (possibly already
-     * independently optimized) extracted files.
-     *
-     * Re-zips every entry of the package in its original order (each part
-     * having already been optimized in place, if applicable, by the executor's
-     * own recursive per-file dispatch) using libarchive at maximum deflate
-     * compression.
-     *
+     * @brief Rebuilds via rewrite_zip (deflate_stored=true) or libarchive deflate 9 and verifies read-back.
      * @param content The ExtractedContent struct from `prepare_extraction`.
      * @param options Processing options (e.g. metadata preservation).
      * @return Path to the newly created temporary OOXML file.
-     * @throws std::runtime_error if archive creation fails.
+     * @throws std::runtime_error if archive creation or verification fails.
      */
     std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
     // --- integrity check ---
 
     /**
-     * @brief True when the package holds OPC digital signatures.
+     * @brief True when archive_is_signed() detects OPC digital signatures in the package.
      */
     [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 };

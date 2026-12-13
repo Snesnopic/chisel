@@ -4,7 +4,7 @@
 
 /**
  * @file archive_processor.hpp
- * @brief Defines the IProcessor for generic archive formats (ZIP, TAR, RAR, etc.).
+ * @brief Processor for ZIP, TAR, 7z, ISO 9660, CPIO, and ar archives.
  */
 
 #ifndef CHISEL_ARCHIVE_PROCESSOR_HPP
@@ -19,12 +19,8 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for various archive formats using libarchive.
- *
- * @details This processor acts as a generic handler for archive
- * files like .zip, .tar, .rar, .cbz, etc. It does not recompress
- * the archive itself but implements the extraction/finalization
- * pipeline, allowing *internal* files to be processed recursively.
+ * @brief Extracts and rebuilds ZIP-based archives via zip_rewriter and other archives via libarchive.
+ * @see https://github.com/Snesnopic/chisel/wiki/ArchiveProcessor
  */
 class ArchiveProcessor final : public ContainerProcessor {
 public:
@@ -85,44 +81,36 @@ public:
     // --- capabilities ---
 
     /**
-     * @brief This processor extracts files from archives.
+     * @brief Reports that archive entry extraction and rebuilding are supported.
      * @return true
      */
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
+    /// @brief Reports that finalize_extraction verifies the rebuilt archive against its manifest.
     [[nodiscard]] bool checks_own_rebuild() const noexcept override { return true; }
 
     // --- operations ---
 
     /**
-     * @brief Extracts all files from a supported archive into a temp directory.
-     *
-     * Uses libarchive to extract the regular entries to a unique temporary
-     * directory, keeping a manifest of every entry (see archive_manifest.hpp).
-     *
-     * @param input_path Path to the archive file (e.g., .zip, .rar).
-     * @return An ExtractedContent struct containing the list of
-     * extracted files and the temp directory path.
+     * @brief Extracts regular archive entries to a temp directory using zip_rewriter or libarchive.
+     * @param input_path Path to the archive file.
+     * @return ExtractedContent with extracted files and manifest, or std::nullopt if unreadable.
      */
     std::optional<ExtractedContent> prepare_extraction(
         const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Re-builds the archive from the (modified) extracted files.
-     *
-     * Writes the manifest's entries back in their original order and with their
-     * original metadata, in the same format (and variant) as the source.
-     *
-     * @param content The ExtractedContent struct from `prepare_extraction`.
-     * @param options Processing options (e.g. metadata preservation).
-     * @return Path to the newly created temporary archive file.
-     * @throws std::runtime_error if archive creation fails.
+     * @brief Rebuilds the archive from its manifest, restores any .rmskin footer, and verifies read-back.
+     * @param content ExtractedContent from prepare_extraction.
+     * @param options Processing options passed to ZIP rewriting.
+     * @return Path to the rebuilt temporary archive file.
+     * @throws std::runtime_error if rebuilding, footer writing, or read-back verification fails.
      */
     std::filesystem::path finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) override;
 
     // --- integrity check ---
 
     /**
-     * @brief True for signed JAR/APK/XPI/APPX/NuGet/EPUB and other signed zip packages.
+     * @brief Checks ZIP packages for APK signing blocks or JAR, XPI, APPX, NuGet, and XML signature entries.
      */
     [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 };

@@ -4,7 +4,7 @@
 
 /**
  * @file zip_rewriter.hpp
- * @brief Zip extraction and rewriting that keeps every header as it was stored.
+ * @brief Header-preserving ZIP/ZIP64 extraction, parallel Deflate rewriting, and verification.
  *
  * Only the entries' data, CRCs, sizes and offsets change on the way back: names as raw bytes,
  * flags, DOS times, extra fields, attributes, comments, prefixes and gaps are copied as they are.
@@ -26,7 +26,7 @@ namespace chisel {
 struct ProcessingOptions;
 
 /**
- * @brief A zip entry as stored, and where its content was extracted.
+ * @brief Raw ZIP central/local headers, offsets, metadata, and extracted file path for one entry.
  */
 struct ZipEntry {
     std::vector<std::uint8_t> central; ///< central directory record, with its name, extra field and comment
@@ -43,11 +43,12 @@ struct ZipEntry {
     bool zip64_local = false;          ///< the local header carries its sizes in a zip64 extra field
     std::filesystem::path data;        ///< extracted content, empty for an entry copied as it is
 
+    /// @brief Returns the byte offset immediately after the entry's data and optional data descriptor.
     [[nodiscard]] std::uint64_t end() const { return data_at + compressed + descriptor; }
 };
 
 /**
- * @brief Everything a zip is written back from.
+ * @brief Complete parsed ZIP/ZIP64 layout, entry records, physical order, and directory offsets.
  */
 struct ZipManifest {
     std::filesystem::path source;
@@ -63,7 +64,7 @@ struct ZipManifest {
 };
 
 /**
- * @brief How write_zip_manifest() may change an entry beyond its data.
+ * @brief Options controlling stored-entry deflating and trailing-data preservation in ZIP writes.
  */
 struct ZipWriteOptions {
     bool deflate_stored = false; ///< stored entries may be deflated, except a leading "mimetype"
@@ -71,7 +72,7 @@ struct ZipWriteOptions {
 };
 
 /**
- * @brief Reads a zip's layout and extracts every plain, readable entry into dest_dir.
+ * @brief Parses ZIP/ZIP64 headers and extracts unencrypted stored/deflated regular files with valid CRC.
  *
  * Directories, symlinks, encrypted entries, methods other than stored and deflate, and entries
  * whose data doesn't match their CRC are not extracted and go back as they are.
@@ -80,21 +81,21 @@ struct ZipWriteOptions {
 std::optional<ZipManifest> read_zip_manifest(const std::filesystem::path& input, const std::filesystem::path& dest_dir,
                                              std::string_view tag);
 
-/// @brief Paths of the extracted entries, for the executor to process.
+/// @brief Returns extracted regular-file paths in physical file order for processing.
 std::vector<std::filesystem::path> zip_manifest_files(const ZipManifest& manifest);
 
 /**
- * @brief Writes the zip back with the extracted entries' current content.
+ * @brief Rewrites a ZIP in 256 MiB batches using zlib-9, libdeflate-12, and Zopfli, keeping alignment.
  *
- * Each such entry keeps whichever is smallest of its original bytes (when its content didn't change),
- * libdeflate and zopfli; zopfli runs only on content libdeflate could shrink, on the thread pool.
+ * Deflated entries try zlib level 9 first; if that reaches <=90% of input size, libdeflate level 12
+ * and Zopfli also run in parallel, keeping the smallest (or original bytes when content is unchanged).
  * @return False when it can't be written; a partial output is removed.
  */
 bool write_zip_manifest(const ZipManifest& manifest, const std::filesystem::path& output,
                         const ProcessingOptions& options, const ZipWriteOptions& write_options, std::string_view tag);
 
 /**
- * @brief Reads a rewritten zip back and compares it with the manifest it was written from.
+ * @brief Verifies a rewritten ZIP's headers, alignment, entry bytes/CRCs, order, and libarchive read.
  * @return Empty when every header matches but for the rewritten fields, every entry copied as it was is
  * byte for byte the same, every rewritten one inflates to its file, and libarchive reads it all; otherwise
  * the first difference.
@@ -110,7 +111,7 @@ public:
 };
 
 /**
- * @brief Writes the zip back to output, then reads it back.
+ * @brief Calls write_zip_manifest() then compare_zip_manifest(), removing @p output on any failure.
  * @throws DamagedZip when the rebuilt zip fails its check and libarchive can't read the source either.
  * @throws std::runtime_error when either fails otherwise, with output removed.
  */

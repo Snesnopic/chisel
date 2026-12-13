@@ -4,7 +4,7 @@
 
 /**
  * @file png_processor.hpp
- * @brief Defines the IProcessor implementation for PNG files using libpng.
+ * @brief Declares PngProcessor for PNG and APNG image files.
  */
 
 #ifndef CHISEL_PNG_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for PNG files using libpng.
-     *
-     * @details This processor performs a full decode-to-RGBA8, analysis,
-     * and re-encode cycle. It intelligently selects the optimal
-     * color type (Palette, Grayscale, RGB, etc.) for the given
-     * pixel data to maximize compression.
+     * @brief Re-encodes 8-bit PNG/APNG images via libpng (level 9, all filters) with optimal color type.
+     * @details Preserves APNG frames, carried ancillary chunks, and post-IEND tail; skips true 16-bit and color-bound chunks.
+     * @see https://github.com/Snesnopic/chisel/wiki/PngProcessor
      */
     class PngProcessor final : public IProcessor {
     public:
@@ -53,13 +50,7 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a PNG file by decoding and re-encoding.
-         *
-         * Decodes the image to raw 32-bit RGBA, analyzes the pixel data
-         * to find the most optimal color type (e.g., PALETTE if < 256 colors,
-         * GRAY if all channels are equal), and then re-encodes
-         * using libpng with maximum compression (level 9).
-         *
+         * @brief Decodes PNG/APNG, picks Palette (<=256)/Gray/GA/RGB/RGBA, re-encodes via libpng 9 + all filters.
          * @param input Path to the source PNG file.
          * @param output Path to write the optimized PNG file.
          * @param options Processing options.
@@ -71,16 +62,15 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief True when the image carries a C2PA manifest (caBX chunk).
+         * @brief True when the PNG contains a caBX (C2PA) or dSIG (digital signature) chunk before IEND.
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 
         /**
-         * @brief Compares two PNG files by decoding them to raw RGBA8 and comparing.
-         *
+         * @brief Decodes both files to RGBA16 and compares canvas, APNG metadata, frame pixels, and post-IEND tail.
          * @param a First PNG file.
          * @param b Second PNG file.
-         * @return true if the decoded pixel data and dimensions are identical.
+         * @return true if decoded RGBA16 frames, APNG metadata, and trailing bytes match.
          */
         [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
     };

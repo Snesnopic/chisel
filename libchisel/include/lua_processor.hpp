@@ -4,7 +4,7 @@
 
 /**
  * @file lua_processor.hpp
- * @brief Defines the IProcessor implementation for compiled Lua bytecode files.
+ * @brief Debug-info stripper for Lua 5.1, 5.2, and 5.3 compiled bytecode.
  */
 
 #ifndef CHISEL_LUA_PROCESSOR_HPP
@@ -18,12 +18,9 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for compiled Lua bytecode files (.lua, .luac).
- *
- * @details Strips debug information (source name, line numbers, local variable
- * names, upvalue names) from Lua 5.1, 5.2, and 5.3 compiled bytecode.
- * The resulting bytecode is functionally identical — all opcodes, constants
- * and nested prototypes are preserved verbatim.
+ * @brief Strips debug sections from Lua 5.1, 5.2, and 5.3 bytecode while preserving opcodes and constants.
+ * @details Clears source names, line numbers, local variable names, and upvalue names; skips Lua source.
+ * @see https://github.com/Snesnopic/chisel/wiki/LuaProcessor
  */
 class LuaProcessor final : public IProcessor {
 public:
@@ -56,12 +53,14 @@ public:
 
     // --- operations ---
 
+    /// @brief Strips debug info from Lua 5.1-5.3 bytecode recursively; copies non-bytecode files unchanged.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path,
                     const ProcessingOptions& options) override;
 
     // --- integrity check ---
 
+    /// @brief Strips debug sections from both bytecode files and compares them (raw bytes if non-bytecode).
     [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                  const std::filesystem::path& b) const override;
 };

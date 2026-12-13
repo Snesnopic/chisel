@@ -4,7 +4,7 @@
 
 /**
  * @file tga_processor.hpp
- * @brief Defines the IProcessor implementation for TGA (Targa) image files.
+ * @brief Declares TgaProcessor for RLE recompression of TGA images.
  */
 
 #ifndef CHISEL_TGA_PROCESSOR_HPP
@@ -18,11 +18,12 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for TGA files using stb_image.h and stb_image_write.h.
+     * @brief Decodes TGA images with stb_image and re-encodes them with RLE enabled, keeping TGA 2.0 trailers.
      *
-     * @details This processor's main goal is to reduce file size by
-     * ensuring RLE (Run-Length Encoding) is applied. It decodes
-     * the TGA and re-encodes it with RLE enabled.
+     * @details Decodes the image with stb_image and re-encodes with RLE enabled via
+     * stb_image_write, carrying over any TGA 2.0 developer/extension trailer when
+     * preserve_metadata is true.
+     * @see https://github.com/Snesnopic/chisel/wiki/TgaProcessor
      */
     class TgaProcessor final : public IProcessor {
     public:
@@ -52,11 +53,11 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Recompresses a TGA file by re-applying RLE.
+         * @brief Decodes a TGA with stb_image, writes RLE via stb_image_write, and preserves TGA 2.0 trailers.
          *
-         * Uses `stbi_load` to decode the image and `stbi_write_tga`
-         * with `stbi_write_tga_with_rle = 1` to re-encode it
-         * with Run-Length Encoding.
+         * Uses `stbi_load_from_file` to decode the image and `stbi_write_tga_to_func`
+         * with `stbi_write_tga_with_rle = 1` to re-encode it with Run-Length Encoding,
+         * then appends any TGA 2.0 trailer with adjusted footer offsets if preserving metadata.
          *
          * @param input Path to the source TGA file.
          * @param output Path to write the optimized TGA file.
@@ -69,9 +70,9 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief Compares two TGA files by decoding them to raw RGBA8 and comparing.
+         * @brief Decodes both TGA files to RGBA8 with stb_image and compares dimensions and pixels.
          *
-         * Uses `stbi_load` to force decoding to 4 channels (RGBA) for
+         * Uses `stbi_load_from_file` to force decoding to 4 channels (RGBA) for
          * a consistent pixel-by-pixel comparison.
          *
          * @param a First TGA file.

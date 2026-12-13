@@ -25,6 +25,10 @@ struct MimeState {
     std::string line_break = "\r\n"; ///< the file's own, for the re-encoded base64 lines
 };
 
+/**
+ * @brief Extracts canonical base64 MIME parts for optimization and re-encodes them at 76-char lines.
+ * @see https://github.com/Snesnopic/chisel/wiki/MimeProcessor
+ */
 class MimeProcessor : public ContainerProcessor {
 public:
     [[nodiscard]] std::string_view get_name() const noexcept override {
@@ -56,13 +60,15 @@ public:
 
     [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+    /// @brief Decodes canonical Content-Transfer-Encoding: base64 parts into temp files, keeping text chunks.
     std::optional<ExtractedContent> prepare_extraction(
         const std::filesystem::path& input_path) override;
 
+    /// @brief Re-encodes extracted parts as 76-char base64 lines and updates .emlx leading byte counts.
     std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions &options) override;
 
     /**
-     * @brief True for S/MIME and PGP/MIME signed or encrypted messages.
+     * @brief True when a Content-Type header contains multipart/signed or pkcs7-mime.
      */
     [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 };

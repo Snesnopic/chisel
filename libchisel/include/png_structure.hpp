@@ -4,7 +4,7 @@
 
 /**
  * @file png_structure.hpp
- * @brief Parsing of a PNG's chunk layout: where the image ends and which chunks a re-encoding carries over.
+ * @brief PNG chunk layout parsing, ancillary chunk carrying, and libpng full-frame validation.
  */
 
 #ifndef CHISEL_PNG_STRUCTURE_HPP
@@ -21,19 +21,19 @@
 namespace chisel::png {
 
 /**
- * @brief Finds the end of the image by walking its chunks.
+ * @brief Validates the PNG signature and walks chunks to return the byte offset right after IEND.
  * @return Offset just past the IEND chunk, or std::nullopt for a malformed stream.
  */
 std::optional<std::size_t> image_end(std::span<const unsigned char> data);
 
 /**
- * @brief Reads the data following the IEND chunk of a PNG file.
+ * @brief Reads a PNG file and returns all bytes appended after its IEND chunk.
  * @return The bytes after the image, possibly none, or std::nullopt for an unreadable or malformed file.
  */
 std::optional<std::vector<unsigned char>> trailing_data(const std::filesystem::path& file);
 
 /**
- * @brief Ancillary chunks of a source image that a re-encoded image must carry, verbatim.
+ * @brief Raw ancillary PNG chunks grouped by insertion slot (pre-PLTE, pre-IDAT, post-IDAT).
  */
 struct CarriedChunks {
     /// before PLTE, between PLTE and IDAT, after IDAT
@@ -45,7 +45,7 @@ struct CarriedChunks {
 };
 
 /**
- * @brief Picks the ancillary chunks of an image that a re-encoding of its pixels keeps.
+ * @brief Classifies PNG ancillary chunks to carry, reducing eXIf/pHYs when preserve_metadata is false.
  *
  * tRNS is never carried, as encoders write their own; APNG chunks are carried only when
  * keep_animation is set, i.e. when the frames are copied rather than re-encoded. Without
@@ -57,13 +57,13 @@ std::optional<CarriedChunks> carried_chunks(const std::vector<unsigned char>& pn
                                             bool keep_animation);
 
 /**
- * @brief Inserts carried chunks into a re-encoded image, each group at its own place.
+ * @brief Splices the three CarriedChunks groups before PLTE, before IDAT/fcTL, and before IEND.
  * @return false for a malformed image.
  */
 bool insert_chunks(std::vector<unsigned char>& png, const CarriedChunks& chunks);
 
 /**
- * @brief What a full read of an image with libpng found.
+ * @brief Result of check_image(): decode readability, libpng error message, and palette bounds flag.
  */
 struct ImageCheck {
     /// every frame decoded, with no CRC mismatch in any chunk
@@ -76,7 +76,7 @@ struct ImageCheck {
 };
 
 /**
- * @brief Reads every frame of an image, without transforms, to tell whether it's intact.
+ * @brief Decodes every PNG/APNG frame via libpng with strict CRCs and palette-index bounds checking.
  * @param png The whole image, trailing data excluded.
  */
 ImageCheck check_image(std::span<const unsigned char> png);

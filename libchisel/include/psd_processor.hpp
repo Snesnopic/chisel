@@ -4,7 +4,7 @@
 
 /**
  * @file psd_processor.hpp
- * @brief Defines the IProcessor implementation for Photoshop documents.
+ * @brief Declares PsdProcessor for Adobe Photoshop (PSD and PSB) documents.
  */
 
 #ifndef CHISEL_PSD_PROCESSOR_HPP
@@ -16,12 +16,9 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for Photoshop documents (PSD and PSB).
- *
- * @details Recompression re-encodes the RLE (PackBits) channel data of the layers and of the
- * composite image with the shortest encoding, leaving every other byte as it was. As a
- * container, it extracts the files embedded in smart objects and the JPEG thumbnail for the
- * executor to optimize, and puts back the ones that got smaller.
+ * @brief Repacks PSD/PSB PackBits RLE channels optimally and extracts/reinserts thumbnails and smart objects.
+ * @details Leaves non-RLE channels and unrelated bytes intact; keeps re-encoded channels/assets only when smaller.
+ * @see https://github.com/Snesnopic/chisel/wiki/PsdProcessor
  */
 class PsdProcessor final : public IProcessor {
 public:
@@ -51,7 +48,7 @@ public:
     // --- operations ---
 
     /**
-     * @brief Re-encodes the RLE channel data with the shortest PackBits encoding.
+     * @brief Repacks layer (including Lr16/Lr32/Layr) and composite RLE channels with shortest PackBits.
      * @param input_path Path to the document.
      * @param output_path Where the result is written (a copy of the input if it can't be parsed).
      * @param options Processing options.
@@ -60,14 +57,14 @@ public:
                     const std::filesystem::path& output_path, const ProcessingOptions& options) override;
 
     /**
-     * @brief Extracts the JPEG thumbnail and the files embedded in smart objects.
+     * @brief Extracts JPEG thumbnails (IDs 1033/1036) and smart-object files (lnk2/lnk3/lnkD liFD).
      * @param input_path Path to the document.
      * @return The extracted files, possibly none.
      */
     std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
     /**
-     * @brief Puts back the extracted files that got smaller.
+     * @brief Verifies unchanged asset hashes/sizes and reinserts shrunk thumbnails and smart-object files.
      * @param content The ExtractedContent struct from `prepare_extraction`.
      * @param options Processing options.
      * @return Path to the rebuilt document, or an empty path if nothing got smaller.
@@ -77,7 +74,7 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief Checks that two documents are identical once their RLE data is decoded.
+     * @brief Compares raw bytes or canonical repacked outputs of both documents (deterministic PackBits).
      * @param a First document.
      * @param b Second document.
      * @return true if every byte other than the RLE encoding and the lengths depending on it matches.

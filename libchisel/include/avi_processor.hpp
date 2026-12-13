@@ -4,7 +4,7 @@
 
 /**
  * @file avi_processor.hpp
- * @brief Defines the IProcessor implementation for AVI (RIFF).
+ * @brief Processor for AVI (RIFF) video container files.
  */
 
 #ifndef CHISEL_AVI_PROCESSOR_HPP
@@ -18,31 +18,8 @@
 namespace chisel {
 
 /**
- * @brief Implements IProcessor for AVI (RIFF).
- *
- * recompress() never touches the 'movi' LIST (the actual audio/video
- * payload) or its internal layout -- only top-level siblings around it:
- * dropping JUNK chunks (also one level inside 'hdrl'), and, unless
- * options.preserve_metadata is false, an 'INFO' LIST, then patching the
- * outer RIFF size field.
- *
- * Unlike MP4/ASF, AVI's classic 'idx1' index is genuinely ambiguous by its
- * own specification: AVIOLDINDEX::dwOffset is documented by Microsoft as
- * "relative to the start of the 'movi' list; however, in some AVI files it
- * is given as an offset from the start of the file" -- both conventions
- * exist in real files, and nothing in the file declares which one is in use.
- *
- * This mirrors the calibration ffmpeg's avidec.c uses (avi_read_idx1()):
- * rather than guessing, it locates the true position of the first real
- * chunk in 'movi' directly, compares it to idx1's raw first entry, and uses
- * the difference as a per-file correction applied uniformly to every entry.
- * The same idea, reimplemented here for byte removal rather than decoding:
- * if that calibration lands close to the file-absolute convention, every
- * idx1 entry is shifted like MP4's stco/co64; if it lands close to the
- * movi-relative convention, no shift is needed at all (as long as nothing
- * is ever removed from inside 'movi', which this processor guarantees).
- * If neither reading is a confident match, or an idx1 entry doesn't survive
- * a round-trip sanity check afterward, the file is left untouched.
+ * @brief Strips AVI JUNK chunks and optional INFO lists while preserving movi data and idx1 offsets.
+ * @see https://github.com/Snesnopic/chisel/wiki/AviProcessor
  */
 class AviProcessor final : public IProcessor {
 public:
@@ -72,12 +49,10 @@ public:
     // --- operations ---
 
     /**
-     * @brief Strips JUNK chunks (and, unless preserving metadata, the INFO
-     * list) from an AVI file, patching the RIFF size and, when needed and
-     * safe to do so, the idx1 index.
-     * @param input Path to the source file.
-     * @param output Path to write the cleaned file.
-     * @param options Processing options.
+     * @brief Strips top-level and hdrl JUNK chunks and optional INFO lists, patching RIFF and absolute idx1.
+     * @param input Path to the source AVI file.
+     * @param output Path to write the rewritten AVI file.
+     * @param options Processing options (preserve_metadata keeps the top-level INFO list).
      * @throws std::runtime_error on a malformed or unreadable RIFF structure.
      */
     void recompress(const std::filesystem::path& input,
@@ -86,16 +61,15 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief Compares two files by their 'movi' LIST payload bytes, which
-     * recompress() never touches or reorders internally.
+     * @brief Compares the top-level movi LIST payload bytes of both AVI files in 1 MiB chunks.
      * @param a First file.
      * @param b Second file.
-     * @return true if both files' 'movi' bytes match exactly.
+     * @return true if both files have identical movi payload bytes.
      */
     [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 
     /**
-     * @brief True when the file carries a C2PA manifest (C2PA chunk).
+     * @brief Checks whether the RIFF file contains a top-level C2PA manifest chunk.
      */
     [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
 };

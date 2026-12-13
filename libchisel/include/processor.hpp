@@ -4,7 +4,7 @@
 
 /**
  * @file processor.hpp
- * @brief Processor for PROCESSOR files.
+ * @brief Core IProcessor interface and ExtractedContent structure for format processors.
  */
 
 #ifndef CHISEL_PROCESSOR_HPP
@@ -23,7 +23,7 @@
 
 /**
  * @namespace chisel
- * @brief The main namespace for the Chisel library.
+ * @brief Root namespace containing libchisel's public API, processors, executor, and utilities.
  *
  * @details This namespace encapsulates all core functionality of Chisel,
  * including the abstract IProcessor interface, concrete file processor
@@ -36,7 +36,7 @@
 namespace chisel {
 
 /**
- * @brief Enumeration for ContainerFormat.
+ * @brief Forward declaration of the container format classification enum (defined in file_type.hpp).
  */
 enum class ContainerFormat;
 
@@ -46,7 +46,7 @@ enum class ContainerFormat;
 enum class FileCategory { Archive, Audio, Database, Document, Font, Image, Scientific, Video, Unknown };
 
 /**
- * @brief Holds information about content extracted by a processor.
+ * @brief Describes files extracted from a container in Phase 1 for reassembly in Phase 3.
  *
  * This structure is returned by processors that can extract container
  * contents (e.g. archives, multimedia containers). It provides the
@@ -55,7 +55,7 @@ enum class FileCategory { Archive, Audio, Database, Document, Font, Image, Scien
  */
 struct ExtractedContent {
     /**
-     * @brief Type-erased storage for processor-specific state.
+     * @brief Type-erased processor state passed from prepare_extraction() to finalize_extraction().
      *
      * Used to pass state from prepare_extraction() to
      * finalize_extraction() in a thread-safe, stateless way
@@ -63,16 +63,16 @@ struct ExtractedContent {
      */
     std::any extras;
     std::filesystem::path original_path;                ///< Path to the original container file
-    uintmax_t original_size = 0;                        ///< Original size before any processing
-    uintmax_t rebuild_cost = 0;                         ///< Rough work of finalize_extraction(), in bytes it recompresses; 0 if unknown
+    uintmax_t original_size = 0;                        ///< Original container size in bytes, populated by ProcessorExecutor
+    uintmax_t rebuild_cost = 0;                         ///< Estimated bytes recompressed in finalize_extraction(); 0 falls back to original_size
     std::filesystem::path temp_dir;                     ///< Temporary directory holding extracted files
-    std::vector<std::filesystem::path> extracted_files; ///< Absolute paths to extracted files
+    std::vector<std::filesystem::path> extracted_files; ///< Paths to extracted child files scheduled for analysis
     std::set<std::filesystem::path> fixed_pixel_format; ///< Extracted images whose color type and bit depth the container declares
-    ContainerFormat format;                             ///< Format of the container
+    ContainerFormat format;                             ///< Detected container format
 };
 
 /**
- * @brief Interface for a file processing module in chisel.
+ * @brief Abstract interface implemented by all format-specific recompressors and container extractors.
  *
  * Each implementation targets a specific file format (or a group of related formats).
  * It must be self-descriptive about the formats it handles (MIME types, extensions)
@@ -88,13 +88,16 @@ public:
 
     // --- self-description ---
 
+    /// @brief Returns the human-readable processor name.
     /// @return Human-readable name of the processor (e.g. "PNG", "FLAC").
     [[nodiscard]] virtual std::string_view get_name() const noexcept = 0;
 
+    /// @brief Returns all MIME types handled by this processor.
     /// @return List of supported MIME types (e.g. "image/png").
     [[nodiscard]] virtual std::span<const std::string_view, std::dynamic_extent>
     get_supported_mime_types() const noexcept = 0;
 
+    /// @brief Returns all leading-dot file extensions handled by this processor.
     /// @return List of supported file extensions (e.g. ".png").
     [[nodiscard]] virtual std::span<const std::string_view, std::dynamic_extent>
     get_supported_extensions() const noexcept = 0;
@@ -107,25 +110,27 @@ public:
 
     // --- capabilities ---
 
+    /// @brief Reports whether this processor implements direct Phase 2 recompression.
     /// @return True if this processor can perform direct recompression.
     [[nodiscard]] virtual bool can_recompress() const noexcept = 0;
 
+    /// @brief Reports whether this processor extracts embedded items for recursive processing.
     /// @return True if this processor can extract container contents.
     [[nodiscard]] virtual bool can_extract_contents() const noexcept = 0;
 
     // --- operations ---
 
     /**
-     * @brief Perform direct, lossless recompression if supported.
+     * @brief Losslessly recompresses input_path to output_path when can_recompress() is true.
      * @param input_path Path to the original file.
      * @param output_path Path where the optimized file should be written.
-     * @param options Processing options, such as metadata preservation and iteration count, if applicable. Can be expanded.
+     * @param options Processing options controlling metadata preservation, Zopfli iterations, and format flags.
      */
     virtual void recompress(const std::filesystem::path& input_path,
                             const std::filesystem::path& output_path, const ProcessingOptions &options) = 0;
 
     /**
-     * @brief Extract processable internal contents if supported.
+     * @brief Extracts embedded processable items from a container into a temporary directory.
      *
      * Only called when can_extract_contents() is true; the default extracts nothing.
      * @param input_path Path to the container file.
@@ -166,7 +171,7 @@ public:
                                          const std::filesystem::path& b) const = 0;
 
     /**
-     * @brief Whether the file carries a digital signature that processing would invalidate.
+     * @brief Reports whether a file carries a digital signature invalidated by processing (default: false).
      *
      * Signed files are left untouched unless ProcessingOptions::break_signatures is set.
      * @param file_path Path to the file.
@@ -176,7 +181,7 @@ public:
     }
 
     /**
-     * @brief Whether finalize_extraction() reads its own result back before returning it.
+     * @brief Reports whether finalize_extraction() verifies its own output (default: false).
      *
      * The executor reads every other rebuilt container back with prepare_extraction() and compares what
      * comes out with what went in, before the rebuilt file may replace the original.

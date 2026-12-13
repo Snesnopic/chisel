@@ -4,7 +4,7 @@
 
 /**
  * @file brotli_processor.hpp
- * @brief Processor for BROTLI files.
+ * @brief Processor for Brotli (.br) compressed streams.
  */
 
 #ifndef CHISEL_BROTLI_PROCESSOR_HPP
@@ -19,7 +19,8 @@
 namespace chisel {
 
     /**
-     * @brief Processor implementation for Brotli files.
+     * @brief Extracts Brotli streams for recursive processing and re-encodes at quality 11, window 24.
+     * @see https://github.com/Snesnopic/chisel/wiki/BrotliProcessor
      */
     class BrotliProcessor final : public ContainerProcessor {
     public:
@@ -43,8 +44,10 @@ namespace chisel {
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
+        /// @brief Decodes a Brotli stream to a temp file, returning std::nullopt if truncated or trailed.
         std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
+        /// @brief Re-encodes the extracted payload with BrotliEncoderCompress at quality 11 and lgwin 24.
         std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 

@@ -4,7 +4,7 @@
 
 /**
  * @file tag_processor.hpp
- * @brief Defines the IProcessor implementation for cover-art-only audio/video containers.
+ * @brief Declares TagProcessor for cover-art extraction in audio containers.
  */
 
 #ifndef CHISEL_TAG_PROCESSOR_HPP
@@ -18,9 +18,7 @@
 namespace chisel {
 
     /**
-     * @brief Implements IProcessor for audio/video containers where chisel only
-     * extracts and re-optimizes embedded cover art -- the underlying audio/video
-     * stream itself is never recompressed.
+     * @brief Extracts and reinserts embedded cover art in AIFF, DSDIFF, DSF, WAV, MPC, and TTA via TagLib.
      *
      * @details Covers AIFF, DSDIFF, DSF, WAV, Musepack, and TrueAudio. All of
      * these delegate to the same TagLib-based AudioMetadataUtil
@@ -33,6 +31,7 @@ namespace chisel {
      * MP4/M4A/MOV/3GP and ASF/WMA/WMV used to be covered here too; those
      * families now have their own Mp4Processor and AsfProcessor, which also
      * clean up the container structure instead of only handling cover art.
+     * @see https://github.com/Snesnopic/chisel/wiki/TagProcessor
      */
     class TagProcessor final : public ContainerProcessor {
     public:
@@ -81,7 +80,7 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Prepares extraction of embedded cover art.
+         * @brief Extracts embedded cover art images into a temporary directory via AudioMetadataUtil.
          * @param input_path Path to the source file.
          * @return ExtractedContent struct or nullopt if no cover art was found.
          */
@@ -89,7 +88,7 @@ namespace chisel {
             const std::filesystem::path& input_path) override;
 
         /**
-         * @brief Rebuilds the file from extracted cover art content.
+         * @brief Reinserts optimized cover art via AudioMetadataUtil while preserving foreign leading ID3v2 tags.
          * @param content The ExtractedContent struct.
          * @param options Processing options.
          * @return Path to the finalized file.
@@ -99,7 +98,7 @@ namespace chisel {
         // --- integrity check ---
 
         /**
-         * @brief True when a WAV file carries a C2PA manifest (C2PA chunk).
+         * @brief Returns true when a RIFF/WAV file carries a top-level C2PA chunk.
          */
         [[nodiscard]] bool is_signed(const std::filesystem::path& file_path) const override;
     };
