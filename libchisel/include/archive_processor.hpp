@@ -59,7 +59,7 @@ public:
     }
 
     [[nodiscard]] std::span<const std::string_view> get_supported_extensions() const noexcept override {
-        static constexpr std::array<std::string_view, 50> kExts = {
+        static constexpr std::array<std::string_view, 53> kExts = {
             ".zip", ".tar", ".tgz", ".iso", ".cpio", ".jar", ".xpi", ".apk",
             ".cbz", ".cbt", ".epub", ".a", ".ar", ".lib", ".7z", ".cb7",
             ".air", ".bsz", ".gallery", ".gallerycollection",
@@ -67,7 +67,8 @@ public:
             ".notebook", ".oex", ".osk", ".pk3", ".stz", ".vlt",
             ".wba", ".wsz", ".xap", ".xl", ".xmz",
             ".kmz", ".vsix", ".nupkg", ".appx", ".bar",
-            ".rmskin", ".zipx", ".deb", ".ipk", ".ora", ".kra", ".ggb"
+            ".rmskin", ".zipx", ".deb", ".ipk", ".ora", ".kra", ".ggb",
+            ".aab", ".ear", ".war"
             // .gz, .tgz handled via MIME; .svgz/.wmz/.emz handled by GzProcessor
         };
         return {kExts.data(), kExts.size()};

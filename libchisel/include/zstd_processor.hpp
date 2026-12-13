@@ -33,7 +33,7 @@ namespace chisel {
         }
 
         [[nodiscard]] std::span<const std::string_view> get_supported_extensions() const noexcept override {
-            static constexpr std::array<std::string_view, 1> kExts = { ".zst" };
+            static constexpr std::array<std::string_view, 2> kExts = { ".zst", ".tzst" };
             return {kExts.data(), kExts.size()};
         }
 

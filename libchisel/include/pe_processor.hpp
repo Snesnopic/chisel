@@ -44,8 +44,8 @@ namespace chisel {
         }
 
         [[nodiscard]] std::span<const std::string_view> get_supported_extensions() const noexcept override {
-            static constexpr std::array<std::string_view, 5> kExts = { 
-                ".exe", ".dll", ".ocx", ".scr", ".cpl" 
+            static constexpr std::array<std::string_view, 11> kExts = {
+                ".exe", ".dll", ".ocx", ".scr", ".cpl", ".sys", ".drv", ".bpl", ".icl", ".rll", ".vbx"
             };
             return {kExts.data(), kExts.size()};
         }
