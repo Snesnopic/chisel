@@ -158,7 +158,9 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
     for how long) to FILE as Chrome trace JSON, viewable in [Perfetto](https://ui.perfetto.dev) or `chrome://tracing`.
 
 -   `-r, --recursive`
-    Recursively scan input folders.
+    Recursively scan input folders. Version control folders (`.git`, `.svn`, `.hg`, `.bzr`) and package caches
+    whose files are checked against hashes or shared through hard links (`.yarn`, `.pnpm-store`, `_cacache`,
+    `__pycache__`, `node_modules/.cache`, `node_modules/.pnpm`) are skipped; a folder given as an input is always processed.
 
 -   `-q, --quiet`
     Suppress non-error console output (progress bar, results).

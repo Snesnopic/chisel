@@ -224,6 +224,13 @@ namespace chisel {
      */
     std::error_code replace_file(const std::filesystem::path& replacement, const std::filesystem::path& replaced);
 
+    /**
+     * @brief Whether a folder walk should leave @p dir out: version control data (.git, .svn, .hg, .bzr) and package
+     *        caches whose files are checked against hashes or shared through hard links (.yarn, .pnpm-store, npm's
+     *        _cacache, __pycache__, node_modules/.cache and node_modules/.pnpm).
+     */
+    [[nodiscard]] bool is_skipped_folder(const std::filesystem::path& dir);
+
 } // namespace chisel
 
 #endif // CHISEL_FILE_UTILS_HPP

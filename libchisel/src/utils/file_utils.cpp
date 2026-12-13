@@ -432,5 +432,15 @@ namespace chisel {
         return ec;
     }
 
+    bool is_skipped_folder(const std::filesystem::path& dir) {
+        const auto name = dir.filename().u8string();
+        for (const std::u8string_view skipped : {u8".git", u8".svn", u8".hg", u8".bzr", u8".yarn", u8".pnpm-store",
+                                                 u8"_cacache", u8"__pycache__"}) {
+            if (name == skipped) return true;
+        }
+        if (name != u8".cache" && name != u8".pnpm") return false;
+        return dir.parent_path().filename().u8string() == u8"node_modules";
+    }
+
 } // namespace chisel
 

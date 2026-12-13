@@ -5,6 +5,7 @@
 #include "file_scanner.hpp"
 #include "../cli/cli_parser.hpp"
 #include "../../libchisel/include/logger.hpp"
+#include "../../libchisel/include/file_utils.hpp"
 #include <fstream>
 #include <iostream>
 #include <algorithm>
@@ -91,7 +92,15 @@ collect_input_files(const std::vector<std::filesystem::path>& inputs,
         }
         if (std::filesystem::is_directory(in)) {
             if (recursive) {
-                for (const auto& e : std::filesystem::recursive_directory_iterator(in, std::filesystem::directory_options::skip_permission_denied)) {
+                auto it = std::filesystem::recursive_directory_iterator(in, std::filesystem::directory_options::skip_permission_denied);
+                for (; it != std::filesystem::recursive_directory_iterator(); ++it) {
+                    const auto& e = *it;
+                    if (e.is_directory() && !e.is_symlink() && chisel::is_skipped_folder(e.path())) {
+                        chisel::Logger::log(chisel::LogLevel::Info, "Skipping " + e.path().string() +
+                                            " (version control or package cache)", "scanner");
+                        it.disable_recursion_pending();
+                        continue;
+                    }
                     if (std::filesystem::is_regular_file(e.path()) && !is_junk(e.path()) && !is_filtered(e.path(), exclude_regexes, include_regexes))
                         result.push_back(e.path());
                 }

@@ -58,7 +58,18 @@ write only the files that got smaller.
 .TP
 .BR \-r ", " \-\-recursive
 Descend into the folders given as inputs. Without it, only the files directly
-inside them are processed.
+inside them are processed. Version control folders
+.RB ( .git ", " .svn ", " .hg ", " .bzr )
+and package caches whose files are checked against hashes or shared through
+hard links
+.RB ( .yarn ", " .pnpm\-store ", " _cacache ", " __pycache__ ,
+and
+.B .cache
+and
+.B .pnpm
+inside
+.BR node_modules )
+are skipped; a folder given as an input is always processed.
 .TP
 .B \-\-dry\-run
 Do everything but write: no input is replaced and nothing is written to the

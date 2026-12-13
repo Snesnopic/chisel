@@ -4,6 +4,7 @@
 
 #include "event_bus.hpp"
 #include "events.hpp"
+#include "file_utils.hpp"
 #include "logger.hpp"
 #include "mime_detector.hpp"
 #include "options.hpp"
@@ -892,12 +893,12 @@ namespace chisel_app {
             const auto root = normalized_path(input);
             std::error_code ec;
             if (fs::is_directory(root, ec)) {
-                // hidden files and folders are left out, as ChiselSwift's .skipsHiddenFiles does
+                // hidden files and folders are left out, as ChiselSwift's .skipsHiddenFiles does, and so are version control and package cache folders
                 const auto opts = fs::directory_options::skip_permission_denied;
                 if (recursive) {
                     fs::recursive_directory_iterator it(root, opts, ec), end;
                     for (; !ec && it != end; it.increment(ec)) {
-                        if (is_hidden(*it)) {
+                        if (is_hidden(*it) || (it->is_directory(ec) && chisel::is_skipped_folder(it->path()))) {
                             if (it->is_directory(ec)) it.disable_recursion_pending();
                             continue;
                         }
