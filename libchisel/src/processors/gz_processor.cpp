@@ -103,15 +103,17 @@ struct Reader {
     }
 
     uint16_t u16_le() {
-        const uint8_t lo = u8();
-        const uint8_t hi = u8();
-        return static_cast<uint16_t>(lo | (hi << 8));
+        return read_le16(take(2));
     }
 
     uint32_t u32_le() {
-        uint32_t v = 0;
-        for (int i = 0; i < 4; ++i) v |= (static_cast<uint32_t>(u8()) << (8 * i));
-        return v;
+        return read_le32(take(4));
+    }
+
+    const uint8_t* take(const std::size_t n) {
+        if (n > size - pos) throw DamagedGzip("unexpected end of file");
+        pos += n;
+        return data + pos - n;
     }
 
     void skip(const std::size_t n) {
@@ -140,15 +142,13 @@ struct Writer {
     void u8(const uint8_t v) { buf.push_back(v); }
 
     void u16_le(const uint16_t v) {
-        buf.push_back(static_cast<uint8_t>(v));
-        buf.push_back(static_cast<uint8_t>(v >> 8));
+        buf.resize(buf.size() + 2);
+        write_le16(buf.data() + buf.size() - 2, v);
     }
 
     void u32_le(const uint32_t v) {
-        buf.push_back(static_cast<uint8_t>(v));
-        buf.push_back(static_cast<uint8_t>(v >> 8));
-        buf.push_back(static_cast<uint8_t>(v >> 16));
-        buf.push_back(static_cast<uint8_t>(v >> 24));
+        buf.resize(buf.size() + 4);
+        write_le32(buf.data() + buf.size() - 4, v);
     }
 
     void bytes(const uint8_t* p, const std::size_t n) {

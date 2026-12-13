@@ -34,17 +34,16 @@ bool fits(const View d, const uint64_t at, const uint64_t size) {
 }
 
 uint64_t read_be(const View d, const std::size_t at, const unsigned size) {
-    uint64_t value = 0;
-    for (unsigned i = 0; i < size; ++i) value = (value << 8) | d[at + i];
-    return value;
-}
-
-void put_be(Bytes& out, const uint64_t value, const unsigned size) {
-    for (unsigned i = size; i-- > 0;) out.push_back(static_cast<uint8_t>(value >> (8 * i)));
+    return chisel::read_be(d.data() + at, static_cast<int>(size));
 }
 
 void set_be(Bytes& out, const std::size_t at, const uint64_t value, const unsigned size) {
-    for (unsigned i = 0; i < size; ++i) out[at + i] = static_cast<uint8_t>(value >> (8 * (size - 1 - i)));
+    chisel::write_be(out.data() + at, value, static_cast<int>(size));
+}
+
+void put_be(Bytes& out, const uint64_t value, const unsigned size) {
+    out.resize(out.size() + size);
+    set_be(out, out.size() - size, value, size);
 }
 
 void append(Bytes& out, const View d, const std::size_t from, const std::size_t to) {

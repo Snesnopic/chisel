@@ -3,6 +3,7 @@
 //
 
 #include "../../include/jpeg_structure.hpp"
+#include "file_utils.hpp"
 #include <pugixml.hpp>
 #include <algorithm>
 #include <array>
@@ -29,8 +30,7 @@ bool matches(const std::span<const uint8_t> d, const std::size_t at, const std::
 }
 
 uint16_t read16(const std::span<const uint8_t> d, const std::size_t at, const bool le) {
-    const unsigned b0 = d[at], b1 = d[at + 1];
-    return static_cast<uint16_t>(le ? (b0 | b1 << 8) : (b0 << 8 | b1));
+    return le ? read_le16(&d[at]) : read_be16(&d[at]);
 }
 
 /**
@@ -152,7 +152,7 @@ std::optional<std::span<const uint8_t>> app1_payload(const std::span<const uint8
     while (p + 4 <= limit && image[p] == 0xFF) {
         const uint8_t marker = image[p + 1];
         if (marker == 0xDA || marker == 0xD9) break;
-        const std::size_t len = (static_cast<std::size_t>(image[p + 2]) << 8) | image[p + 3];
+        const std::size_t len = read_be16(&image[p + 2]);
         if (len < 2 || p + 2 + len > limit) break;
         if (marker == 0xE1 && len - 2 >= id.size() && matches(image, p + 4, id)) {
             return image.subspan(p + 4, len - 2);
@@ -216,8 +216,7 @@ std::string serialize(const pugi::xml_document& doc) {
 } // namespace
 
 uint32_t read32(const std::span<const uint8_t> d, const std::size_t at, const bool little_endian) {
-    const uint32_t b0 = d[at], b1 = d[at + 1], b2 = d[at + 2], b3 = d[at + 3];
-    return little_endian ? (b0 | b1 << 8 | b2 << 16 | b3 << 24) : (b0 << 24 | b1 << 16 | b2 << 8 | b3);
+    return little_endian ? read_le32(&d[at]) : read_be32(&d[at]);
 }
 
 void write32(const std::span<uint8_t> d, const std::size_t at, const uint32_t value, const bool little_endian) {
@@ -239,7 +238,7 @@ std::optional<std::size_t> first_image_end(const std::span<const uint8_t> data) 
         if (marker == 0xD9) return p;
         if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
         if (p + 2 > n) return std::nullopt;
-        const std::size_t len = (static_cast<std::size_t>(data[p]) << 8) | data[p + 1];
+        const std::size_t len = read_be16(&data[p]);
         if (len < 2 || p + len > n) return std::nullopt;
         p += len;
         if (marker == 0xDA) {
@@ -264,7 +263,7 @@ std::optional<MpfIndex> find_mpf_index(const std::span<const uint8_t> image, con
     while (p + 4 <= limit && d[p] == 0xFF) {
         const uint8_t marker = d[p + 1];
         if (marker == 0xDA || marker == 0xD9) return std::nullopt;
-        const std::size_t len = (static_cast<std::size_t>(d[p + 2]) << 8) | d[p + 3];
+        const std::size_t len = read_be16(&d[p + 2]);
         const std::size_t seg = p + 4;
         const std::size_t seg_end = p + 2 + len;
         if (len < 2 || seg_end > limit) return std::nullopt;
@@ -367,7 +366,7 @@ bool has_c2pa_manifest(const std::span<const uint8_t> image, const std::size_t l
     while (p + 4 <= limit && image[p] == 0xFF) {
         const uint8_t marker = image[p + 1];
         if (marker == 0xDA || marker == 0xD9) break;
-        const std::size_t len = (static_cast<std::size_t>(image[p + 2]) << 8) | image[p + 3];
+        const std::size_t len = read_be16(&image[p + 2]);
         if (len < 2 || p + 2 + len > limit) break;
         if (marker == 0xEB) {
             const std::string_view payload(reinterpret_cast<const char*>(image.data() + p + 4), len - 2);

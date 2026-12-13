@@ -107,22 +107,11 @@ public:
     }
 
     uint32_t read_u32() {
-        if (pos_ + 4 > buf_.size()) throw DamagedLua("unexpected end of file");
-        const uint32_t v = static_cast<uint32_t>(buf_[pos_])
-                   | (static_cast<uint32_t>(buf_[pos_+1]) << 8)
-                   | (static_cast<uint32_t>(buf_[pos_+2]) << 16)
-                   | (static_cast<uint32_t>(buf_[pos_+3]) << 24);
-        pos_ += 4;
-        return v;
+        return read_le32(take(4));
     }
 
     uint64_t read_u64() {
-        if (pos_ + 8 > buf_.size()) throw DamagedLua("unexpected end of file");
-        uint64_t v = 0;
-        for (size_t i = 0; i < 8; ++i)
-            v |= (static_cast<uint64_t>(buf_[pos_+i]) << (8*i));
-        pos_ += 8;
-        return v;
+        return read_le64(take(8));
     }
 
     // compared without adding: a size near 2^64 would wrap pos_ back into the buffer
@@ -162,10 +151,12 @@ public:
     void write_u8(const uint8_t v) { buf.push_back(v); }
 
     void write_u32(const uint32_t v) {
-        buf.push_back(static_cast<uint8_t>(v));
-        buf.push_back(static_cast<uint8_t>(v >> 8));
-        buf.push_back(static_cast<uint8_t>(v >> 16));
-        buf.push_back(static_cast<uint8_t>(v >> 24));
+        write_le_bytes(v, 4);
+    }
+
+    void write_le_bytes(const uint64_t v, const int n) {
+        buf.resize(buf.size() + static_cast<std::size_t>(n));
+        write_le(buf.data() + buf.size() - static_cast<std::size_t>(n), v, n);
     }
 
     void write_bytes(const uint8_t* p, const std::size_t n) {
@@ -185,11 +176,7 @@ uint64_t read_sized(ByteReader& r, const int size_t_width) {
 }
 
 void write_sized(ByteWriter& w, const uint64_t v, const int size_t_width) {
-    if (size_t_width == 8) {
-        for (int i = 0; i < 8; ++i) w.write_u8(static_cast<uint8_t>(v >> (8*i)));
-    } else {
-        w.write_u32(static_cast<uint32_t>(v));
-    }
+    w.write_le_bytes(size_t_width == 8 ? v : static_cast<uint32_t>(v), size_t_width == 8 ? 8 : 4);
 }
 
 /**
@@ -240,22 +227,73 @@ void copy_lua_string_53(ByteReader& r, ByteWriter& w, const int size_t_width) {
 // luac's parser stops at 200 nested C levels, so functions nested deeper mean a damaged file
 constexpr int kMaxProtoDepth = 1000;
 
-// ─── Lua 5.1 prototype parser ─────────────────────────────────────────────────
+// ─── prototype parser (5.1, 5.2, 5.3) ─────────────────────────────────────────
 
-void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
+struct LuaLayout {
+    uint8_t version;   ///< kVer51, kVer52 or kVer53
+    int size_t_width;  ///< the header's sizeof(size_t), 4 or 8
+};
+
+// 5.3 strings carry their length plus one in a byte (0xFF: in a size_t), 0 for none; 5.1/5.2 a size_t length
+void skip_lua_string(ByteReader& r, const LuaLayout& f) {
+    if (f.version == kVer53) {
+        skip_lua_string_53(r, f.size_t_width);
+    } else {
+        skip_lua_string_51(r, f.size_t_width);
+    }
+}
+
+void write_empty_lua_string(ByteWriter& w, const LuaLayout& f) {
+    if (f.version == kVer53) {
+        w.write_u8(0);
+    } else {
+        write_sized(w, 0, f.size_t_width);
+    }
+}
+
+void copy_upvalue_descriptors(ByteReader& r, ByteWriter& w) {
+    const uint32_t size_upval = r.read_u32();
+    w.write_u32(size_upval);
+    for (uint32_t i = 0; i < size_upval; ++i) {
+        w.write_u8(r.read_u8()); // instack
+        w.write_u8(r.read_u8()); // idx
+    }
+}
+
+void parse_proto(ByteReader& r, ByteWriter& w, const LuaLayout& f, int depth = 0);
+
+void copy_nested_protos(ByteReader& r, ByteWriter& w, const LuaLayout& f, const int depth) {
+    const uint32_t size_proto = r.read_u32();
+    w.write_u32(size_proto);
+    for (uint32_t i = 0; i < size_proto; ++i) {
+        parse_proto(r, w, f, depth + 1);
+    }
+}
+
+/**
+ * @brief Copies one function prototype with its debug information (source name, line info, local and upvalue
+ *        names) dropped, following each version's lundump.c: 5.2 keeps the source name in the debug section
+ *        and its upvalue descriptors after the nested functions, 5.3 before them, and 5.1 has none but an upvalue
+ *        count in the header.
+ */
+void parse_proto(ByteReader& r, ByteWriter& w, const LuaLayout& f, const int depth) {
     if (depth > kMaxProtoDepth) throw DamagedLua("functions nested too deeply");
-    // source name → zero it out (write empty string, still size_t_width bytes)
-    skip_lua_string_51(r, size_t_width);
-    write_sized(w, 0, size_t_width);
+    const bool v51 = f.version == kVer51;
+    const bool v52 = f.version == kVer52;
+    const bool v53 = f.version == kVer53;
 
-    // line defined, last line defined → zero (portable 4-byte "int" fields)
+    // source name, emptied
+    if (!v52) {
+        skip_lua_string(r, f);
+        write_empty_lua_string(w, f);
+    }
+
+    // line defined, last line defined, zeroed
     r.read_u32(); r.read_u32();
     w.write_u32(0); w.write_u32(0);
 
-    // num_upvalues, num_params, is_vararg, max_stack_size
-    for (int i = 0; i < 4; ++i) {
-        w.write_u8(r.read_u8());
-    }
+    // (5.1: num_upvalues,) num_params, is_vararg, max_stack_size
+    for (int i = 0; i < (v51 ? 4 : 3); ++i) w.write_u8(r.read_u8());
 
     // instruction list
     const uint32_t size_code = r.read_u32();
@@ -268,199 +306,47 @@ void parse_proto_51(ByteReader& r, ByteWriter& w, const int size_t_width, const 
     for (uint32_t i = 0; i < size_const; ++i) {
         const uint8_t tag = r.read_u8();
         w.write_u8(tag);
-        switch (tag) {
-            case 0: break; // LUA_TNIL
-            case 1: w.write_u8(r.read_u8()); break; // LUA_TBOOLEAN
-            case 3: // LUA_TNUMBER (double)
-                w.write_bytes(r.take(8), 8);
-                break;
-            case 4: // LUA_TSTRING
-                copy_lua_string_51(r, w, size_t_width);
-                break;
-            default:
-                throw DamagedLua("unknown Lua 5.1 constant type " + std::to_string(tag));
+        if (tag == 0) continue; // nil
+        if (tag == 1) { // boolean
+            w.write_u8(r.read_u8());
+        } else if (tag == 3 || (v53 && tag == 19)) { // double, 5.3 integer
+            w.write_bytes(r.take(8), 8);
+        } else if (tag == 4 || (v53 && tag == 20)) { // string, 5.3 long string
+            if (v53) {
+                copy_lua_string_53(r, w, f.size_t_width);
+            } else {
+                copy_lua_string_51(r, w, f.size_t_width);
+            }
+        } else {
+            throw DamagedLua("unknown Lua " + std::to_string(f.version >> 4) + "." + std::to_string(f.version & 0xF) +
+                             " constant type " + std::to_string(tag));
         }
     }
 
-    // nested prototypes
-    const uint32_t size_proto = r.read_u32();
-    w.write_u32(size_proto);
-    for (uint32_t i = 0; i < size_proto; ++i) {
-        parse_proto_51(r, w, size_t_width, depth + 1);
+    if (v53) copy_upvalue_descriptors(r, w);
+    copy_nested_protos(r, w, f, depth);
+    if (v52) copy_upvalue_descriptors(r, w);
+
+    // debug section, stripped
+    if (v52) {
+        skip_lua_string(r, f);
+        write_empty_lua_string(w, f);
     }
 
-    // --- debug section — strip entirely ---
-
-    // lineinfo: int32 count + count*int32
-    const uint32_t size_lineinfo = r.read_u32();
-    r.skip(std::uint64_t{size_lineinfo} * 4);
-    w.write_u32(0); // stripped
-
-    // locvars: int32 count + per entry: string + int32 + int32
-    const uint32_t size_locvars = r.read_u32();
-    for (uint32_t i = 0; i < size_locvars; ++i) {
-        skip_lua_string_51(r, size_t_width);
-        r.skip(8); // startpc + endpc
-    }
-    w.write_u32(0); // stripped
-
-    // upvalue names: int32 count + per entry: string
-    const uint32_t size_upvals = r.read_u32();
-    for (uint32_t i = 0; i < size_upvals; ++i) {
-        skip_lua_string_51(r, size_t_width);
-    }
-    w.write_u32(0); // stripped
-}
-
-// ─── Lua 5.2 prototype parser ─────────────────────────────────────────────────
-
-void parse_proto_52(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
-    if (depth > kMaxProtoDepth) throw DamagedLua("functions nested too deeply");
-    // NOTE: unlike 5.1/5.3, 5.2's LoadFunction does NOT read a source name
-    // first -- that field was moved into LoadDebug (it's the first thing in
-    // the debug section instead), a format change specific to this version
-    // that was reverted again in 5.3. Line/last-line-defined come first here.
-
-    // line defined, last line defined → zero
-    r.read_u32(); r.read_u32();
-    w.write_u32(0); w.write_u32(0);
-
-    // num_params, is_vararg, max_stack_size
-    for (int i = 0; i < 3; ++i) w.write_u8(r.read_u8());
-
-    // instruction list
-    const uint32_t size_code = r.read_u32();
-    w.write_u32(size_code);
-    w.write_bytes(r.take(std::uint64_t{size_code} * 4), std::size_t{size_code} * 4);
-
-    // constant list
-    const uint32_t size_const = r.read_u32();
-    w.write_u32(size_const);
-    for (uint32_t i = 0; i < size_const; ++i) {
-        const uint8_t tag = r.read_u8();
-        w.write_u8(tag);
-        switch (tag) {
-            case 0: break; // LUA_TNIL
-            case 1: w.write_u8(r.read_u8()); break; // LUA_TBOOLEAN
-            case 3: w.write_bytes(r.take(8), 8); break; // LUA_TNUMBER (double)
-            case 4: // LUA_TSTRING
-                copy_lua_string_51(r, w, size_t_width);
-                break;
-            default:
-                throw DamagedLua("unknown Lua 5.2 constant type " + std::to_string(tag));
-        }
-    }
-
-    // nested prototypes (read as part of the same step as constants, per LoadConstants)
-    const uint32_t size_proto = r.read_u32();
-    w.write_u32(size_proto);
-    for (uint32_t i = 0; i < size_proto; ++i) {
-        parse_proto_52(r, w, size_t_width, depth + 1);
-    }
-
-    // upvalue descriptors (instack + idx, NOT names) -- comes after constants/protos
-    const uint32_t size_upval = r.read_u32();
-    w.write_u32(size_upval);
-    for (uint32_t i = 0; i < size_upval; ++i) {
-        w.write_u8(r.read_u8()); // instack
-        w.write_u8(r.read_u8()); // idx
-    }
-
-    // --- debug section — strip (source name lives here in 5.2) ---
-    skip_lua_string_51(r, size_t_width); // source name
-    write_sized(w, 0, size_t_width);
-
-    // lineinfo
-    const uint32_t size_lineinfo = r.read_u32();
-    r.skip(std::uint64_t{size_lineinfo} * 4);
-    w.write_u32(0);
-
-    // locvars
-    const uint32_t size_locvars = r.read_u32();
-    for (uint32_t i = 0; i < size_locvars; ++i) {
-        skip_lua_string_51(r, size_t_width);
-        r.skip(8);
-    }
-    w.write_u32(0);
-
-    // upvalue names
-    const uint32_t size_upnames = r.read_u32();
-    for (uint32_t i = 0; i < size_upnames; ++i) {
-        skip_lua_string_51(r, size_t_width);
-    }
-    w.write_u32(0);
-}
-
-// ─── Lua 5.3 prototype parser ─────────────────────────────────────────────────
-
-void parse_proto_53(ByteReader& r, ByteWriter& w, const int size_t_width, const int depth = 0) {
-    if (depth > kMaxProtoDepth) throw DamagedLua("functions nested too deeply");
-    // source name → zero (5.3 uses length-prefixed string without NUL)
-    skip_lua_string_53(r, size_t_width);
-    w.write_u8(0); // nil string
-
-    // line defined, last line defined → zero
-    r.read_u32(); r.read_u32();
-    w.write_u32(0); w.write_u32(0);
-
-    // num_params, is_vararg, max_stack_size
-    for (int i = 0; i < 3; ++i) w.write_u8(r.read_u8());
-
-    // instruction list
-    const uint32_t size_code = r.read_u32();
-    w.write_u32(size_code);
-    w.write_bytes(r.take(std::uint64_t{size_code} * 4), std::size_t{size_code} * 4);
-
-    // constant list — 5.3 uses different tags
-    const uint32_t size_const = r.read_u32();
-    w.write_u32(size_const);
-    for (uint32_t i = 0; i < size_const; ++i) {
-        const uint8_t tag = r.read_u8();
-        w.write_u8(tag);
-        switch (tag) {
-            case 0:  break; // LUA_TNIL
-            case 1:  w.write_u8(r.read_u8()); break; // LUA_TBOOLEAN
-            case 3:  w.write_bytes(r.take(8), 8); break; // LUA_TNUMFLT (double)
-            case 19: w.write_bytes(r.take(8), 8); break; // LUA_TNUMINT (int64)
-            case 4:  // LUA_TSHRSTR
-            case 20: // LUA_TLNGSTR
-                copy_lua_string_53(r, w, size_t_width);
-                break;
-            default:
-                throw DamagedLua("unknown Lua 5.3 constant type " + std::to_string(tag));
-        }
-    }
-
-    // upvalue descriptors (instack + idx)
-    const uint32_t size_upval = r.read_u32();
-    w.write_u32(size_upval);
-    for (uint32_t i = 0; i < size_upval; ++i) {
-        w.write_u8(r.read_u8()); // instack
-        w.write_u8(r.read_u8()); // idx
-    }
-
-    // nested prototypes
-    const uint32_t size_proto = r.read_u32();
-    w.write_u32(size_proto);
-    for (uint32_t i = 0; i < size_proto; ++i) {
-        parse_proto_53(r, w, size_t_width, depth + 1);
-    }
-
-    // --- debug section — strip ---
     const uint32_t size_lineinfo = r.read_u32();
     r.skip(std::uint64_t{size_lineinfo} * 4);
     w.write_u32(0);
 
     const uint32_t size_locvars = r.read_u32();
     for (uint32_t i = 0; i < size_locvars; ++i) {
-        skip_lua_string_53(r, size_t_width);
+        skip_lua_string(r, f);
         r.skip(8); // startpc + endpc
     }
     w.write_u32(0);
 
     const uint32_t size_upnames = r.read_u32();
     for (uint32_t i = 0; i < size_upnames; ++i) {
-        skip_lua_string_53(r, size_t_width);
+        skip_lua_string(r, f);
     }
     w.write_u32(0);
 }
@@ -545,12 +431,7 @@ std::vector<uint8_t> strip_debug(const std::vector<uint8_t>& in) {
     }
 
     // Parse & strip the top-level prototype
-    switch (version) {
-        case kVer51: parse_proto_51(r, w, size_t_width); break;
-        case kVer52: parse_proto_52(r, w, size_t_width); break;
-        case kVer53: parse_proto_53(r, w, size_t_width); break;
-        default:     return {};
-    }
+    parse_proto(r, w, LuaLayout{.version = version, .size_t_width = size_t_width});
 
     return std::move(w.buf);
 }
