@@ -26,6 +26,7 @@ namespace chisel {
         bool copy_unchanged = true;              ///< Copy unimproved inputs as-is into the output directory when one is set
         bool jpeg_progressive = true;            ///< Allow JPEGs to switch between baseline and progressive scans when smaller
         bool flac_exhaustive = false;            ///< Exhaustively encode every FLAC block size and predictor in flacoutcpp
+        bool keep_modification_time = false;     ///< Give every file chisel replaces or writes its original's modification time
         bool keep_pixel_format = false;          ///< Internal flag set by ProcessorExecutor for images whose pixel format is fixed by their container
 
         /// zopflipng's split between iterations and iterations_large, used for every zopfli stream

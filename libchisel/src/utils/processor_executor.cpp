@@ -337,6 +337,13 @@ namespace chisel {
         bool replaced = false;
         fs::path dest = original_file;
 
+        // read before anything replaces the original
+        std::optional<fs::file_time_type> keep_mtime;
+        if (m_options.keep_modification_time && !nested && !dry_run_) {
+            std::error_code mtime_ec;
+            if (const auto mtime = fs::last_write_time(original_file, mtime_ec); !mtime_ec) keep_mtime = mtime;
+        }
+
         if (dry_run_ && !nested) {
             Logger::log(LogLevel::Info, "[DRY-RUN] Would replace: " + original_file.string(), "Executor");
             fs::remove(temp_file, ec);
@@ -415,6 +422,14 @@ namespace chisel {
             restore_acl(original_file);
         }
 
+        if (keep_mtime && replaced) {
+            fs::last_write_time(dest, *keep_mtime, ec);
+            if (ec) {
+                Logger::log(LogLevel::Warning, "Can't keep the modification time of " + dest.string() + " (" +
+                            ec.message() + ")", "Executor");
+            }
+        }
+
         // a dry run still updates extracted files, so containers report their real size
         return std::make_pair(dest, replaced && !dry_run_);
     }
@@ -483,6 +498,9 @@ namespace chisel {
             if (ec) {
                 Logger::log(LogLevel::Error, "Failed to copy " + input.string() + " to " + dest.string() + " (" + ec.message() + ")", "Executor");
             } else {
+                if (m_options.keep_modification_time) {
+                    if (const auto mtime = fs::last_write_time(input, ec); !ec) fs::last_write_time(dest, mtime, ec);
+                }
                 Logger::log(LogLevel::Debug, "Copied unchanged: " + input.string(), "Executor");
             }
         }

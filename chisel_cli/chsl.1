@@ -86,6 +86,11 @@ that declares their conformance.
 Before a result replaces its original, decode both and check that their content
 is the same.
 .TP
+.B \-\-keep\-mtime
+Give every replaced input, and every file written to the output, its original's
+modification time. By default a file whose content changed gets the time it was
+written.
+.TP
 .B \-\-break\-signatures
 Optimize digitally signed files too, which invalidates their signatures: signed
 PDFs, Office and OpenDocument files, MSI, APK, JAR, XPI, APPX, MSIX and NuGet

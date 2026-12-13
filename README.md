@@ -177,6 +177,10 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
 -   `--verify-checksums`
     Verify raw checksums before replacing files.
 
+-   `--keep-mtime`
+    Give every replaced input, and every file written to the output, its original's modification time.
+    By default a file whose content changed gets the time it was written.
+
 -   `--break-signatures`
     Optimize digitally signed files too (signed PDFs, Office/ODF documents, legacy Office and MSI files,
     APK/JAR/XPI/APPX/MSIX/NuGet packages, Authenticode executables, S/MIME emails, XML signatures,

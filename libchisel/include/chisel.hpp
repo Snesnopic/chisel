@@ -181,6 +181,13 @@ public:
      */
     Chisel& exhaustiveFlac(bool val);
 
+    /**
+     * @brief Give every replaced input, and every file written to the output directory, its original's modification
+     * time. When false, a file whose content changed gets the time it was written.
+     * Default: false.
+     */
+    Chisel& keepModificationTime(bool val);
+
     // --- Observability ---
 
     /**

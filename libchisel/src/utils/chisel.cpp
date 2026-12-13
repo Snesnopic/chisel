@@ -195,6 +195,11 @@ Chisel& Chisel::exhaustiveFlac(const bool val) {
     return *this;
 }
 
+Chisel& Chisel::keepModificationTime(const bool val) {
+    impl_->options.keep_modification_time = val;
+    return *this;
+}
+
 void Chisel::setObserver(ChiselObserver* observer) const {
     impl_->observer = observer;
 }
