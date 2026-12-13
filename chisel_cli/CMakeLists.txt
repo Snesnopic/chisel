@@ -58,6 +58,11 @@ set_target_properties(chisel PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin/$<CONFIG>
 )
 
+# Apple's linker ignores the -s that strips the other platforms' release binaries
+if(APPLE AND CMAKE_BUILD_TYPE STREQUAL "Release")
+    add_custom_command(TARGET chisel POST_BUILD COMMAND ${CMAKE_STRIP} $<TARGET_FILE:chisel> VERBATIM)
+endif()
+
 if(NOT WIN32)
     # written by hand; CI checks that it lists every option of --help
     include(GNUInstallDirs)

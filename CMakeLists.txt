@@ -583,6 +583,8 @@ endif()
 set(sqlite3_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third_party/sqlite3")
 set(sqlite3_BINARY_DIR "${CMAKE_BINARY_DIR}/third_party/sqlite3-build")
 add_subdirectory(${sqlite3_SOURCE_DIR} ${sqlite3_BINARY_DIR} EXCLUDE_FROM_ALL)
+# chisel only runs VACUUM and its check through SQLite, whose results don't depend on the optimization level: -Os cuts its code by 41%
+target_compile_options(sqlite3-static PRIVATE $<$<CONFIG:Release>:$<IF:$<C_COMPILER_ID:MSVC>,/O1,-Os>>)
 
 # mseedout
 add_subdirectory(third_party/mseedout EXCLUDE_FROM_ALL)
