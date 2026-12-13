@@ -7,7 +7,7 @@
 
 namespace chisel_win {
 
-    // "en", a language with a catalog in the resources, or "pseudo"; empty follows Windows' display languages
+    // "en", a language with a catalog in the resources (zh-hans and zh-hant for chinese), or "pseudo"; empty follows Windows' display languages
     void init_language(std::wstring_view requested);
     std::wstring_view language();
 
@@ -15,7 +15,7 @@ namespace chisel_win {
     const wchar_t* tr(const wchar_t* english);
     // {0}, {1}... take the arguments in order
     std::wstring trf(const wchar_t* english, std::initializer_list<std::wstring_view> args);
-    // one or other by n, {0} is n and the arguments follow from {1}
+    // the ui language's form for n (english one or other when untranslated), {0} is n and the arguments follow from {1}
     std::wstring trn(const wchar_t* one, const wchar_t* other, unsigned long long n,
                      std::initializer_list<std::wstring_view> args = {});
 

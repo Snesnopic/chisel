@@ -106,6 +106,8 @@ Files are being processed. Stop and quit? Files not finished yet are left as the
 {0} could not be recompressed; the original is unchanged.	Non è stato possibile ricomprimere {0}; l'originale non è cambiato.
 
 # status bar
+# separator between the parts of a run summary
+, 	, 
 Stopping…	Interruzione…
 Analyzing	Analisi
 Recompressing	Ricompressione
@@ -175,6 +177,10 @@ Export CSV…	Esporta CSV…
 Reset…	Azzera…
 Nothing recorded yet	Ancora nessun dato registrato
 All time, since {0}	In totale, da {0}
+# date pictures for GetDateFormatEx: the month and year, a chart's day labels, its month labels
+MMMM yyyy	MMMM yyyy
+d MMM	d MMM
+MMM	MMM
 Space saved	Spazio risparmiato
 out of {0} processed	su {0} elaborati
 Files made smaller	File ridotti
@@ -202,7 +208,7 @@ Delete every statistic Chisel has recorded? This can't be undone.	Eliminare tutt
 {0} h {1} min	{0} h {1} min
 {0}%	{0}%
 
-# plurals: one, other, singolare, plurale
+# plurals: one, other, then singolare and plurale
 {0} format	{0} formats	{0} formato	{0} formati
 {0} extension in {1}	{0} extensions in {1}	{0} estensione in {1}	{0} estensioni in {1}
 {0} category	{0} categories	{0} categoria	{0} categorie

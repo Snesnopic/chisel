@@ -47,7 +47,17 @@ ArchitecturesInstallIn64BitMode=arm64
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
+Name: "de"; MessagesFile: "compiler:Languages\German.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 Name: "it"; MessagesFile: "compiler:Languages\Italian.isl"
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "nl"; MessagesFile: "compiler:Languages\Dutch.isl"
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+Name: "sv"; MessagesFile: "compiler:Languages\Swedish.isl"
+; Inno ships the chinese ones only as unofficial translations: copied from jrsoftware/issrc tag is-6_7_1, Files/Languages/Unofficial
+Name: "zh_hans"; MessagesFile: "languages\ChineseSimplified.isl"
+Name: "zh_hant"; MessagesFile: "languages\ChineseTraditional.isl"
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

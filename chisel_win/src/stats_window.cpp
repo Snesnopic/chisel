@@ -120,7 +120,7 @@ namespace chisel_win {
         }
         if (counted) average_percent_ /= static_cast<double>(counted);
         since_ = records_.empty() ? std::wstring(tr(L"Nothing recorded yet"))
-                                  : trf(L"All time, since {0}", {date_text(local_tm(first), L"MMMM yyyy")});
+                                  : trf(L"All time, since {0}", {date_text(local_tm(first), tr(L"MMMM yyyy"))});
 
         formats_.clear();
         for (const auto& [ext, saved] : by_format) formats_.push_back({ext, saved});
@@ -140,7 +140,7 @@ namespace chisel_win {
             std::mktime(&tm);
             Bar bar;
             bar.saved = day_totals[key_of(tm, false)];
-            if (i % 7 == 0) bar.label = date_text(tm, L"d MMM");
+            if (i % 7 == 0) bar.label = date_text(tm, tr(L"d MMM"));
             days_.push_back(bar);
         }
         months_.clear();
@@ -149,7 +149,7 @@ namespace chisel_win {
             tm.tm_mday = 1;
             tm.tm_mon -= i;
             std::mktime(&tm);
-            months_.push_back({month_totals[key_of(tm, true)], date_text(tm, L"MMM")});
+            months_.push_back({month_totals[key_of(tm, true)], date_text(tm, tr(L"MMM"))});
         }
         EnableWindow(export_button_, !records_.empty());
         EnableWindow(reset_button_, !records_.empty());

@@ -1,0 +1,228 @@
+# Korean catalog for Chisel.exe: english<TAB>한국어, with \t \n \\ escapes; tools/check_translations.py checks it
+# drafted by Claude, not yet reviewed by a native speaker
+
+# formats window
+Archive	압축 파일
+Audio	오디오
+Database	데이터베이스
+Document	문서
+Font	글꼴
+Image	이미지
+Scientific	과학
+Video	비디오
+Unknown	알 수 없음
+
+# about window
+App icon by	앱 아이콘 제작:
+Version {0}	버전 {0}
+Lossless recompression of images, audio, documents and archives, and of the files inside them.	이미지, 오디오, 문서, 압축 파일과 그 안의 파일을 손실 없이 다시 압축합니다.
+Supported formats	지원 형식
+About Chisel	Chisel 정보
+Supported formats ({0})	지원 형식({0})
+OK	확인
+
+# row status
+signed	서명됨
+unsupported	지원 안 됨
+empty	비어 있음
+junk	불필요
+nothing to do	할 일 없음
+too deep	너무 깊음
+read-only	읽기 전용
+changed	변경됨
+Completed	완료
+Would be smaller	작아질 수 있음
+Processing…	처리 중…
+No gain	이득 없음
+Skipped	건너뜀
+Skipped: {0}	건너뜀: {0}
+Error	오류
+Stopped	중지됨
+Pending	대기 중
+Read-only	읽기 전용
+Changed during the run	처리 중 변경됨
+
+# output modes in the status bar
+Replace originals	원본 바꾸기
+Keep originals	원본 유지
+Save next to originals	원본 옆에 저장
+Save to a folder	폴더에 저장
+Save to {0}	{0}에 저장
+
+# inspector
+Digitally signed: left untouched so its signature stays valid.	디지털 서명됨: 서명이 유효하도록 그대로 두었습니다.
+No processor handles this format.	이 형식을 처리하는 프로세서가 없습니다.
+Read-only: it, or its folder, can't be written.	읽기 전용: 파일이나 해당 폴더에 쓸 수 없습니다.
+Something else changed it while Chisel was working on it: left as it was.	Chisel이 작업하는 동안 다른 프로그램이 변경했습니다: 그대로 두었습니다.
+Empty file.	빈 파일입니다.
+Nothing to recompress in it.	안에 다시 압축할 것이 없습니다.
+Discarded with its container.	컨테이너와 함께 버려졌습니다.
+Select a file to see its details.	파일을 선택하면 자세한 정보가 표시됩니다.
+Inside {0}	{0} 내부
+Status	상태
+Original size	원래 크기
+New size	새 크기
+Saved	절약
+Nothing: original kept	없음: 원본 유지
+Reason	이유
+Process log	처리 로그
+Open file location	파일 위치 열기
+Copy log	로그 복사
+Waiting to be processed	처리 대기 중
+
+# start errors, after "Can't start: "
+a run is already going	이미 처리가 진행 중입니다
+nothing is waiting to be processed	처리 대기 중인 파일이 없습니다
+no output folder is set	출력 폴더가 설정되지 않았습니다
+the output folder can't be created	출력 폴더를 만들 수 없습니다
+the output folder is the folder the files come from	출력 폴더가 파일이 있던 폴더와 같습니다
+Can't start: {0}.	시작할 수 없습니다: {0}.
+
+# main window
+Name	이름
+Original	원본
+Add files	파일 추가
+Add folder	폴더 추가
+See the supported formats	지원 형식 보기
+Show	보기
+Start	시작
+Stop	중지
+Clear	지우기
+Statistics	통계
+Settings	설정
+Start\tF5	시작\tF5
+Dry run only (nothing is written)	시뮬레이션만 실행(아무것도 쓰지 않음)
+Clear all	모두 지우기
+Clear finished	완료된 항목 지우기
+Remove selected\tDel	선택 항목 제거\tDel
+Drop files or folders here	파일이나 폴더를 여기에 놓으세요
+Chisel makes them smaller without changing what's inside: images, audio, documents, archives, and the files they contain.	Chisel은 내용을 바꾸지 않고 크기를 줄입니다: 이미지, 오디오, 문서, 압축 파일과 그 안의 파일.
+Not added.	추가되지 않았습니다.
+Already in the list.	이미 목록에 있습니다.
+Those files are waiting to be processed.	해당 파일은 처리 대기 중입니다.
+Files not added	추가되지 않은 파일
+Wait for the current run to finish to add files.	파일을 추가하려면 현재 처리가 끝날 때까지 기다리세요.
+Files are being processed. Stop and quit? Files not finished yet are left as they are.	파일을 처리하는 중입니다. 중지하고 종료할까요? 아직 끝나지 않은 파일은 그대로 남습니다.
+{0} could not be recompressed; the original is unchanged.	{0}을(를) 다시 압축하지 못했습니다. 원본은 바뀌지 않았습니다.
+
+# status bar
+# separator between the parts of a run summary
+, 	, 
+Stopping…	중지 중…
+Analyzing	분석 중
+Recompressing	다시 압축 중
+{0} · dry run	{0} · 시뮬레이션
+Saved so far: {0}	지금까지 절약: {0}
+Adding files…	파일 추가 중…
+Stopped after {0}	{0} 후 중지됨
+Dry run finished in {0}	{0} 만에 시뮬레이션 완료
+Finished in {0}	{0} 만에 완료
+Would save {0} ({1})	{0} 절약 가능({1})
+Saved {0} ({1})	{0} 절약({1})
+Ready	준비
+
+# file dialogs
+Choose the output folder	출력 폴더 선택
+
+# settings
+General	일반
+Compression	압축
+Advanced	고급
+Output	저장
+Replace the original	원본 바꾸기
+The smaller file takes the original's place.	작아진 파일이 원본을 대체합니다.
+Keep the original	원본 유지
+The original is renamed to name.original.ext and the smaller file takes its name.	원본은 이름.original.ext로 바뀌고 작아진 파일이 원래 이름을 가집니다.
+Save next to the original	원본 옆에 저장
+The smaller file is saved as name.compressed.ext.	작아진 파일은 이름.compressed.ext로 저장됩니다.
+Smaller files go to this folder, in the folder layout they came from.	작아진 파일은 원래 폴더 구조 그대로 이 폴더에 저장됩니다.
+Browse…	찾아보기…
+Copy files that didn't shrink to the output folder	줄어들지 않은 파일도 출력 폴더에 복사
+Keep the original modification date	원래 수정한 날짜 유지
+Each smaller file keeps its original's modification date instead of the date it was saved.	작아진 파일은 저장한 날짜 대신 원본의 수정한 날짜를 유지합니다.
+Adding files	파일 추가
+Include subfolders when adding a folder	폴더를 추가할 때 하위 폴더 포함
+Hide unsupported files inside containers	컨테이너 안의 지원되지 않는 파일 숨기기
+PDFs, archives and Office documents often hold many files that can't be recompressed.	PDF, 압축 파일, Office 문서에는 다시 압축할 수 없는 파일이 많이 들어 있는 경우가 많습니다.
+Preserve file metadata	파일 메타데이터 유지
+Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	EXIF, XMP, 색 프로필을 유지합니다. 끄면 파일이 조금 더 작아지지만 필수가 아닌 데이터 대부분이 제거됩니다.
+Verify data integrity	데이터 무결성 확인
+After each compression, checks that the content matches the original exactly. Slower.	압축할 때마다 내용이 원본과 정확히 일치하는지 확인합니다. 더 느립니다.
+Optimize signed files	서명된 파일 최적화
+Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	서명된 PDF와 Office 문서, 실행 파일, 콘텐츠 자격 증명이 있는 사진은 서명이 유효하도록 그대로 둡니다. 이 옵션을 켜면 서명이 무효가 됩니다.
+Performance	성능
+Files processed at the same time	동시에 처리할 파일 수
+{0} of {1}	{0}/{1}
+Using every thread will make the system unresponsive while Chisel runs.	모든 스레드를 사용하면 Chisel이 실행되는 동안 시스템이 잘 반응하지 않습니다.
+More files at once is faster but uses more CPU and memory. The default is half of your cores.	한 번에 더 많은 파일을 처리하면 빠르지만 CPU와 메모리를 더 많이 사용합니다. 기본값은 코어 수의 절반입니다.
+Zopfli / Deflate	Zopfli / Deflate
+Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	deflate 데이터에 대한 zopfli 알고리즘 반복 횟수입니다: PNG, PDF, ZIP 및 기타 압축 파일. 반복이 많을수록 더 작은 파일을 찾지만 느립니다.
+Iterations	반복 횟수
+Iterations on large files	큰 파일의 반복 횟수
+High values make processing much slower.	값이 크면 처리가 훨씬 느려집니다.
+Reset to defaults	기본값으로 재설정
+JPEG and FLAC	JPEG 및 FLAC
+Keep each JPEG baseline or progressive as it is	각 JPEG의 기본/프로그레시브 방식을 그대로 유지
+Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	그렇지 않으면 각 JPEG는 기본과 프로그레시브 중 더 작은 쪽이 됩니다. 이미지 자체는 바뀌지 않습니다.
+Exhaustive FLAC search	FLAC 전체 탐색
+Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	FLAC 파일이 조금 더 작아지지만 인코딩 시간이 수백에서 수천 배 걸립니다.
+Changes apply to the next run.	변경 사항은 다음 처리부터 적용됩니다.
+Files are being processed: settings can't be changed until the run ends.	파일을 처리하는 중입니다: 처리가 끝날 때까지 설정을 바꿀 수 없습니다.
+Cancel	취소
+Apply	적용
+
+# statistics
+Chisel statistics	Chisel 통계
+Export CSV…	CSV 내보내기…
+Reset…	초기화…
+Nothing recorded yet	아직 기록이 없습니다
+All time, since {0}	전체 기간, {0}부터
+# date pictures for GetDateFormatEx: the month and year, a chart's day labels, its month labels
+MMMM yyyy	yyyy'년' M'월'
+d MMM	M'월' d'일'
+MMM	M'월'
+Space saved	절약한 공간
+out of {0} processed	처리한 {0} 중
+Files made smaller	작아진 파일
+Average saving	평균 절약
+per file made smaller	작아진 파일당
+Biggest save	최대 절약
+one {0} file	{0} 파일 1개
+Space saved per month	월별 절약 공간
+Space saved per day	일별 절약 공간
+Last 12 months: {0}	최근 12개월: {0}
+Last 30 days: {0}	최근 30일: {0}
+By day	일별
+By month	월별
+No files made smaller in this period	이 기간에 작아진 파일이 없습니다
+Saved by format	형식별 절약
+All time	전체 기간
+Nothing yet	아직 없음
+chisel-statistics.csv	chisel-통계.csv
+Can't write that file.	해당 파일을 쓸 수 없습니다.
+Delete every statistic Chisel has recorded? This can't be undone.	Chisel이 기록한 모든 통계를 삭제할까요? 이 작업은 되돌릴 수 없습니다.
+
+# sizes, durations, percentages
+{0} s	{0}초
+{0} min {1} s	{0}분 {1}초
+{0} h {1} min	{0}시간 {1}분
+{0}%	{0}%
+
+# plurals: one, other, then the only form
+{0} format	{0} formats	형식 {0}개
+{0} extension in {1}	{0} extensions in {1}	{1}에 확장자 {0}개
+{0} category	{0} categories	범주 {0}개
+{0} file can't be made smaller by Chisel and wasn't added.	{0} files can't be made smaller by Chisel and weren't added.	파일 {0}개는 Chisel로 줄일 수 없어 추가하지 않았습니다.
+{0} thread	{0} threads	스레드 {0}개
+{1} of {0} file	{1} of {0} files	파일 {0}개 중 {1}개
+{0} file: {1}	{0} files: {1}	파일 {0}개: {1}
+{0} would be smaller	{0} would be smaller	{0}개 작아질 수 있음
+{0} smaller	{0} smaller	{0}개 작아짐
+{0} no gain	{0} no gain	{0}개 이득 없음
+{0} skipped	{0} skipped	{0}개 건너뜀
+{0} error	{0} errors	오류 {0}개
+{0} stopped	{0} stopped	{0}개 중지됨
+{0} file inside	{0} files inside	내부 파일 {0}개
+Finished with {0} error.	Finished with {0} errors.	완료되었지만 오류가 {0}개 있습니다.
+in {0} run	in {0} runs	{0}회 실행
+{0} byte	{0} bytes	{0}바이트

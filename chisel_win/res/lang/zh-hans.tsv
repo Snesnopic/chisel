@@ -1,0 +1,228 @@
+# Simplified Chinese catalog for Chisel.exe: english<TAB>简体中文, with \t \n \\ escapes; tools/check_translations.py checks it
+# drafted by Claude, not yet reviewed by a native speaker
+
+# formats window
+Archive	压缩包
+Audio	音频
+Database	数据库
+Document	文档
+Font	字体
+Image	图像
+Scientific	科学
+Video	视频
+Unknown	未知
+
+# about window
+App icon by	应用图标作者：
+Version {0}	版本 {0}
+Lossless recompression of images, audio, documents and archives, and of the files inside them.	对图像、音频、文档和压缩包及其中的文件进行无损再压缩。
+Supported formats	支持的格式
+About Chisel	关于 Chisel
+Supported formats ({0})	支持的格式（{0}）
+OK	确定
+
+# row status
+signed	已签名
+unsupported	不支持
+empty	空文件
+junk	无用文件
+nothing to do	无需处理
+too deep	嵌套过深
+read-only	只读
+changed	已更改
+Completed	已完成
+Would be smaller	可以变小
+Processing…	正在处理…
+No gain	无收益
+Skipped	已跳过
+Skipped: {0}	已跳过：{0}
+Error	错误
+Stopped	已停止
+Pending	等待中
+Read-only	只读
+Changed during the run	处理期间被更改
+
+# output modes in the status bar
+Replace originals	替换原文件
+Keep originals	保留原文件
+Save next to originals	保存在原文件旁
+Save to a folder	保存到文件夹
+Save to {0}	保存到 {0}
+
+# inspector
+Digitally signed: left untouched so its signature stays valid.	已数字签名：保持不变，以使签名继续有效。
+No processor handles this format.	没有处理器支持此格式。
+Read-only: it, or its folder, can't be written.	只读：无法写入该文件或其所在文件夹。
+Something else changed it while Chisel was working on it: left as it was.	Chisel 处理期间有其他程序更改了它：已保持原样。
+Empty file.	空文件。
+Nothing to recompress in it.	其中没有可再压缩的内容。
+Discarded with its container.	已随其容器一起丢弃。
+Select a file to see its details.	选择一个文件以查看详细信息。
+Inside {0}	位于 {0} 内
+Status	状态
+Original size	原始大小
+New size	新大小
+Saved	节省
+Nothing: original kept	无：保留原文件
+Reason	原因
+Process log	处理日志
+Open file location	打开文件所在位置
+Copy log	复制日志
+Waiting to be processed	等待处理
+
+# start errors, after "Can't start: "
+a run is already going	已有处理正在进行
+nothing is waiting to be processed	没有等待处理的文件
+no output folder is set	未设置输出文件夹
+the output folder can't be created	无法创建输出文件夹
+the output folder is the folder the files come from	输出文件夹就是文件所在的文件夹
+Can't start: {0}.	无法开始：{0}。
+
+# main window
+Name	名称
+Original	原始
+Add files	添加文件
+Add folder	添加文件夹
+See the supported formats	查看支持的格式
+Show	显示
+Start	开始
+Stop	停止
+Clear	清除
+Statistics	统计
+Settings	设置
+Start\tF5	开始\tF5
+Dry run only (nothing is written)	仅模拟运行（不写入任何内容）
+Clear all	全部清除
+Clear finished	清除已完成项
+Remove selected\tDel	移除所选项\tDel
+Drop files or folders here	将文件或文件夹拖放到此处
+Chisel makes them smaller without changing what's inside: images, audio, documents, archives, and the files they contain.	Chisel 在不改变内容的前提下缩小文件：图像、音频、文档、压缩包及其中的文件。
+Not added.	未添加。
+Already in the list.	已在列表中。
+Those files are waiting to be processed.	这些文件正在等待处理。
+Files not added	未添加的文件
+Wait for the current run to finish to add files.	请等待当前处理完成后再添加文件。
+Files are being processed. Stop and quit? Files not finished yet are left as they are.	正在处理文件。要停止并退出吗？尚未完成的文件将保持原样。
+{0} could not be recompressed; the original is unchanged.	无法再压缩 {0}；原文件未更改。
+
+# status bar
+# separator between the parts of a run summary
+, 	，
+Stopping…	正在停止…
+Analyzing	正在分析
+Recompressing	正在再压缩
+{0} · dry run	{0} · 模拟运行
+Saved so far: {0}	目前已节省：{0}
+Adding files…	正在添加文件…
+Stopped after {0}	已在 {0} 后停止
+Dry run finished in {0}	模拟运行完成，用时 {0}
+Finished in {0}	已完成，用时 {0}
+Would save {0} ({1})	可节省 {0}（{1}）
+Saved {0} ({1})	已节省 {0}（{1}）
+Ready	就绪
+
+# file dialogs
+Choose the output folder	选择输出文件夹
+
+# settings
+General	常规
+Compression	压缩
+Advanced	高级
+Output	保存
+Replace the original	替换原文件
+The smaller file takes the original's place.	较小的文件取代原文件。
+Keep the original	保留原文件
+The original is renamed to name.original.ext and the smaller file takes its name.	原文件重命名为 名称.original.ext，较小的文件使用原来的名称。
+Save next to the original	保存在原文件旁
+The smaller file is saved as name.compressed.ext.	较小的文件另存为 名称.compressed.ext。
+Smaller files go to this folder, in the folder layout they came from.	较小的文件按原有的文件夹结构保存到此文件夹。
+Browse…	浏览…
+Copy files that didn't shrink to the output folder	将未变小的文件也复制到输出文件夹
+Keep the original modification date	保留原始修改日期
+Each smaller file keeps its original's modification date instead of the date it was saved.	每个较小的文件保留原文件的修改日期，而不是保存时的日期。
+Adding files	添加文件
+Include subfolders when adding a folder	添加文件夹时包含子文件夹
+Hide unsupported files inside containers	隐藏容器内不支持的文件
+PDFs, archives and Office documents often hold many files that can't be recompressed.	PDF、压缩包和 Office 文档中通常有许多无法再压缩的文件。
+Preserve file metadata	保留文件元数据
+Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	保留 EXIF、XMP 和颜色配置文件。关闭后文件会略小，但会删除大部分非必要数据。
+Verify data integrity	验证数据完整性
+After each compression, checks that the content matches the original exactly. Slower.	每次压缩后检查内容是否与原文件完全一致。速度较慢。
+Optimize signed files	优化已签名的文件
+Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	已签名的 PDF 和 Office 文档、可执行文件以及带有内容凭据的照片会保持不变，以使签名继续有效。开启此项会使签名失效。
+Performance	性能
+Files processed at the same time	同时处理的文件数
+{0} of {1}	{0} / {1}
+Using every thread will make the system unresponsive while Chisel runs.	使用全部线程会使系统在 Chisel 运行时响应迟缓。
+More files at once is faster but uses more CPU and memory. The default is half of your cores.	同时处理更多文件速度更快，但会占用更多 CPU 和内存。默认值为核心数的一半。
+Zopfli / Deflate	Zopfli / Deflate
+Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	zopfli 算法在 deflate 数据上的迭代次数：PNG、PDF、ZIP 及其他压缩包。迭代越多，找到的文件越小，但速度越慢。
+Iterations	迭代次数
+Iterations on large files	大文件的迭代次数
+High values make processing much slower.	数值越大，处理越慢。
+Reset to defaults	恢复默认值
+JPEG and FLAC	JPEG 和 FLAC
+Keep each JPEG baseline or progressive as it is	保持每个 JPEG 的基线或渐进式编码不变
+Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	否则每个 JPEG 会变为基线或渐进式中较小的一种。图像本身不会改变。
+Exhaustive FLAC search	FLAC 穷举搜索
+Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	FLAC 文件略小，但编码时间会增加数百到数千倍。
+Changes apply to the next run.	更改将在下次处理时生效。
+Files are being processed: settings can't be changed until the run ends.	正在处理文件：处理结束前无法更改设置。
+Cancel	取消
+Apply	应用
+
+# statistics
+Chisel statistics	Chisel 统计
+Export CSV…	导出 CSV…
+Reset…	重置…
+Nothing recorded yet	尚无记录
+All time, since {0}	全部时间（自 {0}起）
+# date pictures for GetDateFormatEx: the month and year, a chart's day labels, its month labels
+MMMM yyyy	yyyy'年'M'月'
+d MMM	M'月'd'日'
+MMM	M'月'
+Space saved	节省的空间
+out of {0} processed	共处理 {0}
+Files made smaller	变小的文件
+Average saving	平均节省
+per file made smaller	每个变小的文件
+Biggest save	最大节省
+one {0} file	一个 {0} 文件
+Space saved per month	每月节省的空间
+Space saved per day	每日节省的空间
+Last 12 months: {0}	最近 12 个月：{0}
+Last 30 days: {0}	最近 30 天：{0}
+By day	按日
+By month	按月
+No files made smaller in this period	此期间没有变小的文件
+Saved by format	按格式统计的节省
+All time	全部时间
+Nothing yet	暂无
+chisel-statistics.csv	chisel-统计.csv
+Can't write that file.	无法写入该文件。
+Delete every statistic Chisel has recorded? This can't be undone.	要删除 Chisel 记录的所有统计数据吗？此操作无法撤销。
+
+# sizes, durations, percentages
+{0} s	{0} 秒
+{0} min {1} s	{0} 分 {1} 秒
+{0} h {1} min	{0} 小时 {1} 分
+{0}%	{0}%
+
+# plurals: one, other, then the only form
+{0} format	{0} formats	{0} 种格式
+{0} extension in {1}	{0} extensions in {1}	{1}中的 {0} 个扩展名
+{0} category	{0} categories	{0} 个类别
+{0} file can't be made smaller by Chisel and wasn't added.	{0} files can't be made smaller by Chisel and weren't added.	{0} 个文件无法被 Chisel 缩小，未添加。
+{0} thread	{0} threads	{0} 个线程
+{1} of {0} file	{1} of {0} files	{1} / {0} 个文件
+{0} file: {1}	{0} files: {1}	{0} 个文件：{1}
+{0} would be smaller	{0} would be smaller	{0} 个可变小
+{0} smaller	{0} smaller	{0} 个已变小
+{0} no gain	{0} no gain	{0} 个无收益
+{0} skipped	{0} skipped	{0} 个已跳过
+{0} error	{0} errors	{0} 个错误
+{0} stopped	{0} stopped	{0} 个已停止
+{0} file inside	{0} files inside	内含 {0} 个文件
+Finished with {0} error.	Finished with {0} errors.	已完成，但有 {0} 个错误。
+in {0} run	in {0} runs	共 {0} 次运行
+{0} byte	{0} bytes	{0} 字节

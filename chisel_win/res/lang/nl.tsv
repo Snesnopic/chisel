@@ -1,0 +1,228 @@
+# Dutch catalog for Chisel.exe: english<TAB>nederlands, with \t \n \\ escapes; tools/check_translations.py checks it
+# drafted by Claude, not yet reviewed by a native speaker
+
+# formats window
+Archive	Archief
+Audio	Audio
+Database	Database
+Document	Document
+Font	Lettertype
+Image	Afbeelding
+Scientific	Wetenschappelijk
+Video	Video
+Unknown	Onbekend
+
+# about window
+App icon by	App-pictogram door
+Version {0}	Versie {0}
+Lossless recompression of images, audio, documents and archives, and of the files inside them.	Verliesvrije hercompressie van afbeeldingen, audio, documenten en archieven, en van de bestanden daarin.
+Supported formats	Ondersteunde indelingen
+About Chisel	Over Chisel
+Supported formats ({0})	Ondersteunde indelingen ({0})
+OK	OK
+
+# row status
+signed	ondertekend
+unsupported	niet ondersteund
+empty	leeg
+junk	overbodig
+nothing to do	niets te doen
+too deep	te diep genest
+read-only	alleen-lezen
+changed	gewijzigd
+Completed	Voltooid
+Would be smaller	Zou kleiner worden
+Processing…	Bezig…
+No gain	Geen winst
+Skipped	Overgeslagen
+Skipped: {0}	Overgeslagen: {0}
+Error	Fout
+Stopped	Gestopt
+Pending	Wachtend
+Read-only	Alleen-lezen
+Changed during the run	Gewijzigd tijdens de verwerking
+
+# output modes in the status bar
+Replace originals	Originelen vervangen
+Keep originals	Originelen behouden
+Save next to originals	Naast de originelen opslaan
+Save to a folder	In een map opslaan
+Save to {0}	Opslaan in {0}
+
+# inspector
+Digitally signed: left untouched so its signature stays valid.	Digitaal ondertekend: ongewijzigd gelaten zodat de handtekening geldig blijft.
+No processor handles this format.	Geen enkele processor ondersteunt deze indeling.
+Read-only: it, or its folder, can't be written.	Alleen-lezen: er kan niet naar het bestand of de map ervan worden geschreven.
+Something else changed it while Chisel was working on it: left as it was.	Iets anders heeft het gewijzigd terwijl Chisel ermee bezig was: gelaten zoals het was.
+Empty file.	Leeg bestand.
+Nothing to recompress in it.	Niets in te hercomprimeren.
+Discarded with its container.	Samen met de container verworpen.
+Select a file to see its details.	Selecteer een bestand om de details te zien.
+Inside {0}	In {0}
+Status	Status
+Original size	Oorspronkelijke grootte
+New size	Nieuwe grootte
+Saved	Bespaard
+Nothing: original kept	Niets: origineel behouden
+Reason	Reden
+Process log	Verwerkingslogboek
+Open file location	Bestandslocatie openen
+Copy log	Logboek kopiëren
+Waiting to be processed	Wacht op verwerking
+
+# start errors, after "Can't start: "
+a run is already going	er loopt al een verwerking
+nothing is waiting to be processed	er wacht niets op verwerking
+no output folder is set	er is geen doelmap ingesteld
+the output folder can't be created	de doelmap kan niet worden gemaakt
+the output folder is the folder the files come from	de doelmap is de map waar de bestanden vandaan komen
+Can't start: {0}.	Kan niet starten: {0}.
+
+# main window
+Name	Naam
+Original	Origineel
+Add files	Bestanden toevoegen
+Add folder	Map toevoegen
+See the supported formats	Ondersteunde indelingen bekijken
+Show	Weergeven
+Start	Starten
+Stop	Stoppen
+Clear	Wissen
+Statistics	Statistieken
+Settings	Instellingen
+Start\tF5	Starten\tF5
+Dry run only (nothing is written)	Alleen proefdraaien (er wordt niets geschreven)
+Clear all	Alles wissen
+Clear finished	Voltooide wissen
+Remove selected\tDel	Selectie verwijderen\tDel
+Drop files or folders here	Sleep bestanden of mappen hierheen
+Chisel makes them smaller without changing what's inside: images, audio, documents, archives, and the files they contain.	Chisel maakt ze kleiner zonder de inhoud te veranderen: afbeeldingen, audio, documenten, archieven en de bestanden die ze bevatten.
+Not added.	Niet toegevoegd.
+Already in the list.	Staan al in de lijst.
+Those files are waiting to be processed.	Die bestanden wachten op verwerking.
+Files not added	Bestanden niet toegevoegd
+Wait for the current run to finish to add files.	Wacht tot de huidige verwerking klaar is om bestanden toe te voegen.
+Files are being processed. Stop and quit? Files not finished yet are left as they are.	Er worden bestanden verwerkt. Stoppen en afsluiten? Bestanden die nog niet klaar zijn, blijven zoals ze zijn.
+{0} could not be recompressed; the original is unchanged.	{0} kon niet worden gehercomprimeerd; het origineel is ongewijzigd.
+
+# status bar
+# separator between the parts of a run summary
+, 	, 
+Stopping…	Bezig met stoppen…
+Analyzing	Analyseren
+Recompressing	Hercomprimeren
+{0} · dry run	{0} · proefdraaien
+Saved so far: {0}	Tot nu toe bespaard: {0}
+Adding files…	Bestanden toevoegen…
+Stopped after {0}	Gestopt na {0}
+Dry run finished in {0}	Proefdraaien klaar in {0}
+Finished in {0}	Klaar in {0}
+Would save {0} ({1})	Zou {0} besparen ({1})
+Saved {0} ({1})	{0} bespaard ({1})
+Ready	Gereed
+
+# file dialogs
+Choose the output folder	Kies de doelmap
+
+# settings
+General	Algemeen
+Compression	Compressie
+Advanced	Geavanceerd
+Output	Opslaan
+Replace the original	Origineel vervangen
+The smaller file takes the original's place.	Het kleinere bestand neemt de plaats van het origineel in.
+Keep the original	Origineel behouden
+The original is renamed to name.original.ext and the smaller file takes its name.	Het origineel wordt hernoemd naar naam.original.ext en het kleinere bestand krijgt de naam ervan.
+Save next to the original	Naast het origineel opslaan
+The smaller file is saved as name.compressed.ext.	Het kleinere bestand wordt opgeslagen als naam.compressed.ext.
+Smaller files go to this folder, in the folder layout they came from.	Kleinere bestanden gaan naar deze map, met de mappenstructuur waar ze vandaan komen.
+Browse…	Bladeren…
+Copy files that didn't shrink to the output folder	Ook niet-verkleinde bestanden naar de doelmap kopiëren
+Keep the original modification date	Oorspronkelijke wijzigingsdatum behouden
+Each smaller file keeps its original's modification date instead of the date it was saved.	Elk kleiner bestand houdt de wijzigingsdatum van het origineel in plaats van de datum waarop het is opgeslagen.
+Adding files	Bestanden toevoegen
+Include subfolders when adding a folder	Submappen meenemen bij het toevoegen van een map
+Hide unsupported files inside containers	Niet-ondersteunde bestanden in containers verbergen
+PDFs, archives and Office documents often hold many files that can't be recompressed.	PDF's, archieven en Office-documenten bevatten vaak veel bestanden die niet kunnen worden gehercomprimeerd.
+Preserve file metadata	Metagegevens behouden
+Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Behoudt EXIF, XMP en kleurprofielen. Uitgeschakeld geeft iets kleinere bestanden, maar de meeste niet-essentiële gegevens gaan verloren.
+Verify data integrity	Gegevensintegriteit controleren
+After each compression, checks that the content matches the original exactly. Slower.	Controleert na elke compressie of de inhoud precies overeenkomt met het origineel. Langzamer.
+Optimize signed files	Ondertekende bestanden optimaliseren
+Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Ondertekende PDF's en Office-documenten, uitvoerbare bestanden en foto's met inhoudsreferenties blijven ongewijzigd, zodat hun handtekening geldig blijft. Ingeschakeld wordt de handtekening ongeldig.
+Performance	Prestaties
+Files processed at the same time	Gelijktijdig verwerkte bestanden
+{0} of {1}	{0} van {1}
+Using every thread will make the system unresponsive while Chisel runs.	Met alle threads reageert het systeem nauwelijks zolang Chisel bezig is.
+More files at once is faster but uses more CPU and memory. The default is half of your cores.	Meer bestanden tegelijk is sneller, maar gebruikt meer CPU en geheugen. Standaard is de helft van je kernen.
+Zopfli / Deflate	Zopfli / Deflate
+Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Iteraties van het zopfli-algoritme op deflate-gegevens: PNG, PDF, ZIP en andere archieven. Meer iteraties vinden kleinere bestanden, maar langzaam.
+Iterations	Iteraties
+Iterations on large files	Iteraties bij grote bestanden
+High values make processing much slower.	Hoge waarden maken de verwerking veel trager.
+Reset to defaults	Standaardwaarden herstellen
+JPEG and FLAC	JPEG en FLAC
+Keep each JPEG baseline or progressive as it is	Elke JPEG baseline of progressief laten zoals hij is
+Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Anders wordt elke JPEG baseline of progressief, wat het kleinst is. De afbeelding zelf verandert nooit.
+Exhaustive FLAC search	Uitputtend zoeken voor FLAC
+Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Iets kleinere FLAC-bestanden, tegen honderd- tot duizendmaal de coderingstijd.
+Changes apply to the next run.	Wijzigingen gelden vanaf de volgende verwerking.
+Files are being processed: settings can't be changed until the run ends.	Er worden bestanden verwerkt: de instellingen kunnen pas daarna worden gewijzigd.
+Cancel	Annuleren
+Apply	Toepassen
+
+# statistics
+Chisel statistics	Chisel-statistieken
+Export CSV…	CSV exporteren…
+Reset…	Opnieuw instellen…
+Nothing recorded yet	Nog niets vastgelegd
+All time, since {0}	Totaal, sinds {0}
+# date pictures for GetDateFormatEx: the month and year, a chart's day labels, its month labels
+MMMM yyyy	MMMM yyyy
+d MMM	d MMM
+MMM	MMM
+Space saved	Bespaarde ruimte
+out of {0} processed	van {0} verwerkt
+Files made smaller	Verkleinde bestanden
+Average saving	Gemiddelde besparing
+per file made smaller	per verkleind bestand
+Biggest save	Grootste besparing
+one {0} file	één {0}-bestand
+Space saved per month	Bespaarde ruimte per maand
+Space saved per day	Bespaarde ruimte per dag
+Last 12 months: {0}	Laatste 12 maanden: {0}
+Last 30 days: {0}	Laatste 30 dagen: {0}
+By day	Per dag
+By month	Per maand
+No files made smaller in this period	Geen bestanden verkleind in deze periode
+Saved by format	Besparing per indeling
+All time	Totaal
+Nothing yet	Nog niets
+chisel-statistics.csv	chisel-statistieken.csv
+Can't write that file.	Kan dat bestand niet schrijven.
+Delete every statistic Chisel has recorded? This can't be undone.	Alle statistieken die Chisel heeft vastgelegd verwijderen? Dit kan niet ongedaan worden gemaakt.
+
+# sizes, durations, percentages
+{0} s	{0} s
+{0} min {1} s	{0} min {1} s
+{0} h {1} min	{0} u {1} min
+{0}%	{0}%
+
+# plurals: one, other, then singular and plural
+{0} format	{0} formats	{0} indeling	{0} indelingen
+{0} extension in {1}	{0} extensions in {1}	{0} extensie in {1}	{0} extensies in {1}
+{0} category	{0} categories	{0} categorie	{0} categorieën
+{0} file can't be made smaller by Chisel and wasn't added.	{0} files can't be made smaller by Chisel and weren't added.	{0} bestand kan niet door Chisel worden verkleind en is niet toegevoegd.	{0} bestanden kunnen niet door Chisel worden verkleind en zijn niet toegevoegd.
+{0} thread	{0} threads	{0} thread	{0} threads
+{1} of {0} file	{1} of {0} files	{1} van {0} bestand	{1} van {0} bestanden
+{0} file: {1}	{0} files: {1}	{0} bestand: {1}	{0} bestanden: {1}
+{0} would be smaller	{0} would be smaller	{0} zou kleiner worden	{0} zouden kleiner worden
+{0} smaller	{0} smaller	{0} kleiner	{0} kleiner
+{0} no gain	{0} no gain	{0} zonder winst	{0} zonder winst
+{0} skipped	{0} skipped	{0} overgeslagen	{0} overgeslagen
+{0} error	{0} errors	{0} fout	{0} fouten
+{0} stopped	{0} stopped	{0} gestopt	{0} gestopt
+{0} file inside	{0} files inside	{0} bestand erin	{0} bestanden erin
+Finished with {0} error.	Finished with {0} errors.	Klaar met {0} fout.	Klaar met {0} fouten.
+in {0} run	in {0} runs	in {0} verwerking	in {0} verwerkingen
+{0} byte	{0} bytes	{0} byte	{0} bytes

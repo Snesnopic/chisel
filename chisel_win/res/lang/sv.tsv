@@ -1,0 +1,228 @@
+# Swedish catalog for Chisel.exe: english<TAB>svenska, with \t \n \\ escapes; tools/check_translations.py checks it
+# drafted by Claude, not yet reviewed by a native speaker
+
+# formats window
+Archive	Arkiv
+Audio	Ljud
+Database	Databas
+Document	Dokument
+Font	Teckensnitt
+Image	Bild
+Scientific	Vetenskaplig
+Video	Video
+Unknown	Okänd
+
+# about window
+App icon by	Appikon av
+Version {0}	Version {0}
+Lossless recompression of images, audio, documents and archives, and of the files inside them.	Förlustfri omkomprimering av bilder, ljud, dokument och arkiv, och av filerna i dem.
+Supported formats	Format som stöds
+About Chisel	Om Chisel
+Supported formats ({0})	Format som stöds ({0})
+OK	OK
+
+# row status
+signed	signerad
+unsupported	stöds inte
+empty	tom
+junk	överflödig
+nothing to do	inget att göra
+too deep	för djupt nästlad
+read-only	skrivskyddad
+changed	ändrad
+Completed	Klar
+Would be smaller	Skulle bli mindre
+Processing…	Bearbetar…
+No gain	Ingen vinst
+Skipped	Hoppades över
+Skipped: {0}	Hoppades över: {0}
+Error	Fel
+Stopped	Stoppad
+Pending	Väntar
+Read-only	Skrivskyddad
+Changed during the run	Ändrad under bearbetningen
+
+# output modes in the status bar
+Replace originals	Ersätt originalen
+Keep originals	Behåll originalen
+Save next to originals	Spara bredvid originalen
+Save to a folder	Spara i en mapp
+Save to {0}	Spara i {0}
+
+# inspector
+Digitally signed: left untouched so its signature stays valid.	Digitalt signerad: lämnas orörd så att signaturen förblir giltig.
+No processor handles this format.	Ingen processor hanterar det här formatet.
+Read-only: it, or its folder, can't be written.	Skrivskyddad: det går inte att skriva till filen eller dess mapp.
+Something else changed it while Chisel was working on it: left as it was.	Något annat ändrade den medan Chisel arbetade med den: lämnad som den var.
+Empty file.	Tom fil.
+Nothing to recompress in it.	Inget i den att omkomprimera.
+Discarded with its container.	Kasserad tillsammans med sin behållare.
+Select a file to see its details.	Välj en fil för att se detaljerna.
+Inside {0}	I {0}
+Status	Status
+Original size	Ursprunglig storlek
+New size	Ny storlek
+Saved	Sparat
+Nothing: original kept	Inget: originalet behålls
+Reason	Orsak
+Process log	Bearbetningslogg
+Open file location	Öppna filens plats
+Copy log	Kopiera loggen
+Waiting to be processed	Väntar på bearbetning
+
+# start errors, after "Can't start: "
+a run is already going	en bearbetning pågår redan
+nothing is waiting to be processed	inget väntar på bearbetning
+no output folder is set	ingen målmapp har angetts
+the output folder can't be created	målmappen kan inte skapas
+the output folder is the folder the files come from	målmappen är samma mapp som filerna kommer från
+Can't start: {0}.	Det går inte att starta: {0}.
+
+# main window
+Name	Namn
+Original	Original
+Add files	Lägg till filer
+Add folder	Lägg till mapp
+See the supported formats	Visa format som stöds
+Show	Visa
+Start	Starta
+Stop	Stoppa
+Clear	Rensa
+Statistics	Statistik
+Settings	Inställningar
+Start\tF5	Starta\tF5
+Dry run only (nothing is written)	Endast provkörning (inget skrivs)
+Clear all	Rensa alla
+Clear finished	Rensa klara
+Remove selected\tDel	Ta bort markerade\tDelete
+Drop files or folders here	Släpp filer eller mappar här
+Chisel makes them smaller without changing what's inside: images, audio, documents, archives, and the files they contain.	Chisel gör dem mindre utan att ändra innehållet: bilder, ljud, dokument, arkiv och filerna de innehåller.
+Not added.	Inte tillagda.
+Already in the list.	Finns redan i listan.
+Those files are waiting to be processed.	De filerna väntar på bearbetning.
+Files not added	Filer som inte lades till
+Wait for the current run to finish to add files.	Vänta tills den pågående bearbetningen är klar innan du lägger till filer.
+Files are being processed. Stop and quit? Files not finished yet are left as they are.	Filer bearbetas. Vill du stoppa och avsluta? Filer som inte är klara lämnas som de är.
+{0} could not be recompressed; the original is unchanged.	{0} kunde inte omkomprimeras; originalet är oförändrat.
+
+# status bar
+# separator between the parts of a run summary
+, 	, 
+Stopping…	Stoppar…
+Analyzing	Analyserar
+Recompressing	Omkomprimerar
+{0} · dry run	{0} · provkörning
+Saved so far: {0}	Sparat hittills: {0}
+Adding files…	Lägger till filer…
+Stopped after {0}	Stoppades efter {0}
+Dry run finished in {0}	Provkörningen klar på {0}
+Finished in {0}	Klar på {0}
+Would save {0} ({1})	Skulle spara {0} ({1})
+Saved {0} ({1})	Sparade {0} ({1})
+Ready	Redo
+
+# file dialogs
+Choose the output folder	Välj målmapp
+
+# settings
+General	Allmänt
+Compression	Komprimering
+Advanced	Avancerat
+Output	Spara
+Replace the original	Ersätt originalet
+The smaller file takes the original's place.	Den mindre filen tar originalets plats.
+Keep the original	Behåll originalet
+The original is renamed to name.original.ext and the smaller file takes its name.	Originalet byter namn till namn.original.ext och den mindre filen får dess namn.
+Save next to the original	Spara bredvid originalet
+The smaller file is saved as name.compressed.ext.	Den mindre filen sparas som namn.compressed.ext.
+Smaller files go to this folder, in the folder layout they came from.	Mindre filer hamnar i den här mappen, med mappstrukturen de kom från.
+Browse…	Bläddra…
+Copy files that didn't shrink to the output folder	Kopiera även filer som inte krympte till målmappen
+Keep the original modification date	Behåll det ursprungliga ändringsdatumet
+Each smaller file keeps its original's modification date instead of the date it was saved.	Varje mindre fil behåller originalets ändringsdatum i stället för datumet då den sparades.
+Adding files	Lägga till filer
+Include subfolders when adding a folder	Ta med undermappar när en mapp läggs till
+Hide unsupported files inside containers	Dölj filer som inte stöds i behållare
+PDFs, archives and Office documents often hold many files that can't be recompressed.	PDF-filer, arkiv och Office-dokument innehåller ofta många filer som inte kan omkomprimeras.
+Preserve file metadata	Behåll metadata
+Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Behåller EXIF, XMP och färgprofiler. Avstängt ger det något mindre filer, men det mesta av den icke väsentliga informationen tas bort.
+Verify data integrity	Kontrollera dataintegriteten
+After each compression, checks that the content matches the original exactly. Slower.	Kontrollerar efter varje komprimering att innehållet exakt motsvarar originalet. Långsammare.
+Optimize signed files	Optimera signerade filer
+Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Signerade PDF-filer och Office-dokument, körbara filer och foton med innehållsuppgifter lämnas orörda så att signaturen förblir giltig. Om du slår på detta blir signaturen ogiltig.
+Performance	Prestanda
+Files processed at the same time	Filer som bearbetas samtidigt
+{0} of {1}	{0} av {1}
+Using every thread will make the system unresponsive while Chisel runs.	Med alla trådar svarar systemet dåligt medan Chisel arbetar.
+More files at once is faster but uses more CPU and memory. The default is half of your cores.	Fler filer samtidigt går snabbare men använder mer processor och minne. Standard är hälften av dina kärnor.
+Zopfli / Deflate	Zopfli / Deflate
+Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Iterationer av zopfli-algoritmen på deflate-data: PNG, PDF, ZIP och andra arkiv. Fler iterationer hittar mindre filer, långsamt.
+Iterations	Iterationer
+Iterations on large files	Iterationer för stora filer
+High values make processing much slower.	Höga värden gör bearbetningen mycket långsammare.
+Reset to defaults	Återställ standardvärden
+JPEG and FLAC	JPEG och FLAC
+Keep each JPEG baseline or progressive as it is	Behåll varje JPEG som baseline eller progressiv som den är
+Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Annars blir varje JPEG baseline eller progressiv, beroende på vad som är minst. Själva bilden ändras aldrig.
+Exhaustive FLAC search	Uttömmande FLAC-sökning
+Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Något mindre FLAC-filer, till hundra- till tusenfalt längre kodningstid.
+Changes apply to the next run.	Ändringarna gäller från nästa bearbetning.
+Files are being processed: settings can't be changed until the run ends.	Filer bearbetas: inställningarna kan inte ändras förrän bearbetningen är klar.
+Cancel	Avbryt
+Apply	Verkställ
+
+# statistics
+Chisel statistics	Chisel-statistik
+Export CSV…	Exportera CSV…
+Reset…	Återställ…
+Nothing recorded yet	Inget registrerat än
+All time, since {0}	Totalt, sedan {0}
+# date pictures for GetDateFormatEx: the month and year, a chart's day labels, its month labels
+MMMM yyyy	MMMM yyyy
+d MMM	d MMM
+MMM	MMM
+Space saved	Sparat utrymme
+out of {0} processed	av {0} bearbetade
+Files made smaller	Förminskade filer
+Average saving	Genomsnittlig besparing
+per file made smaller	per förminskad fil
+Biggest save	Största besparing
+one {0} file	en {0}-fil
+Space saved per month	Sparat utrymme per månad
+Space saved per day	Sparat utrymme per dag
+Last 12 months: {0}	Senaste 12 månaderna: {0}
+Last 30 days: {0}	Senaste 30 dagarna: {0}
+By day	Per dag
+By month	Per månad
+No files made smaller in this period	Inga filer förminskades under perioden
+Saved by format	Besparing per format
+All time	Totalt
+Nothing yet	Inget än
+chisel-statistics.csv	chisel-statistik.csv
+Can't write that file.	Det går inte att skriva den filen.
+Delete every statistic Chisel has recorded? This can't be undone.	Vill du ta bort all statistik som Chisel har registrerat? Det går inte att ångra.
+
+# sizes, durations, percentages
+{0} s	{0} s
+{0} min {1} s	{0} min {1} s
+{0} h {1} min	{0} h {1} min
+{0}%	{0} %
+
+# plurals: one, other, then singular and plural
+{0} format	{0} formats	{0} format	{0} format
+{0} extension in {1}	{0} extensions in {1}	{0} filändelse i {1}	{0} filändelser i {1}
+{0} category	{0} categories	{0} kategori	{0} kategorier
+{0} file can't be made smaller by Chisel and wasn't added.	{0} files can't be made smaller by Chisel and weren't added.	{0} fil kan inte göras mindre av Chisel och lades inte till.	{0} filer kan inte göras mindre av Chisel och lades inte till.
+{0} thread	{0} threads	{0} tråd	{0} trådar
+{1} of {0} file	{1} of {0} files	{1} av {0} fil	{1} av {0} filer
+{0} file: {1}	{0} files: {1}	{0} fil: {1}	{0} filer: {1}
+{0} would be smaller	{0} would be smaller	{0} skulle bli mindre	{0} skulle bli mindre
+{0} smaller	{0} smaller	{0} mindre	{0} mindre
+{0} no gain	{0} no gain	{0} utan vinst	{0} utan vinst
+{0} skipped	{0} skipped	{0} överhoppad	{0} överhoppade
+{0} error	{0} errors	{0} fel	{0} fel
+{0} stopped	{0} stopped	{0} stoppad	{0} stoppade
+{0} file inside	{0} files inside	{0} fil inuti	{0} filer inuti
+Finished with {0} error.	Finished with {0} errors.	Klar med {0} fel.	Klar med {0} fel.
+in {0} run	in {0} runs	i {0} körning	i {0} körningar
+{0} byte	{0} bytes	{0} byte	{0} byte

@@ -5,7 +5,16 @@
 1 24 "Chisel.manifest"
 
 // translations, see i18n.cpp: the name is CHISEL_LANG_ and the language code
+CHISEL_LANG_DE RCDATA "lang/de.tsv"
+CHISEL_LANG_ES RCDATA "lang/es.tsv"
+CHISEL_LANG_FR RCDATA "lang/fr.tsv"
 CHISEL_LANG_IT RCDATA "lang/it.tsv"
+CHISEL_LANG_KO RCDATA "lang/ko.tsv"
+CHISEL_LANG_NL RCDATA "lang/nl.tsv"
+CHISEL_LANG_RU RCDATA "lang/ru.tsv"
+CHISEL_LANG_SV RCDATA "lang/sv.tsv"
+CHISEL_LANG_ZH_HANS RCDATA "lang/zh-hans.tsv"
+CHISEL_LANG_ZH_HANT RCDATA "lang/zh-hant.tsv"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION CHISEL_WIN_VERSION_MAJOR, CHISEL_WIN_VERSION_MINOR, CHISEL_WIN_VERSION_PATCH, 0

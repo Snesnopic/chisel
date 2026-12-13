@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace chisel_win {
@@ -22,25 +23,43 @@ namespace chisel_win {
 
         std::wstring g_language = L"en";
         Catalog g_catalog;
-        // plurals by "one<TAB>other": the language's forms, singular first
+        // plurals by "one<TAB>other": the language's forms, in plural_form's order
         std::unordered_map<std::wstring, std::vector<std::wstring>, Hash, std::equal_to<>> g_plurals;
         bool g_pseudo = false;
         std::mutex g_pseudo_mutex;
         Catalog g_pseudo_cache;
 
-        std::wstring lower_primary(const std::wstring_view tag) {
-            std::wstring out;
-            for (const wchar_t c : tag) {
-                if (c == L'-' || c == L'_') break;
-                out.push_back(static_cast<wchar_t>(std::towlower(c)));
+        // a language tag (it-IT, zh-Hant-TW, zh-HK) as a catalog code: the language, and for chinese its script
+        std::wstring catalog_code(const std::wstring_view tag) {
+            std::wstring lower;
+            for (const wchar_t c : tag) lower.push_back(c == L'_' ? L'-' : static_cast<wchar_t>(std::towlower(c)));
+            const std::wstring primary = lower.substr(0, lower.find(L'-'));
+            if (primary != L"zh") return primary;
+            const std::wstring rest = lower.substr(primary.size()) + L'-';
+            if (rest.find(L"-hant-") != std::wstring::npos) return L"zh-hant";
+            if (rest.find(L"-hans-") != std::wstring::npos) return L"zh-hans";
+            for (const wchar_t* region : {L"-tw-", L"-hk-", L"-mo-"}) {
+                if (rest.find(region) != std::wstring::npos) return L"zh-hant";
             }
-            return out;
+            return L"zh-hans";
         }
 
         std::wstring resource_name(const std::wstring_view code) {
             std::wstring name = L"CHISEL_LANG_";
-            for (const wchar_t c : code) name.push_back(static_cast<wchar_t>(std::towupper(c)));
+            for (const wchar_t c : code) name.push_back(c == L'-' ? L'_' : static_cast<wchar_t>(std::towupper(c)));
             return name;
+        }
+
+        // cldr's cardinal rules for integers: russian one/few/many, french 0 and 1 singular, korean and chinese one form
+        std::size_t plural_form(const std::wstring_view language, const unsigned long long n) {
+            if (language == L"ru") {
+                if (n % 10 == 1 && n % 100 != 11) return 0;
+                if (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)) return 1;
+                return 2;
+            }
+            if (language == L"fr") return n <= 1 ? 0 : 1;
+            if (language == L"ko" || language.starts_with(L"zh")) return 0;
+            return n == 1 ? 0 : 1;
         }
 
         bool has_catalog(const std::wstring_view code) {
@@ -63,7 +82,7 @@ namespace chisel_win {
             return out;
         }
 
-        // utf-8 lines "english<TAB>translation" or, for plurals, "one<TAB>other<TAB>singular<TAB>plural"; "#" starts a comment
+        // utf-8 lines "english<TAB>translation" or, for plurals, "one<TAB>other<TAB>" and the language's forms; "#" starts a comment
         void load_catalog(const std::wstring_view code) {
             const HMODULE module = GetModuleHandleW(nullptr);
             const HRSRC found = FindResourceW(module, resource_name(code).c_str(), RT_RCDATA);
@@ -95,8 +114,8 @@ namespace chisel_win {
                 }
                 if (columns.size() == 2) {
                     g_catalog.insert_or_assign(std::move(columns[0]), std::move(columns[1]));
-                } else if (columns.size() == 4) {
-                    g_plurals.insert_or_assign(columns[0] + L'\t' + columns[1], std::vector<std::wstring>{columns[2], columns[3]});
+                } else if (columns.size() > 2) {
+                    g_plurals.insert_or_assign(columns[0] + L'\t' + columns[1], std::vector<std::wstring>(columns.begin() + 2, columns.end()));
                 }
             }
         }
@@ -157,7 +176,7 @@ namespace chisel_win {
         g_plurals.clear();
         g_pseudo = false;
         g_language = L"en";
-        if (const std::wstring code = lower_primary(requested); code == L"pseudo") {
+        if (const std::wstring code = catalog_code(requested); code == L"pseudo") {
             g_pseudo = true;
             g_language = code;
             return;
@@ -170,7 +189,7 @@ namespace chisel_win {
         }
         // the first of the user's languages chisel has, english included
         for (const std::wstring& tag : windows_languages()) {
-            const std::wstring code = lower_primary(tag);
+            const std::wstring code = catalog_code(tag);
             if (code == L"en") return;
             if (!code.empty() && has_catalog(code)) {
                 g_language = code;
@@ -207,13 +226,14 @@ namespace chisel_win {
         all.reserve(args.size() + 1);
         all.push_back(count);
         all.insert(all.end(), args.begin(), args.end());
-        // english and italian: 1 is singular, 0 and the rest plural
-        const std::size_t form = n == 1 ? 0 : 1;
         if (!g_plurals.empty()) {
             const auto it = g_plurals.find(std::wstring(one) + L'\t' + other);
+            const std::size_t form = plural_form(g_language, n);
             if (it != g_plurals.end() && form < it->second.size()) return substitute(it->second[form], all.data(), all.size());
         }
-        return substitute(g_pseudo ? tr(form == 0 ? one : other) : (form == 0 ? one : other), all.data(), all.size());
+        // english: 1 is singular, 0 and the rest plural
+        const wchar_t* english = n == 1 ? one : other;
+        return substitute(g_pseudo ? tr(english) : english, all.data(), all.size());
     }
 
     wchar_t decimal_separator() {
@@ -229,8 +249,13 @@ namespace chisel_win {
         static const std::wstring name = [] {
             wchar_t user[LOCALE_NAME_MAX_LENGTH] = {};
             const bool known = GetUserDefaultLocaleName(user, LOCALE_NAME_MAX_LENGTH) > 0;
-            if (g_pseudo || (known && lower_primary(user) == g_language)) return std::wstring(known ? user : L"");
-            if (g_language == L"it") return std::wstring(L"it-IT");
+            if (g_pseudo || (known && catalog_code(user) == g_language)) return std::wstring(known ? user : L"");
+            static constexpr std::pair<std::wstring_view, const wchar_t*> fallback[] = {
+                {L"it", L"it-IT"}, {L"es", L"es-ES"}, {L"fr", L"fr-FR"}, {L"de", L"de-DE"}, {L"nl", L"nl-NL"}, {L"sv", L"sv-SE"},
+                {L"ru", L"ru-RU"}, {L"ko", L"ko-KR"}, {L"zh-hans", L"zh-CN"}, {L"zh-hant", L"zh-TW"}};
+            for (const auto& [language, locale] : fallback) {
+                if (g_language == language) return std::wstring(locale);
+            }
             return std::wstring(L"en-US");
         }();
         return name.empty() ? LOCALE_NAME_USER_DEFAULT : name.c_str();

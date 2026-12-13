@@ -837,7 +837,7 @@ namespace chisel_win {
                       p.text, f.ui_small_semibold);
             std::wstring parts;
             const auto part = [&](const std::size_t n, const std::wstring& text) {
-                if (n > 0) parts += (parts.empty() ? L"" : L", ") + text;
+                if (n > 0) parts += (parts.empty() ? L"" : tr(L", ")) + text;
             };
             const std::size_t smaller = st.run_completed + st.run_simulated;
             part(smaller, st.dry_run ? trn(L"{0} would be smaller", L"{0} would be smaller", smaller)

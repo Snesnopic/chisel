@@ -1,0 +1,228 @@
+# German catalog for Chisel.exe: english<TAB>deutsch, with \t \n \\ escapes; tools/check_translations.py checks it
+# drafted by Claude, not yet reviewed by a native speaker
+
+# formats window
+Archive	Archiv
+Audio	Audio
+Database	Datenbank
+Document	Dokument
+Font	Schriftart
+Image	Bild
+Scientific	Wissenschaftlich
+Video	Video
+Unknown	Unbekannt
+
+# about window
+App icon by	App-Symbol von
+Version {0}	Version {0}
+Lossless recompression of images, audio, documents and archives, and of the files inside them.	Verlustfreie Neukomprimierung von Bildern, Audio, Dokumenten und Archiven sowie der darin enthaltenen Dateien.
+Supported formats	Unterstützte Formate
+About Chisel	Über Chisel
+Supported formats ({0})	Unterstützte Formate ({0})
+OK	OK
+
+# row status
+signed	signiert
+unsupported	nicht unterstützt
+empty	leer
+junk	überflüssig
+nothing to do	nichts zu tun
+too deep	zu tief verschachtelt
+read-only	schreibgeschützt
+changed	geändert
+Completed	Fertig
+Would be smaller	Wäre kleiner
+Processing…	Wird verarbeitet…
+No gain	Kein Gewinn
+Skipped	Übersprungen
+Skipped: {0}	Übersprungen: {0}
+Error	Fehler
+Stopped	Abgebrochen
+Pending	Wartet
+Read-only	Schreibgeschützt
+Changed during the run	Während der Verarbeitung geändert
+
+# output modes in the status bar
+Replace originals	Originale ersetzen
+Keep originals	Originale behalten
+Save next to originals	Neben den Originalen speichern
+Save to a folder	In einem Ordner speichern
+Save to {0}	In {0} speichern
+
+# inspector
+Digitally signed: left untouched so its signature stays valid.	Digital signiert: unverändert gelassen, damit die Signatur gültig bleibt.
+No processor handles this format.	Kein Prozessor unterstützt dieses Format.
+Read-only: it, or its folder, can't be written.	Schreibgeschützt: Die Datei oder ihr Ordner kann nicht beschrieben werden.
+Something else changed it while Chisel was working on it: left as it was.	Ein anderes Programm hat sie geändert, während Chisel daran arbeitete: unverändert gelassen.
+Empty file.	Leere Datei.
+Nothing to recompress in it.	Nichts darin neu zu komprimieren.
+Discarded with its container.	Zusammen mit dem Container verworfen.
+Select a file to see its details.	Wähle eine Datei aus, um ihre Details zu sehen.
+Inside {0}	In {0}
+Status	Status
+Original size	Ursprüngliche Größe
+New size	Neue Größe
+Saved	Gespart
+Nothing: original kept	Nichts: Original beibehalten
+Reason	Grund
+Process log	Verarbeitungsprotokoll
+Open file location	Dateispeicherort öffnen
+Copy log	Protokoll kopieren
+Waiting to be processed	Wartet auf Verarbeitung
+
+# start errors, after "Can't start: "
+a run is already going	es läuft bereits eine Verarbeitung
+nothing is waiting to be processed	keine Datei wartet auf Verarbeitung
+no output folder is set	es ist kein Zielordner festgelegt
+the output folder can't be created	der Zielordner kann nicht erstellt werden
+the output folder is the folder the files come from	der Zielordner ist der Ordner, aus dem die Dateien stammen
+Can't start: {0}.	Start nicht möglich: {0}.
+
+# main window
+Name	Name
+Original	Original
+Add files	Dateien hinzufügen
+Add folder	Ordner hinzufügen
+See the supported formats	Unterstützte Formate anzeigen
+Show	Anzeigen
+Start	Starten
+Stop	Abbrechen
+Clear	Entfernen
+Statistics	Statistik
+Settings	Einstellungen
+Start\tF5	Starten\tF5
+Dry run only (nothing is written)	Nur Probelauf (es wird nichts geschrieben)
+Clear all	Alle entfernen
+Clear finished	Fertige entfernen
+Remove selected\tDel	Auswahl entfernen\tEntf
+Drop files or folders here	Dateien oder Ordner hierher ziehen
+Chisel makes them smaller without changing what's inside: images, audio, documents, archives, and the files they contain.	Chisel macht sie kleiner, ohne den Inhalt zu verändern: Bilder, Audio, Dokumente, Archive und die darin enthaltenen Dateien.
+Not added.	Nicht hinzugefügt.
+Already in the list.	Bereits in der Liste.
+Those files are waiting to be processed.	Diese Dateien warten auf die Verarbeitung.
+Files not added	Dateien nicht hinzugefügt
+Wait for the current run to finish to add files.	Warte, bis die laufende Verarbeitung beendet ist, um Dateien hinzuzufügen.
+Files are being processed. Stop and quit? Files not finished yet are left as they are.	Dateien werden verarbeitet. Abbrechen und beenden? Noch nicht fertige Dateien bleiben unverändert.
+{0} could not be recompressed; the original is unchanged.	{0} konnte nicht neu komprimiert werden; das Original ist unverändert.
+
+# status bar
+# separator between the parts of a run summary
+, 	, 
+Stopping…	Wird abgebrochen…
+Analyzing	Analyse
+Recompressing	Neukomprimierung
+{0} · dry run	{0} · Probelauf
+Saved so far: {0}	Bisher gespart: {0}
+Adding files…	Dateien werden hinzugefügt…
+Stopped after {0}	Abgebrochen nach {0}
+Dry run finished in {0}	Probelauf beendet in {0}
+Finished in {0}	Fertig in {0}
+Would save {0} ({1})	Würde {0} sparen ({1})
+Saved {0} ({1})	{0} gespart ({1})
+Ready	Bereit
+
+# file dialogs
+Choose the output folder	Zielordner auswählen
+
+# settings
+General	Allgemein
+Compression	Komprimierung
+Advanced	Erweitert
+Output	Speichern
+Replace the original	Original ersetzen
+The smaller file takes the original's place.	Die kleinere Datei tritt an die Stelle des Originals.
+Keep the original	Original behalten
+The original is renamed to name.original.ext and the smaller file takes its name.	Das Original wird in name.original.ext umbenannt und die kleinere Datei erhält seinen Namen.
+Save next to the original	Neben dem Original speichern
+The smaller file is saved as name.compressed.ext.	Die kleinere Datei wird als name.compressed.ext gespeichert.
+Smaller files go to this folder, in the folder layout they came from.	Kleinere Dateien kommen in diesen Ordner, mit der Ordnerstruktur, aus der sie stammen.
+Browse…	Durchsuchen…
+Copy files that didn't shrink to the output folder	Nicht verkleinerte Dateien ebenfalls in den Zielordner kopieren
+Keep the original modification date	Ursprüngliches Änderungsdatum beibehalten
+Each smaller file keeps its original's modification date instead of the date it was saved.	Jede kleinere Datei behält das Änderungsdatum ihres Originals statt des Datums, an dem sie gespeichert wurde.
+Adding files	Dateien hinzufügen
+Include subfolders when adding a folder	Beim Hinzufügen eines Ordners Unterordner einbeziehen
+Hide unsupported files inside containers	Nicht unterstützte Dateien in Containern ausblenden
+PDFs, archives and Office documents often hold many files that can't be recompressed.	PDFs, Archive und Office-Dokumente enthalten oft viele Dateien, die sich nicht neu komprimieren lassen.
+Preserve file metadata	Metadaten beibehalten
+Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Behält EXIF, XMP und Farbprofile. Ausgeschaltet entstehen etwas kleinere Dateien, aber die meisten nicht wesentlichen Daten gehen verloren.
+Verify data integrity	Datenintegrität prüfen
+After each compression, checks that the content matches the original exactly. Slower.	Prüft nach jeder Komprimierung, ob der Inhalt genau dem Original entspricht. Langsamer.
+Optimize signed files	Signierte Dateien optimieren
+Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Signierte PDFs und Office-Dokumente, ausführbare Dateien und Fotos mit Content Credentials bleiben unverändert, damit ihre Signatur gültig bleibt. Eingeschaltet wird die Signatur ungültig.
+Performance	Leistung
+Files processed at the same time	Gleichzeitig verarbeitete Dateien
+{0} of {1}	{0} von {1}
+Using every thread will make the system unresponsive while Chisel runs.	Mit allen Threads reagiert das System kaum, solange Chisel arbeitet.
+More files at once is faster but uses more CPU and memory. The default is half of your cores.	Mehr Dateien gleichzeitig ist schneller, braucht aber mehr CPU und Arbeitsspeicher. Standard ist die Hälfte deiner Kerne.
+Zopfli / Deflate	Zopfli / Deflate
+Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Iterationen des Zopfli-Algorithmus für Deflate-Daten: PNG, PDF, ZIP und andere Archive. Mehr Iterationen finden kleinere Dateien, aber langsam.
+Iterations	Iterationen
+Iterations on large files	Iterationen bei großen Dateien
+High values make processing much slower.	Hohe Werte machen die Verarbeitung deutlich langsamer.
+Reset to defaults	Standardwerte wiederherstellen
+JPEG and FLAC	JPEG und FLAC
+Keep each JPEG baseline or progressive as it is	Jedes JPEG als Baseline oder progressiv belassen, wie es ist
+Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Sonst wird jedes JPEG Baseline oder progressiv, je nachdem, was kleiner ist. Das Bild selbst ändert sich nie.
+Exhaustive FLAC search	Erschöpfende FLAC-Suche
+Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Etwas kleinere FLAC-Dateien, bei hundert- bis tausendfacher Kodierzeit.
+Changes apply to the next run.	Änderungen gelten ab der nächsten Verarbeitung.
+Files are being processed: settings can't be changed until the run ends.	Dateien werden verarbeitet: Die Einstellungen können erst danach geändert werden.
+Cancel	Abbrechen
+Apply	Übernehmen
+
+# statistics
+Chisel statistics	Chisel-Statistik
+Export CSV…	CSV exportieren…
+Reset…	Zurücksetzen…
+Nothing recorded yet	Noch nichts aufgezeichnet
+All time, since {0}	Insgesamt, seit {0}
+# date pictures for GetDateFormatEx: the month and year, a chart's day labels, its month labels
+MMMM yyyy	MMMM yyyy
+d MMM	d. MMM
+MMM	MMM
+Space saved	Gesparter Speicherplatz
+out of {0} processed	von {0} verarbeitet
+Files made smaller	Verkleinerte Dateien
+Average saving	Durchschnittliche Ersparnis
+per file made smaller	pro verkleinerter Datei
+Biggest save	Größte Ersparnis
+one {0} file	eine {0}-Datei
+Space saved per month	Gesparter Speicherplatz pro Monat
+Space saved per day	Gesparter Speicherplatz pro Tag
+Last 12 months: {0}	Letzte 12 Monate: {0}
+Last 30 days: {0}	Letzte 30 Tage: {0}
+By day	Nach Tag
+By month	Nach Monat
+No files made smaller in this period	In diesem Zeitraum keine Dateien verkleinert
+Saved by format	Ersparnis nach Format
+All time	Insgesamt
+Nothing yet	Noch nichts
+chisel-statistics.csv	chisel-statistik.csv
+Can't write that file.	Diese Datei kann nicht geschrieben werden.
+Delete every statistic Chisel has recorded? This can't be undone.	Alle von Chisel aufgezeichneten Statistiken löschen? Das kann nicht rückgängig gemacht werden.
+
+# sizes, durations, percentages
+{0} s	{0} s
+{0} min {1} s	{0} min {1} s
+{0} h {1} min	{0} h {1} min
+{0}%	{0} %
+
+# plurals: one, other, then singular and plural
+{0} format	{0} formats	{0} Format	{0} Formate
+{0} extension in {1}	{0} extensions in {1}	{0} Erweiterung in {1}	{0} Erweiterungen in {1}
+{0} category	{0} categories	{0} Kategorie	{0} Kategorien
+{0} file can't be made smaller by Chisel and wasn't added.	{0} files can't be made smaller by Chisel and weren't added.	{0} Datei kann von Chisel nicht verkleinert werden und wurde nicht hinzugefügt.	{0} Dateien können von Chisel nicht verkleinert werden und wurden nicht hinzugefügt.
+{0} thread	{0} threads	{0} Thread	{0} Threads
+{1} of {0} file	{1} of {0} files	{1} von {0} Datei	{1} von {0} Dateien
+{0} file: {1}	{0} files: {1}	{0} Datei: {1}	{0} Dateien: {1}
+{0} would be smaller	{0} would be smaller	{0} wäre kleiner	{0} wären kleiner
+{0} smaller	{0} smaller	{0} kleiner	{0} kleiner
+{0} no gain	{0} no gain	{0} ohne Gewinn	{0} ohne Gewinn
+{0} skipped	{0} skipped	{0} übersprungen	{0} übersprungen
+{0} error	{0} errors	{0} Fehler	{0} Fehler
+{0} stopped	{0} stopped	{0} abgebrochen	{0} abgebrochen
+{0} file inside	{0} files inside	{0} Datei darin	{0} Dateien darin
+Finished with {0} error.	Finished with {0} errors.	Mit {0} Fehler beendet.	Mit {0} Fehlern beendet.
+in {0} run	in {0} runs	in {0} Durchgang	in {0} Durchgängen
+{0} byte	{0} bytes	{0} Byte	{0} Byte

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # checks every catalog in res/lang against the tr/trf/trn calls in src: missing, unused and mismatched {n}
-# a catalog line is "english<TAB>translation", or for trn "one<TAB>other<TAB>singular<TAB>plural"
+# a catalog line is "english<TAB>translation", or for trn "one<TAB>other<TAB>" and the forms i18n.cpp's plural_form picks
 # usage: check_translations.py [--missing LANG] (prints the missing keys of LANG as catalog lines)
 import pathlib
 import re
@@ -10,6 +10,8 @@ root = pathlib.Path(__file__).resolve().parent.parent
 call = re.compile(r'\btr([fn]?)\(')
 literal = re.compile(r'L"((?:[^"\\]|\\.)*)"')
 placeholder = re.compile(r'\{\d\}')
+# forms per plural entry, as plural_form in i18n.cpp orders them
+plural_forms = {'ru': 3, 'ko': 1, 'zh-hans': 1, 'zh-hant': 1}
 
 
 def c_unescape(text):
@@ -100,9 +102,10 @@ def read_catalog(path):
             problems.append(f'{path.name}:{number}: no tab')
             continue
         columns = [catalog_unescape(c) for c in line.split('\t')]
+        forms = plural_forms.get(path.stem, 2)
         if len(columns) == 2:
             english, translated = columns[0], [columns[1]]
-        elif len(columns) == 4:
+        elif len(columns) == 2 + forms:
             english, translated = (columns[0], columns[1]), columns[2:]
         else:
             problems.append(f'{path.name}:{number}: {len(columns)} columns')
@@ -133,7 +136,9 @@ def main():
                 problems.append(f'{path.name}: missing {key!r} ({where})')
                 continue
             english = key if isinstance(key, tuple) else (key,)
-            for source, translated in zip(english, entries[key]):
+            # every plural form is checked against the english "other" form, {0} being n in all of them
+            sources = [english[-1]] * len(entries[key]) if isinstance(key, tuple) else english
+            for source, translated in zip(sources, entries[key]):
                 if sorted(set(placeholder.findall(source))) != sorted(set(placeholder.findall(translated))):
                     problems.append(f'{path.name}: placeholders differ for {source!r}')
                 elif source.count('\t') != translated.count('\t'):

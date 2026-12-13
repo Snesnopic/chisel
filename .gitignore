@@ -16,6 +16,7 @@ Thumbs.db
 *.app
 *.i*
 !*.iss
+!*.isl
 *.d
 *.pdb
 *.mod

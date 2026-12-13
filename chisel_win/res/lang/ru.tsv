@@ -1,0 +1,229 @@
+# Russian catalog for Chisel.exe: english<TAB>русский, with \t \n \\ escapes; tools/check_translations.py checks it
+# drafted by Claude, not yet reviewed by a native speaker
+
+# formats window
+Archive	Архив
+Audio	Аудио
+Database	База данных
+Document	Документ
+Font	Шрифт
+Image	Изображение
+Scientific	Научный
+Video	Видео
+Unknown	Неизвестно
+
+# about window
+App icon by	Значок приложения:
+Version {0}	Версия {0}
+Lossless recompression of images, audio, documents and archives, and of the files inside them.	Повторное сжатие без потерь изображений, аудио, документов и архивов, а также файлов внутри них.
+Supported formats	Поддерживаемые форматы
+About Chisel	О программе Chisel
+Supported formats ({0})	Поддерживаемые форматы ({0})
+OK	ОК
+
+# row status
+signed	подписан
+unsupported	не поддерживается
+empty	пустой
+junk	лишний
+nothing to do	нечего делать
+too deep	слишком глубоко
+read-only	только чтение
+changed	изменён
+Completed	Готово
+Would be smaller	Стал бы меньше
+Processing…	Обработка…
+No gain	Без выигрыша
+Skipped	Пропущен
+Skipped: {0}	Пропущен: {0}
+Error	Ошибка
+Stopped	Остановлен
+Pending	Ожидает
+Read-only	Только чтение
+Changed during the run	Изменён во время обработки
+
+# output modes in the status bar
+Replace originals	Заменять оригиналы
+Keep originals	Сохранять оригиналы
+Save next to originals	Сохранять рядом с оригиналами
+Save to a folder	Сохранять в папку
+Save to {0}	Сохранять в {0}
+
+# inspector
+Digitally signed: left untouched so its signature stays valid.	Имеет цифровую подпись: оставлен без изменений, чтобы подпись осталась действительной.
+No processor handles this format.	Этот формат не поддерживается ни одним обработчиком.
+Read-only: it, or its folder, can't be written.	Только чтение: нельзя записать в файл или в его папку.
+Something else changed it while Chisel was working on it: left as it was.	Файл изменила другая программа, пока Chisel с ним работал: оставлен как был.
+Empty file.	Пустой файл.
+Nothing to recompress in it.	Внутри нечего сжимать повторно.
+Discarded with its container.	Отброшен вместе с контейнером.
+Select a file to see its details.	Выберите файл, чтобы увидеть подробности.
+Inside {0}	Внутри {0}
+Status	Состояние
+Original size	Исходный размер
+New size	Новый размер
+Saved	Сэкономлено
+Nothing: original kept	Ничего: оригинал сохранён
+Reason	Причина
+Process log	Журнал обработки
+Open file location	Открыть расположение файла
+Copy log	Копировать журнал
+Waiting to be processed	Ожидает обработки
+
+# start errors, after "Can't start: "
+a run is already going	обработка уже идёт
+nothing is waiting to be processed	нет файлов, ожидающих обработки
+no output folder is set	не задана папка назначения
+the output folder can't be created	не удаётся создать папку назначения
+the output folder is the folder the files come from	папка назначения совпадает с папкой, откуда взяты файлы
+Can't start: {0}.	Не удаётся начать: {0}.
+
+# main window
+Name	Имя
+Original	Исходный
+Add files	Добавить файлы
+Add folder	Добавить папку
+See the supported formats	Поддерживаемые форматы
+Show	Показать
+Start	Начать
+Stop	Остановить
+Clear	Убрать
+Statistics	Статистика
+Settings	Настройки
+Start\tF5	Начать\tF5
+Dry run only (nothing is written)	Только пробный запуск (ничего не записывается)
+Clear all	Убрать все
+Clear finished	Убрать обработанные
+Remove selected\tDel	Убрать выбранные\tDel
+Drop files or folders here	Перетащите сюда файлы или папки
+Chisel makes them smaller without changing what's inside: images, audio, documents, archives, and the files they contain.	Chisel уменьшает их, не меняя содержимого: изображения, аудио, документы, архивы и файлы внутри них.
+Not added.	Не добавлены.
+Already in the list.	Уже в списке.
+Those files are waiting to be processed.	Эти файлы ожидают обработки.
+Files not added	Файлы не добавлены
+Wait for the current run to finish to add files.	Дождитесь окончания текущей обработки, чтобы добавить файлы.
+Files are being processed. Stop and quit? Files not finished yet are left as they are.	Идёт обработка файлов. Остановить и выйти? Необработанные файлы останутся как есть.
+{0} could not be recompressed; the original is unchanged.	Не удалось повторно сжать {0}; оригинал не изменён.
+
+# status bar
+# separator between the parts of a run summary
+, 	, 
+Stopping…	Остановка…
+Analyzing	Анализ
+Recompressing	Повторное сжатие
+{0} · dry run	{0} · пробный запуск
+Saved so far: {0}	Сэкономлено пока: {0}
+Adding files…	Добавление файлов…
+Stopped after {0}	Остановлено через {0}
+Dry run finished in {0}	Пробный запуск завершён за {0}
+Finished in {0}	Завершено за {0}
+Would save {0} ({1})	Было бы сэкономлено {0} ({1})
+Saved {0} ({1})	Сэкономлено {0} ({1})
+Ready	Готово
+
+# file dialogs
+Choose the output folder	Выберите папку назначения
+
+# settings
+General	Общие
+Compression	Сжатие
+Advanced	Дополнительно
+Output	Сохранение
+Replace the original	Заменять оригинал
+The smaller file takes the original's place.	Уменьшенный файл занимает место оригинала.
+Keep the original	Сохранять оригинал
+The original is renamed to name.original.ext and the smaller file takes its name.	Оригинал переименовывается в имя.original.ext, а уменьшенный файл получает его имя.
+Save next to the original	Сохранять рядом с оригиналом
+The smaller file is saved as name.compressed.ext.	Уменьшенный файл сохраняется как имя.compressed.ext.
+Smaller files go to this folder, in the folder layout they came from.	Уменьшенные файлы сохраняются в эту папку с исходной структурой папок.
+Browse…	Обзор…
+Copy files that didn't shrink to the output folder	Копировать в папку назначения и файлы, которые не уменьшились
+Keep the original modification date	Сохранять исходную дату изменения
+Each smaller file keeps its original's modification date instead of the date it was saved.	Каждый уменьшенный файл получает дату изменения оригинала, а не дату сохранения.
+Adding files	Добавление файлов
+Include subfolders when adding a folder	Включать вложенные папки при добавлении папки
+Hide unsupported files inside containers	Скрывать неподдерживаемые файлы внутри контейнеров
+PDFs, archives and Office documents often hold many files that can't be recompressed.	PDF, архивы и документы Office часто содержат много файлов, которые нельзя сжать повторно.
+Preserve file metadata	Сохранять метаданные
+Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Сохраняет EXIF, XMP и цветовые профили. Если отключить, файлы станут немного меньше, но большинство необязательных данных будет удалено.
+Verify data integrity	Проверять целостность данных
+After each compression, checks that the content matches the original exactly. Slower.	После каждого сжатия проверяет, что содержимое точно совпадает с оригиналом. Медленнее.
+Optimize signed files	Оптимизировать подписанные файлы
+Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Подписанные PDF и документы Office, исполняемые файлы и фотографии с учётными данными контента остаются без изменений, чтобы подпись оставалась действительной. Если включить, подпись станет недействительной.
+Performance	Производительность
+Files processed at the same time	Файлов обрабатывается одновременно
+{0} of {1}	{0} из {1}
+Using every thread will make the system unresponsive while Chisel runs.	Если использовать все потоки, система будет плохо отзываться, пока работает Chisel.
+More files at once is faster but uses more CPU and memory. The default is half of your cores.	Больше файлов одновременно — быстрее, но нужно больше процессора и памяти. По умолчанию — половина ядер.
+Zopfli / Deflate	Zopfli / Deflate
+Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Итерации алгоритма zopfli для данных deflate: PNG, PDF, ZIP и другие архивы. Больше итераций дают файлы меньше, но медленно.
+Iterations	Итерации
+Iterations on large files	Итерации для больших файлов
+High values make processing much slower.	Большие значения сильно замедляют обработку.
+Reset to defaults	Восстановить значения по умолчанию
+JPEG and FLAC	JPEG и FLAC
+Keep each JPEG baseline or progressive as it is	Оставлять каждый JPEG базовым или прогрессивным, как есть
+Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Иначе каждый JPEG становится базовым или прогрессивным — тем, что меньше. Само изображение не меняется.
+Exhaustive FLAC search	Исчерпывающий поиск FLAC
+Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Немного меньшие файлы FLAC ценой кодирования в сотни и тысячи раз дольше.
+Changes apply to the next run.	Изменения применятся при следующей обработке.
+Files are being processed: settings can't be changed until the run ends.	Идёт обработка файлов: настройки нельзя изменить до её окончания.
+Cancel	Отмена
+Apply	Применить
+
+# statistics
+Chisel statistics	Статистика Chisel
+Export CSV…	Экспорт в CSV…
+Reset…	Сбросить…
+Nothing recorded yet	Пока ничего не записано
+All time, since {0}	За всё время, с {0}
+# date pictures for GetDateFormatEx: the month and year (as digits, after "с"), a chart's day labels, its month labels
+MMMM yyyy	MM.yyyy
+d MMM	d MMM
+MMM	MMM
+Space saved	Сэкономлено места
+out of {0} processed	из {0} обработанных
+Files made smaller	Уменьшено файлов
+Average saving	Средняя экономия
+per file made smaller	на уменьшенный файл
+Biggest save	Наибольшая экономия
+one {0} file	один файл {0}
+Space saved per month	Сэкономлено места по месяцам
+Space saved per day	Сэкономлено места по дням
+Last 12 months: {0}	Последние 12 месяцев: {0}
+Last 30 days: {0}	Последние 30 дней: {0}
+By day	По дням
+By month	По месяцам
+No files made smaller in this period	За этот период файлы не уменьшались
+Saved by format	Экономия по форматам
+All time	За всё время
+Nothing yet	Пока ничего
+chisel-statistics.csv	статистика-chisel.csv
+Can't write that file.	Не удаётся записать этот файл.
+Delete every statistic Chisel has recorded? This can't be undone.	Удалить всю статистику, записанную Chisel? Это действие нельзя отменить.
+
+# sizes, durations, percentages
+{0} s	{0} с
+{0} min {1} s	{0} мин {1} с
+{0} h {1} min	{0} ч {1} мин
+{0}%	{0} %
+
+# plurals: one, other, then the forms for one (1, 21...), few (2-4, 22-24...) and many (0, 5-20...)
+{0} format	{0} formats	{0} формат	{0} формата	{0} форматов
+{0} extension in {1}	{0} extensions in {1}	{0} расширение в {1}	{0} расширения в {1}	{0} расширений в {1}
+# only used as {1} above, after "в": prepositional
+{0} category	{0} categories	{0} категории	{0} категориях	{0} категориях
+{0} file can't be made smaller by Chisel and wasn't added.	{0} files can't be made smaller by Chisel and weren't added.	{0} файл нельзя уменьшить с помощью Chisel, и он не добавлен.	{0} файла нельзя уменьшить с помощью Chisel, и они не добавлены.	{0} файлов нельзя уменьшить с помощью Chisel, и они не добавлены.
+{0} thread	{0} threads	{0} поток	{0} потока	{0} потоков
+{1} of {0} file	{1} of {0} files	{1} из {0} файла	{1} из {0} файлов	{1} из {0} файлов
+{0} file: {1}	{0} files: {1}	{0} файл: {1}	{0} файла: {1}	{0} файлов: {1}
+{0} would be smaller	{0} would be smaller	{0} уменьшился бы	{0} уменьшились бы	{0} уменьшились бы
+{0} smaller	{0} smaller	{0} уменьшен	{0} уменьшено	{0} уменьшено
+{0} no gain	{0} no gain	{0} без выигрыша	{0} без выигрыша	{0} без выигрыша
+{0} skipped	{0} skipped	{0} пропущен	{0} пропущено	{0} пропущено
+{0} error	{0} errors	{0} ошибка	{0} ошибки	{0} ошибок
+{0} stopped	{0} stopped	{0} остановлен	{0} остановлено	{0} остановлено
+{0} file inside	{0} files inside	{0} файл внутри	{0} файла внутри	{0} файлов внутри
+Finished with {0} error.	Finished with {0} errors.	Завершено с {0} ошибкой.	Завершено с {0} ошибками.	Завершено с {0} ошибками.
+in {0} run	in {0} runs	за {0} запуск	за {0} запуска	за {0} запусков
+{0} byte	{0} bytes	{0} байт	{0} байта	{0} байт
