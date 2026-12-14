@@ -102,9 +102,9 @@ void stop_watcher_loop() {
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
     std::scoped_lock lock(g_console_mtx);
-    std::cerr << CYAN
+    std::cerr << color::cyan()
               << "\n[INTERRUPT] Stop detected. Waiting for threads to finish..."
-              << RESET << std::endl;
+              << color::reset() << std::endl;
     auto* executor_ptr = g_executor.load(std::memory_order_relaxed);
     if (executor_ptr != nullptr) {
         executor_ptr->request_stop();
@@ -164,7 +164,7 @@ int main(int argc, char* argv[]) {
         return app.exit(e);
     }
     catch (const CLI::ParseError &e) {
-        std::cerr << RED << "Parse error: " << e.what() << RESET << std::endl;
+        std::cerr << color::red() << "Parse error: " << e.what() << color::reset() << std::endl;
         return app.exit(e);
     }
 
@@ -377,11 +377,11 @@ int main(int argc, char* argv[]) {
                 clear_line_internal();
 
                 std::cerr
-                    << (e.replaced ? GREEN : YELLOW)
+                    << (e.replaced ? color::green() : color::yellow())
                     << "[DONE] " << e.path.filename().string()
                     << " (" << e.original_size << " -> " << e.new_size << " bytes)"
                     << status_msg
-                    << RESET << std::endl;
+                    << color::reset() << std::endl;
             }
         }
         Result r;
@@ -456,8 +456,8 @@ int main(int argc, char* argv[]) {
         if (!settings.quiet) {
             std::scoped_lock lock(g_console_mtx);
             clear_line_internal();
-            std::cerr << YELLOW << "[SKIP] " << e.path.filename().string()
-                      << " (digitally signed, --break-signatures to optimize it anyway)" << RESET << std::endl;
+            std::cerr << color::yellow() << "[SKIP] " << e.path.filename().string()
+                      << " (digitally signed, --break-signatures to optimize it anyway)" << color::reset() << std::endl;
         }
 
         add_skipped(e.path, e.parent_container, "Digitally signed, left untouched");
@@ -478,11 +478,11 @@ int main(int argc, char* argv[]) {
                 clear_line_internal();
 
                 std::cerr
-                    << (e.replaced ? GREEN : YELLOW)
+                    << (e.replaced ? color::green() : color::yellow())
                     << "[DONE] " << e.path.filename().string()
                     << " (" << e.original_size << " -> " << e.final_size << " bytes)"
                     << status_msg
-                    << RESET << std::endl;
+                    << color::reset() << std::endl;
             }
         }
 
@@ -585,8 +585,8 @@ int main(int argc, char* argv[]) {
             std::error_code ec_copy;
             fs::copy_file(temp_file, settings.output_path, fs::copy_options::overwrite_existing, ec_copy);
             if (ec_copy) {
-                std::cerr << RED << "Error: Failed to write final output to: "
-                          << settings.output_path.string() << RESET << std::endl;
+                std::cerr << color::red() << "Error: Failed to write final output to: "
+                          << settings.output_path.string() << color::reset() << std::endl;
             } else {
                 fs::remove(temp_file, ec_rename); // clean up temp
             }

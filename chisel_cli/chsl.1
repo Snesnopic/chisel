@@ -178,6 +178,15 @@ As a rule, a file that is damaged or can't be read in its format is left as it
 is, with a warning in the log. Errors are kept for what
 .B chsl
 itself fails to do.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+When set to a non\-empty value, disable ANSI color escape sequences in console
+output (see https://no\-color.org/). Colors are also disabled when standard
+error is not a terminal or when
+.B TERM
+is set to
+.BR dumb .
 .SH EXIT STATUS
 .TP
 .B 0
