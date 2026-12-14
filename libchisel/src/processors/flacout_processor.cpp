@@ -93,12 +93,16 @@ std::vector<int32_t> decode_flac_pcm(const std::filesystem::path& file,
 /**
  * @brief Why flacoutcpp refuses @p file because of the file itself, if it does:
  * what `flac --test` rejects (a decoder error, a sample count other than
- * STREAMINFO's, an MD5 mismatch) or a STREAMINFO without a sample count.
+ * STREAMINFO's, an MD5 mismatch), frames STREAMINFO doesn't describe (another
+ * bit depth, more samples than its maximum block size) or a STREAMINFO without
+ * a sample count.
  */
 std::optional<std::string> input_problem(const std::filesystem::path& file) {
     struct Check {
         std::ifstream in;
         unsigned channels = 0;
+        unsigned bps = 0;
+        unsigned max_blocksize = 0;
         FLAC__uint64 declared = 0;
         FLAC__uint64 decoded = 0;
         std::string problem;
@@ -127,6 +131,16 @@ std::optional<std::string> input_problem(const std::filesystem::path& file) {
                         + std::to_string(c.channels);
             return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT;
         }
+        if (frame->header.bits_per_sample != c.bps) {
+            c.problem = "a frame of " + std::to_string(frame->header.bits_per_sample) + " bits, STREAMINFO declares "
+                        + std::to_string(c.bps);
+            return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT;
+        }
+        if (frame->header.blocksize > c.max_blocksize) {
+            c.problem = "a frame of " + std::to_string(frame->header.blocksize)
+                        + " samples, STREAMINFO declares at most " + std::to_string(c.max_blocksize);
+            return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT;
+        }
         c.decoded += frame->header.blocksize;
         return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
     };
@@ -134,6 +148,8 @@ std::optional<std::string> input_problem(const std::filesystem::path& file) {
         if (md->type != FLAC__METADATA_TYPE_STREAMINFO) return;
         auto& c = *static_cast<Check*>(data);
         c.channels = md->data.stream_info.channels;
+        c.bps = md->data.stream_info.bits_per_sample;
+        c.max_blocksize = md->data.stream_info.max_blocksize;
         c.declared = md->data.stream_info.total_samples;
     };
     const auto error = [](const FLAC__StreamDecoder*, const FLAC__StreamDecoderErrorStatus status, void* data) {
