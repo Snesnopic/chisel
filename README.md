@@ -1,14 +1,30 @@
 # chisel
 
-**chisel** is a CLI tool and library that losslessly optimizes files.
+**chisel** is a tool that losslessly optimizes files.
 
-It recursively explores folders, files inside ZIPs or **cover arts inside music files** (IDv3, APE tags etc.), and supports **160+ file formats** by integrating many specialized encoders.
-It does NOT change the format of files (even when it would be beneficial to do so), supports checksum verification to verify that the raw data of files hasn't been altered, and doesn't discard metadata by default.
+It recursively explores folders, files inside ZIPs or **cover arts inside music files** (ID3, APE tags etc.), and supports **160+ file formats** by integrating many specialized encoders.
+It does NOT change the format of files, supports checksum verification to verify that the raw data of files hasn't been altered, and doesn't discard metadata or break signatures by default.
 
----
-## Installation
+It is by default statically linked into a single binary, and it doesn't call any external binaries or use scripts.
 
-### Quick install
+It is available as a CLI for Windows, Linux, macOS and FreeBSD (x64 and arm64; x86 on Windows and Linux) or as a GUI for macOS (with support for Shortcuts to use in Finder) and on Windows.
+
+## Why?
+
+Chisel exists because I've been inspired by larger and more mature projects that have had something missing.
+Specifically, I've always needed a cross-platform utility, that was contained in its size, that didn't require an interpreter or a terminal script to use it, and that could automatically handle tags and cover arts inside music files, even though now it does much more than that.
+These are the tools that I have used, both personally and for research for this project.
+
+- https://nikkhokkho.sourceforge.io/?page=FileOptimizer
+- https://github.com/JayXon/Leanify
+- https://github.com/T-3B/rhefo
+- https://github.com/MartinEesmaa/awesome-compopt
+- https://github.com/ajslater/picopt
+- https://github.com/Wdavery/minuimus.pl
+- https://papas-best.com/optimizer_en
+
+
+## Quick install
 
 The easiest way to install `chisel` is via your package manager.
 Chisel is available on [homebrew](https://brew.sh):
@@ -34,96 +50,6 @@ On Windows (10 1903 or later), this installs the desktop app as well: Chisel app
 
 > The executable name is 'chsl' because 'chisel' already exists in brew. On Windows, `chisel` works too.
 
-### Building from source
-
-If you prefer to compile chisel manually, please follow the build instructions below.
-
-## Requirements
-
-The project fetches all its dependencies automatically via Git submodules.
-
--   **All Platforms:**
-  -   `git` (with LFS support: run `git lfs install` once)
-  -   `cmake` (≥ 3.20)
-  -   `ninja` (recommended)
-  -   Rust toolchain (required for OptiVorbis integration; install via [rustup.rs](https://rustup.rs))
--   **Linux:**
-  -   A modern C++20 compiler (GCC ≥ 11 or Clang ≥ 14)
-  -   `build-essential`, `pkg-config`
-  -   `autoconf`, `automake`, `libtool`, `m4`, `nasm`, `yasm` (required by some submodules)
--   **macOS:**
-  -   Xcode Command Line Tools (Clang with C++20 support)
-  -   `pkg-config`
-  -   `autoconf`, `automake`, `libtool`, `nasm`, `yasm` (required by some submodules)
--   **Windows:**
-  -   Visual Studio 2022 (with MSVC C++20 toolchain), `vcpkg`
-
----
-
-## Installing dependencies
-
-### Linux
-
-This command installs only the build tools. All libraries are submodules.
-
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-autoconf automake libtool m4 nasm yasm ccache
-curl https://sh.rustup.rs -sSf | sh
-```
-
-### macOS (Homebrew)
-
-```bash
-brew update
-brew install cmake ninja pkg-config git autoconf automake libtool nasm yasm
-curl https://sh.rustup.rs -sSf | sh
-```
-
-### Windows
-Ensure you have installed Visual Studio 2022 (with the "Desktop development with C++" workload), Git and vcpkg configured.
-
-```powershell
-# Download Visual Studio 2022 Community bootstrapper
-Invoke-WebRequest "https://aka.ms/vs/17/release/vs_community.exe" -OutFile vs.exe
-
-# Install "Desktop development with C++" workload
-.\vs.exe --quiet --wait --norestart --nocache `
-  --add Microsoft.VisualStudio.Workload.NativeDesktop `
-  --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-  --add Microsoft.VisualStudio.Component.Windows10SDK.22621
-
-# Install Rust toolchain
-Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
-.\rustup-init.exe -y
-```
-
----
-
-## Building chisel
-
-### Clone the repository and initialize all submodules:
-```bash
-  git clone https://github.com/Snesnopic/chisel.git
-  cd chisel
-  git lfs install
-  git lfs pull
-  git submodule update --init --recursive
-```
-
-### Configure and build with CMake:
-```bash
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-cmake --build . --config Release
-```
-> If you have Ninja, you can add `-G "Ninja"` to the first command.
-
-### Opting out of specific encoders
-
-You can also opt out of the OptiVorbis integration (which requires Rust) with `-DENABLE_OPTIVORBIS=OFF`.
-You can do the same for MKV optimizations (libmkclean specifically) with `-DENABLE_MATROSKA=OFF`.
 
 ## Usage
 
@@ -225,17 +151,16 @@ You can do the same for MKV optimizations (libmkclean specifically) with `-DENAB
 -   `./chsl dir/ --report report.csv`
 -   `cat file.png | ./chsl - -o out.png` (with `-`, `-o` is required; the result also goes to standard output)
 
----
 
 ## How it works
 
-`chisel` scans the input file(s) to understand their actual format. If a relevant `Processor` is found for the input, the file goes through a pipeline with 3 phases:
+`chisel` scans the input files to understand their format. If a `Processor` is found for the input, the file goes through a pipeline with 3 phases:
 
-**Phase 1: Extraction & discovery**
+**Phase 1: Extraction and discovery**
 The system identifies files whose compatible `Processor`s are flagged as containers. This includes traditional archives (like ZIP or Tar), PDF documents, and even audio files (like MP3 or FLAC) that contain embedded cover art within their ID3/APE tags. These internal files are extracted to a temporary location and exposed to the pipeline recursively. This means `chisel` is perfectly capable of compressing an image inside a ZIP archive, inside another ZIP archive.
 
 **Phase 2: Recompression**
-All discovered and extracted files are delegated to a thread pool. The worker thread will invoke the `recompress` function of the file's designated `Processor` (if available;not all formats are compressible, just like not all formats are containers).
+All discovered and extracted files are delegated to a thread pool. The worker thread will invoke the `recompress` function of the file's designated `Processor` (if available; not all formats are compressible, just like not all formats are containers).
 
 If multiple processors are registered for the same file type, they are chained: the optimized output of the first processor becomes the input for the next one, in the exact order they are registered in `processor_registry.cpp`.
 
@@ -244,28 +169,118 @@ If, at the end of this phase, the recompressed file is not strictly smaller than
 **Phase 3: Finalization**
 All files that were originally classified as containers, and whose contents were extracted in Phase 1, are rebuilt. The `Processor` will repack the container using the newly optimized internal files, preserving the original structure. Each container is rebuilt as soon as everything found inside it has been processed, while Phase 2 goes on with the other files. In a PDF, streams that are byte for byte the same, like the fonts and images repeated in documents put together from several files, are kept once. A rebuilt PDF, zip-based file or archive is read back and compared with its source before it replaces the original; if they differ, the original is kept and the error is logged.
 
----
+
+## Building from source
+
+If you prefer to compile chisel manually, you can follow the build instructions below.
+
+### Requirements
+
+The project fetches all its dependencies automatically via Git submodules.
+
+-   **All Platforms:**
+  -   `git` (with LFS support: run `git lfs install` once)
+  -   `cmake` (≥ 3.20)
+  -   `ninja` (recommended)
+  -   Rust toolchain (required for OptiVorbis integration; install via [rustup.rs](https://rustup.rs))
+-   **Linux:**
+  -   A modern C++20 compiler (GCC ≥ 11 or Clang ≥ 14)
+  -   `build-essential`, `pkg-config`
+  -   `autoconf`, `automake`, `libtool`, `m4`, `nasm`, `yasm` (required by some submodules)
+-   **macOS:**
+  -   Xcode Command Line Tools (Clang with C++20 support)
+  -   `pkg-config`
+  -   `autoconf`, `automake`, `libtool`, `nasm`, `yasm` (required by some submodules)
+-   **Windows:**
+  -   Visual Studio 2022 (with MSVC C++20 toolchain), `vcpkg`
+
+
+### Installing dependencies
+
+#### Linux
+
+This command installs only the build tools. All libraries are submodules.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
+autoconf automake libtool m4 nasm yasm ccache
+curl https://sh.rustup.rs -sSf | sh
+```
+
+#### macOS (Homebrew)
+
+```bash
+brew update
+brew install cmake ninja pkg-config git autoconf automake libtool nasm yasm
+curl https://sh.rustup.rs -sSf | sh
+```
+
+#### Windows
+Ensure you have installed Visual Studio 2022 (with the "Desktop development with C++" workload), Git and vcpkg configured.
+
+```powershell
+# Download Visual Studio 2022 Community bootstrapper
+Invoke-WebRequest "https://aka.ms/vs/17/release/vs_community.exe" -OutFile vs.exe
+
+# Install "Desktop development with C++" workload
+.\vs.exe --quiet --wait --norestart --nocache `
+  --add Microsoft.VisualStudio.Workload.NativeDesktop `
+  --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+  --add Microsoft.VisualStudio.Component.Windows10SDK.22621
+
+# Install Rust toolchain
+Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
+.\rustup-init.exe -y
+```
+
+
+### Building chisel
+
+#### Clone the repository and initialize all submodules:
+```bash
+  git clone https://github.com/Snesnopic/chisel.git
+  cd chisel
+  git lfs install
+  git lfs pull
+  git submodule update --init --recursive
+```
+
+#### Configure and build with CMake:
+```bash
+mkdir build && cd build
+cmake .. -DCMAKE_BUILD_TYPE=Release
+cmake --build . --config Release
+```
+> If you have Ninja, you can add `-G "Ninja"` to the first command.
+
+#### Opting out of specific encoders
+
+You can also opt out of the OptiVorbis integration (which requires Rust) with `-DENABLE_OPTIVORBIS=OFF`.
+You can do the same for MKV optimizations (libmkclean specifically) with `-DENABLE_MATROSKA=OFF`.
+
 
 ## Adding a new Processor
 
 Extending `chisel` with a new encoder or format requires just a few operations:
 
-1. **Define the Processor:**
-   Create a new header in `libchisel/include/processors/`, inheriting from `IProcessor`. You must meaningfully implement the required metadata methods:
+1. **Define the Processor**
+   Create a new header in `libchisel/include/`, inheriting from `IProcessor`. You must meaningfully implement the required metadata methods:
    * `get_name()`
    * `get_supported_mime_types()`
    * `get_supported_extensions()`
    * `can_recompress()`
    * `can_extract_contents()`
+   * `get_category()`
 
-2. **Implement the core logic:**
+2. **Implement it**
    Write the implementation in `libchisel/src/processors/`.
    * Implement `recompress()`, making sure to respect the `options.preserve_metadata` flag if applicable for your format.
    * If your processor is a container, you must override `prepare_extraction()` and `finalize_extraction()`, ensuring the exact structure of the container is restored during finalization.
    * *Note:* Implementing the `raw_equal()` method (used to verify that the meaningful content is bit-identical before and after compression) isn't strictly required to run the tool, but all tests run on the GitHub CI workers will execute with the `--verify-checksums` flag enabled, so it is highly recommended.
 
-3. **Register the Processor:**
-   The final step is to instantiate and register your new class inside the constructor of `ProcessorRegistry` in `libchisel/src/processor_registry.cpp`.
+3. **Register it**
+   The final step is to instantiate and register your new class inside the constructor of `ProcessorRegistry` in `libchisel/src/utils/processor_registry.cpp`.
 
 ---
 
@@ -353,9 +368,9 @@ Extending `chisel` with a new encoder or format requires just a few operations:
 | Archives      | Kanzi                      | application/x-kanzi                                                                                                                                                                                                                                                                                                                                                                                                                                               | .knz                                                                                                                                                                                                                                            | kanzi                                          |
 | Archives      | Cabinet (MSZIP)            | application/vnd.ms-cab-compressed, application/x-cab                                                                                                                                                                                                                                                                                                                                                                                                              | .cab, .xsn                                                                                                                                                                                                                                      | libdeflate                                     |
 | Archives      | 7-Zip                      | application/x-7z-compressed                                                                                                                                                                                                                                                                                                                                                                                                                                       | .7z, .cb7                                                                                                                                                                                                                                       | libarchive (LZMA2)                             |
-| Fonts         | WOFF                       | font/woff, application/font-woff                                                                                                                                                                                                                                                                                                                                                                                                                                  | .woff                                                                                                                                                                                                                                           | zlib                                           |
+| Fonts         | WOFF                       | font/woff, application/font-woff                                                                                                                                                                                                                                                                                                                                                                                                                                  | .woff                                                                                                                                                                                                                                           | zlib, zopfli                                           |
 | Fonts         | WOFF2                      | font/woff2                                                                                                                                                                                                                                                                                                                                                                                                                                                        | .woff2                                                                                                                                                                                                                                          | woff2                                          |
-| Scientific    | MSEED                      | application/vnd.fdsn.mseed                                                                                                                                                                                                                                                                                                                                                                                                                                        | .mseed, .mseed2, .mseed3                                                                                                                                                                                                                        | libmseed                                       |
+| Scientific    | MSEED                      | application/vnd.fdsn.mseed                                                                                                                                                                                                                                                                                                                                                                                                                                        | .mseed, .mseed2, .mseed3                                                                                                                                                                                                                        | libmseed, mseedout                                       |
 | Databases     | SQLite                     | application/vnd.sqlite3, application/x-sqlite3                                                                                                                                                                                                                                                                                                                                                                                                                    | .sqlite, .db, .sqlite3                                                                                                                                                                                                                          | sqlite3                                        |
 | 3D Models     | STL                        | model/stl, model/x.stl-ascii                                                                                                                                                                                                                                                                                                                                                                                                                                      | .stl                                                                                                                                                                                                                                            | internal                                       |
 | Scripting     | Lua Bytecode               | application/x-lua-bytecode                                                                                                                                                                                                                                                                                                                                                                                                                                        | .lua, .luac                                                                                                                                                                                                                                     | internal                                       |
@@ -374,7 +389,6 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[libogg](https://github.com/xiph/ogg)**: Ogg container support.
 - **[libjxl](https://github.com/libjxl/libjxl)**: JPEG XL support.
 - **[wavpack](https://github.com/dbry/WavPack)**: WavPack lossless audio compressor.
-- **[mkclean](https://github.com/Matroska-Org/libmkclean)**: Matroska/WebM optimization tool.
 - **[qpdf](https://github.com/qpdf/qpdf)**: PDF transformation and optimization.
 - **[zstd](https://github.com/facebook/zstd)**: ZSTD compression.
 - **[xz](https://tukaani.org/xz/)**: LZMA compression.
@@ -382,7 +396,6 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[brotli](https://github.com/google/brotli)**: Generic-purpose lossless compression.
 - **[sqlite3](https://www.sqlite.org/)**: SQLite database engine.
 - **[OptiVorbis](https://github.com/OptiVorbis/OptiVorbis)**: Ogg Vorbis recompression (Rust-based).
-- **[optigif](https://github.com/Snesnopic/optigif)**: Lossless GIF optimization.
 - **[libmseed](https://github.com/EarthScope/libmseed)**: miniSEED data format library.
 - **[pugixml](https://github.com/zeux/pugixml)**: Light-weight, simple and fast XML parser.
 - **[yyjson](https://github.com/ibireme/yyjson)**: High-performance JSON library.
@@ -390,23 +403,16 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[stb](https://github.com/nothings/stb)**: Single-file public domain libraries for images.
 - **[OpenJPEG](https://github.com/uclouvain/openjpeg)**: Open-source JPEG 2000 codec.
 - **[kanzi-cpp](https://github.com/flanglet/kanzi-cpp)**: Lossless data compressor port.
-- **[mp3packercpp](https://github.com/Snesnopic/mp3packercpp)**: mp3packer port.
-- **[jpegultrascancpp](https://github.com/Snesnopic/jpegultrascancpp)**: jpegultrascan port, searches the smallest progressive JPEG scan script.
 - **[MAME](https://github.com/mamedev/mame)**: CHD v5 format; the CHD processor follows its map, Huffman, CD ECC and codec code (BSD-3-Clause, Aaron Giles, R. Belmont).
 - **[maxcso](https://github.com/unknownbrackets/maxcso)**: CSO v1/v2 and ZSO format documentation; the CSO processor reads blocks the way its reader does (ISC, Unknown W. Brackets).
 - **[ZArchive](https://github.com/Exzap/ZArchive)**: ZArchive format; the ZArchive processor follows its writer's layout and integrity hash (MIT-0, Exzap).
 - **[corrosion](https://github.com/corrosion-rs/corrosion)**: CMake integration for Rust.
-
-## Why?
-
-Chisel exists because I've been inspired by larger and more mature projects that have had something missing.
-Specifically, I've always needed a cross-platform utility, that was contained in its size, that didn't require an interpreter or a terminal script to use it, and that could automatically handle IDv3 tags inside music files.
-These are the tools that I have used, both personally and for research for this project.
-
-- https://nikkhokkho.sourceforge.io/?page=FileOptimizer
-- https://github.com/JayXon/Leanify
-- https://github.com/T-3B/rhefo
-- https://github.com/MartinEesmaa/awesome-compopt
-- https://github.com/ajslater/picopt
-- https://github.com/Wdavery/minuimus.pl
-- https://papas-best.com/optimizer_en
+- **[flacoutcpp](https://github.com/Snesnopic/flacoutcpp)**, flac compression utility, originally a C++ port of [flacout](https://advsys.net/Ken/utils.htm).
+- **[rehuff_theora](https://github.com/Snesnopic/rehuff_theora)**: OGG theora compression utility, originally a C++ port of [rehuff_theora](https://wiki.xiph.org/Rehuff).
+- **[mp3packercpp](https://github.com/Snesnopic/mp3packercpp)**: mp3 compression utility, originally a C++ port of [mp3packer](https://github.com/Snesnopic/mp3packer/tree/main).
+- **[jpegultrascancpp](https://github.com/Snesnopic/jpegultrascancpp)**: jpeg compression utility, originally a C++ port of [jpegultrascan](https://github.com/MegaByte/jpegultrascan).
+- **[mkclean](https://github.com/Snesnopic/libmkclean)**: Matroska/WebM optimization tool.
+- **[optigif](https://github.com/Snesnopic/optigif)**: Lossless GIF optimization.
+- **[mseedout](https://github.com/Snesnopic/mseedout)**: mseed file compression utility, finds the optimal packing of samples.
+- **[qadmimes](https://github.com/Snesnopic/qadmimes)**: File sniffing utility.
+- **[MACLib](https://github.com/Snesnopic/MACLib)**: Library for handling Monkey's Audio files.
