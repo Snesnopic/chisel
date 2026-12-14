@@ -288,6 +288,16 @@ jobs:
             if (-not (Test-Path "$app\$f")) { throw "missing $app\$f" }
           }
           if (-not (Test-Path $shortcut)) { throw "missing $shortcut" }
+          $menuKeys = @(
+            'HKCU:\Software\Classes\*\shell\Chisel',
+            'HKCU:\Software\Classes\Directory\shell\Chisel',
+            'HKCU:\Software\Classes\Directory\Background\shell\Chisel'
+          )
+          foreach ($mk in $menuKeys) {
+            if (-not (Test-Path "$mk\command")) { throw "missing context menu key $mk" }
+            $cmdVal = (Get-ItemProperty "$mk\command").'(default)'
+            if ($cmdVal -notlike "*$app\Chisel.exe*") { throw "unexpected command in ${mk}: $cmdVal" }
+          }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';') -notcontains $app) { throw "$app is not on the user PATH: $userPath" }
 
@@ -317,6 +327,9 @@ jobs:
           }
           if (Test-Path $shortcut) { throw "uninstall left $shortcut" }
           if (Test-Path $key) { throw "uninstall left $key" }
+          foreach ($mk in $menuKeys) {
+            if (Test-Path $mk) { throw "uninstall left $mk" }
+          }
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';') -contains $app) { throw "uninstall left $app on the user PATH: $userPath" }
           Write-Output 'installed, found as chisel.com, uninstalled'

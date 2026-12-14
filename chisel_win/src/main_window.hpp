@@ -21,6 +21,9 @@ struct ITaskbarList3;
 
 namespace chisel_win {
 
+    inline constexpr wchar_t kMainWindowClass[] = L"ChiselMainWindow";
+    inline constexpr ULONG_PTR kCopyDataAddPaths = 0x4348534Cu;
+
     class StatsWindow;
 
     class MainWindow {

@@ -167,7 +167,7 @@ namespace chisel_win {
         wc.hIcon = LoadIconW(instance_, MAKEINTRESOURCEW(1));
         wc.hIconSm = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
                                                    GetSystemMetrics(SM_CYSMICON), 0));
-        wc.lpszClassName = L"ChiselMainWindow";
+        wc.lpszClassName = kMainWindowClass;
         RegisterClassExW(&wc);
 
         ACCEL accels[] = {
@@ -560,6 +560,27 @@ namespace chisel_win {
                 DragFinish(drop);
                 add_paths(std::move(paths));
                 return 0;
+            }
+            case WM_COPYDATA: {
+                const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lp);
+                if (!cds || cds->dwData != kCopyDataAddPaths) return FALSE;
+                if (IsIconic(hwnd_)) ShowWindow(hwnd_, SW_RESTORE);
+                SetForegroundWindow(hwnd_);
+                if (cds->lpData && cds->cbData >= sizeof(wchar_t) && cds->cbData % sizeof(wchar_t) == 0) {
+                    const auto* data = static_cast<const wchar_t*>(cds->lpData);
+                    const std::size_t count = cds->cbData / sizeof(wchar_t);
+                    std::vector<fs::path> paths;
+                    std::size_t start = 0;
+                    for (std::size_t i = 0; i < count; ++i) {
+                        if (data[i] == L'\0') {
+                            if (i > start) paths.emplace_back(std::wstring_view(data + start, i - start));
+                            start = i + 1;
+                        }
+                    }
+                    if (start < count) paths.emplace_back(std::wstring_view(data + start, count - start));
+                    if (!paths.empty()) add_paths(std::move(paths));
+                }
+                return TRUE;
             }
             case WM_APP_CHANGED:
                 on_changed();

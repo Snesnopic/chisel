@@ -1,4 +1,4 @@
-; iscc /DAppVersion=x.y.z /DArch=x64|x86|arm64 /DBinDir=<folder holding chsl.exe and Chisel.exe> chisel.iss
+﻿; iscc /DAppVersion=x.y.z /DArch=x64|x86|arm64 /DBinDir=<folder holding chsl.exe and Chisel.exe> chisel.iss
 
 #ifndef AppVersion
   #error AppVersion is not defined
@@ -59,7 +59,32 @@ Name: "sv"; MessagesFile: "compiler:Languages\Swedish.isl"
 Name: "zh_hans"; MessagesFile: "languages\ChineseSimplified.isl"
 Name: "zh_hant"; MessagesFile: "languages\ChineseTraditional.isl"
 
+[CustomMessages]
+en.ContextMenuLabel=Compress with Chisel
+en.AddContextMenu=Add "Compress with Chisel" to the Explorer context menu
+de.ContextMenuLabel=Mit Chisel komprimieren
+de.AddContextMenu="Mit Chisel komprimieren" zum Kontextmenü des Explorers hinzufügen
+es.ContextMenuLabel=Comprimir con Chisel
+es.AddContextMenu=Añadir "Comprimir con Chisel" al menú contextual del Explorador
+fr.ContextMenuLabel=Compresser avec Chisel
+fr.AddContextMenu=Ajouter « Compresser avec Chisel » au menu contextuel de l'Explorateur
+it.ContextMenuLabel=Comprimi con Chisel
+it.AddContextMenu=Aggiungi "Comprimi con Chisel" al menu contestuale di Esplora file
+ko.ContextMenuLabel=Chisel로 압축
+ko.AddContextMenu=파일 탐색기 상황에 맞는 메뉴에 "Chisel로 압축" 추가
+nl.ContextMenuLabel=Comprimeer met Chisel
+nl.AddContextMenu="Comprimeer met Chisel" toevoegen aan het contextmenu van Verkenner
+ru.ContextMenuLabel=Сжать с помощью Chisel
+ru.AddContextMenu=Добавить «Сжать с помощью Chisel» в контекстное меню Проводника
+sv.ContextMenuLabel=Komprimera med Chisel
+sv.AddContextMenu=Lägg till "Komprimera med Chisel" i Utforskarens snabbmeny
+zh_hans.ContextMenuLabel=用 Chisel 压缩
+zh_hans.AddContextMenu=将“用 Chisel 压缩”添加到资源管理器右键菜单
+zh_hant.ContextMenuLabel=使用 Chisel 壓縮
+zh_hant.AddContextMenu=將「使用 Chisel 壓縮」新增至檔案總管右鍵選單
+
 [Tasks]
+Name: contextmenu; Description: "{cm:AddContextMenu}"
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -67,6 +92,21 @@ Source: "{#BinDir}\Chisel.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BinDir}\chsl.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; the CLI again: a terminal looks for chisel.com before chisel.exe (PATHEXT), so "chisel" runs the CLI and the Start menu the GUI
 Source: "{#BinDir}\chsl.exe"; DestDir: "{app}"; DestName: "chisel.com"; Flags: ignoreversion
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\*\shell\Chisel"; ValueType: string; ValueData: "{cm:ContextMenuLabel}"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\Chisel"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\Chisel.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\Chisel"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\Chisel\command"; ValueType: string; ValueData: """{app}\Chisel.exe"" ""%1"""; Tasks: contextmenu
+
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Chisel"; ValueType: string; ValueData: "{cm:ContextMenuLabel}"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Chisel"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\Chisel.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Chisel"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\Chisel\command"; ValueType: string; ValueData: """{app}\Chisel.exe"" ""%1"""; Tasks: contextmenu
+
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Chisel"; ValueType: string; ValueData: "{cm:ContextMenuLabel}"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Chisel"; ValueType: string; ValueName: "Icon"; ValueData: """{app}\Chisel.exe"",0"; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\Background\shell\Chisel\command"; ValueType: string; ValueData: """{app}\Chisel.exe"" ""%V"""; Tasks: contextmenu
 
 [Icons]
 Name: "{autoprograms}\Chisel"; Filename: "{app}\Chisel.exe"

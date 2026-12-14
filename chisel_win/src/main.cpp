@@ -12,8 +12,40 @@
 #include <shellapi.h>
 
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <vector>
+
+namespace {
+    constexpr wchar_t kInstanceMutex[] = L"Local\\Snesnopic.Chisel.SingleInstance";
+
+    bool forward_to_existing(const std::vector<std::filesystem::path>& paths) {
+        HWND existing = nullptr;
+        // explorer spawns one process per selected item, so wait briefly for the first window
+        for (int attempt = 0; attempt < 50 && !existing; ++attempt) {
+            existing = FindWindowW(chisel_win::kMainWindowClass, nullptr);
+            if (!existing) Sleep(50);
+        }
+        if (!existing) return false;
+
+        DWORD pid = 0;
+        if (GetWindowThreadProcessId(existing, &pid) && pid != 0) AllowSetForegroundWindow(pid);
+
+        std::wstring payload;
+        for (const auto& path : paths) {
+            payload += path.wstring();
+            payload.push_back(L'\0');
+        }
+        COPYDATASTRUCT cds{};
+        cds.dwData = chisel_win::kCopyDataAddPaths;
+        cds.cbData = static_cast<DWORD>(payload.size() * sizeof(wchar_t));
+        cds.lpData = payload.empty() ? nullptr : payload.data();
+
+        DWORD_PTR result = 0;
+        return SendMessageTimeoutW(existing, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds),
+                                   SMTO_ABORTIFHUNG | SMTO_BLOCK, 5000, &result) != 0;
+    }
+} // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     // the window stays responsive while the run's threads work: they only post messages to it
@@ -33,6 +65,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
         LocalFree(argv);
     }
+
+    HANDLE instance_mutex = CreateMutexW(nullptr, FALSE, kInstanceMutex);
+    if (instance_mutex && GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (forward_to_existing(paths)) {
+            CloseHandle(instance_mutex);
+            CoUninitialize();
+            return 0;
+        }
+    }
+
     chisel_win::init_language(language);
 
     INITCOMMONCONTROLSEX icc{sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_BAR_CLASSES | ICC_STANDARD_CLASSES | ICC_UPDOWN_CLASS};
@@ -46,6 +88,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         chisel_app::Session session(&stats);
         chisel_win::MainWindow window(instance, session, store, stats);
         if (!window.create(show)) {
+            if (instance_mutex) CloseHandle(instance_mutex);
             CoUninitialize();
             return 1;
         }
@@ -62,6 +105,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         exit_code = static_cast<int>(msg.wParam);
     }
     chisel_win::reset_fonts();
+    if (instance_mutex) CloseHandle(instance_mutex);
     CoUninitialize();
     return exit_code;
 }
