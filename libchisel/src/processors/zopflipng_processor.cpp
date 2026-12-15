@@ -12,8 +12,11 @@
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <new>
 #include <vector>
 #include <string>
 #include <stdexcept>
@@ -121,9 +124,9 @@ namespace {
     }
 
     // kStrategyBruteForce excluded, same as zopflipng's own heuristic search
-    constexpr std::array<ZopfliPNGFilterStrategy, 8> kAllFilterStrategies = {
+    constexpr std::array<ZopfliPNGFilterStrategy, 9> kAllFilterStrategies = {
         kStrategyZero, kStrategyOne, kStrategyTwo, kStrategyThree, kStrategyFour,
-        kStrategyMinSum, kStrategyEntropy, kStrategyPredefined
+        kStrategyMinSum, kStrategyEntropy, kStrategyPredefined, kStrategyIncremental
     };
 
     // matches ProcessingOptions' own default; above it the user already asked for slower/better
@@ -134,6 +137,117 @@ namespace {
         if (options.iterations <= kIterationsThreshold) return;
         opts.auto_filter_strategy = false;
         opts.filter_strategies.assign(kAllFilterStrategies.begin(), kAllFilterStrategies.end());
+    }
+
+    unsigned char paeth_predictor(const int a, const int b, const int c) noexcept {
+        const int p = a + b - c;
+        const int pa = std::abs(p - a);
+        const int pb = std::abs(p - b);
+        const int pc = std::abs(p - c);
+        if (pa <= pb && pa <= pc) return static_cast<unsigned char>(a);
+        if (pb <= pc) return static_cast<unsigned char>(b);
+        return static_cast<unsigned char>(c);
+    }
+
+    void filter_scanline(const unsigned char type, const unsigned char* row,
+                         const unsigned char* prev, unsigned char* dst,
+                         const std::size_t row_bytes, const std::size_t bpp) noexcept {
+        dst[0] = type;
+        unsigned char* out = dst + 1;
+        if (type == 0) {
+            std::memcpy(out, row, row_bytes);
+            return;
+        }
+        for (std::size_t x = 0; x < row_bytes; ++x) {
+            const int a = x >= bpp ? row[x - bpp] : 0;
+            const int b = prev != nullptr ? prev[x] : 0;
+            const int c = (prev != nullptr && x >= bpp) ? prev[x - bpp] : 0;
+            int pred = 0;
+            if (type == 1) pred = a;
+            else if (type == 2) pred = b;
+            else if (type == 3) pred = (a + b) >> 1;
+            else pred = paeth_predictor(a, b, c);
+            out[x] = static_cast<unsigned char>((static_cast<int>(row[x]) - pred) & 0xFF);
+        }
+    }
+
+    struct DeflateGuard {
+        z_stream* strm = nullptr;
+        ~DeflateGuard() {
+            if (strm != nullptr) deflateEnd(strm);
+        }
+    };
+
+    bool drain_deflate(z_stream& strm, const unsigned char* data, const std::size_t len,
+                       const int flush, std::vector<unsigned char>& scratch) noexcept {
+        strm.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(data));
+        strm.avail_in = static_cast<uInt>(len);
+        while (true) {
+            strm.next_out = reinterpret_cast<Bytef*>(scratch.data());
+            strm.avail_out = static_cast<uInt>(scratch.size());
+            const int ret = deflate(&strm, flush);
+            if (flush == Z_FINISH) {
+                if (ret == Z_STREAM_END) return true;
+                if (ret != Z_OK && ret != Z_BUF_ERROR) return false;
+            } else {
+                if (ret != Z_OK && ret != Z_BUF_ERROR) return false;
+                if (strm.avail_in == 0 && strm.avail_out > 0) return true;
+            }
+        }
+    }
+
+    /**
+     * @brief zopflipng's choose_filters hook: each row takes the filter that adds the fewest bytes to a
+     * streaming zlib level 2 compression of the rows before it, as ECT's incremental strategy does.
+     */
+    int choose_incremental_filters(void* /*ctx*/, const unsigned char* rows, const std::size_t h,
+                                   const std::size_t linebytes, const unsigned bytewidth,
+                                   unsigned char* filters) noexcept {
+        const std::size_t stride = linebytes + 1;
+        if (linebytes == 0 || stride > std::numeric_limits<uInt>::max()) return 0;
+        const std::size_t raw_size = h * stride;
+
+        int wbits = 15;
+        while (wbits > 9 && (static_cast<std::size_t>(1) << (wbits - 1)) >= raw_size) --wbits;
+
+        z_stream stream{};
+        if (deflateInit2(&stream, 2, Z_DEFLATED, wbits, 8, Z_FILTERED) != Z_OK) return 0;
+        DeflateGuard main_guard{&stream};
+        deflateTune(&stream, 16, 258, 258, 200);
+
+        try {
+            std::vector<unsigned char> scratch(std::max<std::size_t>(
+                65536, static_cast<std::size_t>(deflateBound(&stream, static_cast<uLong>(stride))) + 64));
+            std::array<std::vector<unsigned char>, 5> attempts;
+            for (auto& buf : attempts) buf.resize(stride);
+
+            ThreadPool* pool = ThreadPool::current();
+            for (std::size_t y = 0; y < h; ++y) {
+                // zopfli stops on its own and chisel then discards the result
+                if (pool != nullptr && pool->stop_requested()) return 0;
+                const unsigned char* row = rows + y * stride + 1;
+                const unsigned char* prev = y > 0 ? rows + (y - 1) * stride + 1 : nullptr;
+
+                unsigned char best_type = 0;
+                uLong best_size = std::numeric_limits<uLong>::max();
+                for (unsigned char type = 0; type < 5; ++type) {
+                    filter_scanline(type, row, prev, attempts[type].data(), linebytes, bytewidth);
+                    z_stream test_strm{};
+                    if (deflateCopy(&test_strm, &stream) != Z_OK) return 0;
+                    DeflateGuard test_guard{&test_strm};
+                    if (!drain_deflate(test_strm, attempts[type].data(), stride, Z_FINISH, scratch)) return 0;
+                    if (test_strm.total_out < best_size) {
+                        best_size = test_strm.total_out;
+                        best_type = type;
+                    }
+                }
+                filters[y] = best_type;
+                if (!drain_deflate(stream, attempts[best_type].data(), stride, Z_NO_FLUSH, scratch)) return 0;
+            }
+        } catch (const std::bad_alloc&) {
+            return 0;
+        }
+        return 1;
     }
 
 } // namespace
@@ -199,6 +313,8 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
             opts.stop_requested = ThreadPool::stop_requested_c;
             opts.stop_ctx = pool;
         }
+        // one more filter strategy, rows filtered by what a streaming deflate of the rows before them prefers
+        if (!animated) opts.choose_filters = choose_incremental_filters;
 
         // optimize
         std::vector<unsigned char> resultpng;
