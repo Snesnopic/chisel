@@ -1186,6 +1186,15 @@ std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::file
         return std::nullopt;
     }
 
+    // a table qpdf rebuilt from the objects it found may lack pages other readers still show; resolving every object settles it
+    pdf.getAllObjects();
+    if (pdf.reconstructedXref()) {
+        Logger::log(LogLevel::Warning, "Damaged PDF (cross-reference table rebuilt), left as is: " + input_path.string(),
+                    get_name());
+        cleanup_temp_dir(content.temp_dir, get_name());
+        return std::nullopt;
+    }
+
     // a stream that finalize_extraction merges into an identical one isn't written, so it isn't extracted either
     const MergedObjects merged = merge_duplicate_objects(pdf);
     auto objects = pdf.getAllObjects();
