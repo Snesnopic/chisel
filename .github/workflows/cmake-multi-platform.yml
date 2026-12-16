@@ -624,6 +624,102 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  public-corpus:
+    name: public corpus (${{ matrix.asset_name }})
+    needs: build
+    runs-on: ${{ matrix.runs_on }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runs_on: ubuntu-latest
+            asset_name: "linux-x64-gcc"
+          - runs_on: macos-26
+            asset_name: "macos-arm64"
+          - runs_on: windows-latest
+            asset_name: "windows-x64"
+    env:
+      BIN_DIR: bin
+      CORPUS_DIR: public-corpus
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Download binary artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: chsl-${{ matrix.asset_name }}${{ runner.os == 'Windows' && '.zip' || '.tar.gz' }}
+          path: ${{ env.BIN_DIR }}
+          skip-decompress: true
+
+      - name: Extract binary
+        if: runner.os != 'Windows'
+        run: |
+          cd ${{ env.BIN_DIR }}
+          tar -xzf "$(find . -name 'chsl-*.tar.gz' | head -1)"
+
+      - name: Extract binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem -Path "${{ env.BIN_DIR }}" -Recurse -Filter "chsl-*.zip" | Select-Object -First 1
+          Expand-Archive -Path $archive.FullName -DestinationPath "${{ env.BIN_DIR }}" -Force
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install the checkers
+        run: python -m pip install pillow pypng olefile
+
+      # the reference decoders; a missing one leaves its formats unchecked, not failed
+      - name: Install reference decoders (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries
+          sudo apt-get update
+          sudo apt-get install -y flac qpdf mupdf-tools libjxl-tools ffmpeg
+
+      - name: Install reference decoders (macOS)
+        if: runner.os == 'macOS'
+        run: brew install flac qpdf mupdf jpeg-xl ffmpeg
+
+      - name: Install reference decoders (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: choco install -y --no-progress qpdf flac ffmpeg
+
+      - name: Cache the corpus
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.CORPUS_DIR }}
+          key: public-corpus-${{ runner.os }}-${{ hashFiles('tests/public-corpus/manifest.tsv', 'tests/public-corpus/fetch.py') }}
+
+      - name: Fetch the corpus
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python tests/public-corpus/fetch.py "${{ env.CORPUS_DIR }}"
+
+      - name: Run chsl and check its outputs
+        shell: bash
+        run: |
+          exe="${{ env.BIN_DIR }}/chsl"
+          [ "$RUNNER_OS" = "Windows" ] && exe="${{ env.BIN_DIR }}/chsl.exe"
+          python tests/public-corpus/check.py --chsl "$exe" --corpus "${{ env.CORPUS_DIR }}" --work corpus-work --threads 4
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: public-corpus-${{ matrix.asset_name }}
+          path: |
+            corpus-work/report.tsv
+            corpus-work/chisel.log
+            corpus-work/chsl-output.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   combine-logs:
     name: combine-logs
     needs: test

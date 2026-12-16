@@ -37,7 +37,6 @@ CTestCustom.cmake
 /build/
 /build*/
 /cmake*/
-/tests/
 /test/
 /Makefile
 bin/
