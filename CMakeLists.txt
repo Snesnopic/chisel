@@ -652,6 +652,11 @@ add_subdirectory(third_party/woff2 EXCLUDE_FROM_ALL)
 set(CONCURRENCY_DISABLED ON CACHE BOOL "Disable multithreading in Kanzi" FORCE)
 set(KANZI_ENABLE_NATIVE_OPTIMIZATIONS OFF CACHE BOOL "Disable native optimizations for portability" FORCE)
 add_subdirectory(third_party/kanzi-cpp EXCLUDE_FROM_ALL)
+# with -fno-rtti clang emits kanzi's own hidden typeinfo for the std exceptions it throws; linked statically, those
+# replace libc++'s, and catch (const std::exception&) then misses what libc++ throws (bad_alloc, filesystem_error)
+if(NOT MSVC)
+    target_compile_options(libkanzi PRIVATE -frtti)
+endif()
 
 # openjpeg
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
