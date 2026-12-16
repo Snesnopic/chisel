@@ -250,6 +250,14 @@ void JxlProcessor::recompress(const std::filesystem::path& input,
         return;
     }
 
+    // spot colors, a CMYK black channel and other extra channels besides alpha would need buffers of their own
+    if (info.num_extra_channels > (info.alpha_bits > 0 ? 1u : 0u)) {
+        Logger::log(LogLevel::Info, "Extra channels besides alpha (spot colors, CMYK black...), left as is: " +
+                    input.string(), get_name());
+        std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
+        return;
+    }
+
     // encoder setup
     JxlEncoder* enc = JxlEncoderCreate(nullptr);
     if (!enc) throw std::runtime_error("JxlProcessor: cannot create encoder");
