@@ -243,6 +243,11 @@ void Jp2Processor::recompress(const std::filesystem::path& input_path,
     cparam.tcp_rates[0] = 0;
     cparam.cp_disto_alloc = 1;
     cparam.irreversible = 0; // use 5/3 wavelet transform
+    // the whole image is one tile, which openjpeg wants at least 2^(resolutions - 1) samples wide and high
+    const OPJ_UINT32 side = std::min(image->x1 - image->x0, image->y1 - image->y0);
+    int resolutions = 1;
+    while (resolutions < cparam.numresolution && (side >> resolutions) > 0) ++resolutions;
+    cparam.numresolution = resolutions;
 
     opj_codec_t* encoder = opj_create_compress(OPJ_CODEC_J2K);
     opj_set_info_handler(encoder, info_callback, nullptr);
