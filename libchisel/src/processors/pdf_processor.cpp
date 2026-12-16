@@ -808,6 +808,19 @@ std::string compare_rebuild(const std::filesystem::path& source, const std::file
             extensions.replaceKey("/ADBE", adbe);
         }
     }
+    // and sets /ADBE to the extension level the output's version and encryption need (8 for 256-bit AES below 2.0)
+    if (const QPDFObjectHandle written = b.getRoot().getKey("/Extensions"); written.isDictionary()) {
+        const QPDFObjectHandle adbe = written.getKey("/ADBE");
+        if (adbe.isDictionary() && adbe.getKey("/BaseVersion").isName() && adbe.getKey("/ExtensionLevel").isInteger()) {
+            QPDFObjectHandle extensions = a.getRoot().getKey("/Extensions");
+            if (!extensions.isDictionary()) {
+                extensions = a.getRoot().replaceKeyAndGetNew("/Extensions", QPDFObjectHandle::newDictionary());
+            }
+            extensions.replaceKey("/ADBE", QPDFObjectHandle::parse(
+                "<< /BaseVersion " + adbe.getKey("/BaseVersion").getName() + " /ExtensionLevel " +
+                std::to_string(adbe.getKey("/ExtensionLevel").getIntValue()) + " >>"));
+        }
+    }
 
     struct Pair {
         QPDFObjectHandle x;
@@ -1163,13 +1176,27 @@ std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::file
     // setOutputStreams sends warnings to the error stream
     qlogger->setWarn(std::make_shared<Pl_OStream>("qpdf warnings", warn_os));
     pdf.setLogger(qlogger);
+    // what qpdf can't read, from opening the file to resolving its objects, leaves it as it is
+    const auto unreadable = [&](const QPDFExc& e) {
+        const qpdf_error_code_e code = e.getErrorCode();
+        if (code == qpdf_e_password || code == qpdf_e_unsupported) {
+            Logger::log(LogLevel::Info, (code == qpdf_e_password ? std::string("Needs a password to open")
+                        : "Unsupported PDF feature (" + e.getMessageDetail() + ")") + ", left as is: " +
+                        input_path.string(), get_name());
+        } else if (code == qpdf_e_damaged_pdf || code == qpdf_e_pages || code == qpdf_e_object) {
+            Logger::log(LogLevel::Warning, "Damaged PDF (" + e.getMessageDetail() + "), left as is: " +
+                        input_path.string(), get_name());
+        } else {
+            return false;
+        }
+        cleanup_temp_dir(content.temp_dir, get_name());
+        return true;
+    };
     try {
         pdf.processFile(input_path.string().c_str());
+        pdf.getRoot();
     } catch (const QPDFExc& e) {
-        if (e.getErrorCode() != qpdf_e_damaged_pdf) throw;
-        Logger::log(LogLevel::Warning, "Damaged PDF (" + e.getMessageDetail() + "), left as is: " + input_path.string(),
-                    get_name());
-        cleanup_temp_dir(content.temp_dir, get_name());
+        if (!unreadable(e)) throw;
         return std::nullopt;
     }
 
@@ -1188,7 +1215,12 @@ std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::file
     }
 
     // a table qpdf rebuilt from the objects it found may lack pages other readers still show; resolving every object settles it
-    pdf.getAllObjects();
+    try {
+        pdf.getAllObjects();
+    } catch (const QPDFExc& e) {
+        if (!unreadable(e)) throw;
+        return std::nullopt;
+    }
     if (pdf.reconstructedXref()) {
         Logger::log(LogLevel::Warning, "Damaged PDF (cross-reference table rebuilt), left as is: " + input_path.string(),
                     get_name());
