@@ -266,7 +266,7 @@ namespace chisel {
         }
         // their values can't follow a new color type or palette
         if (carried->color_bound) {
-            copy_unchanged(input, output, "bKGD, sBIT, hIST or pCAL chunk", get_name());
+            copy_unchanged(input, output, "hIST or pCAL chunk", get_name());
             return;
         }
 
@@ -351,6 +351,17 @@ namespace chisel {
         png_set_compression_mem_level(wr.png, 9);
         png_set_compression_strategy(wr.png, Z_DEFAULT_STRATEGY);
         png_set_filter(wr.png, PNG_FILTER_TYPE_BASE, PNG_ALL_FILTERS);
+
+        // an icc profile is for gray or for color images, so the image stays on the source's side (read from IHDR
+        // itself, since libpng's info reflects the expanding transforms)
+        const png::IccSpace icc = png::icc_space(source);
+        if (icc == png::IccSpace::Rgb || icc == png::IccSpace::Gray) {
+            if ((source[25] & PNG_COLOR_MASK_COLOR) != 0) {
+                all_gray = false;
+            } else {
+                can_use_palette = false;
+            }
+        }
 
         // determine optimal output format
         int out_color_type = 0;
@@ -458,8 +469,13 @@ namespace chisel {
 
         png_write_end(wr.png, wr.info);
 
-        // the source's ancillary chunks go back verbatim, in their original places
-        if (!png::insert_chunks(encoded, *carried)) throw std::runtime_error("Cannot insert the PNG chunks");
+        // bKGD and sBIT are written for the color type chosen here, the other ancillary chunks go back verbatim
+        const auto chunks = png::retype_chunks(*carried, source, encoded);
+        if (!chunks) {
+            copy_unchanged(input, output, "bKGD, sBIT or ICC profile the new color type doesn't suit", get_name());
+            return;
+        }
+        if (!png::insert_chunks(encoded, *chunks)) throw std::runtime_error("Cannot insert the PNG chunks");
         encoded.insert(encoded.end(), tail.begin(), tail.end());
         if (!write_file(output, encoded)) throw std::runtime_error("Cannot write PNG output: " + output.string());
 

@@ -300,7 +300,7 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
         opts.num_iterations_large = static_cast<int>(std::min<std::size_t>(options.iterations_large, INT_MAX));
         apply_filter_strategy_search(options, opts);
 
-        // chunks such as bKGD or sBIT are written in terms of the source's color type, and a container may declare it
+        // hIST and pCAL are written in terms of the source's palette and samples, and a container may declare them
         opts.keep_colortype = animated || carried->color_bound || options.keep_pixel_format;
         // on a pool worker, the filter strategies and zopfli's master blocks share the pool; the output stays the same
         ThreadPool* pool = ThreadPool::current();
@@ -318,9 +318,23 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
 
         // optimize
         std::vector<unsigned char> resultpng;
-        const int error = ZopfliPNGOptimize(origpng, opts, false, &resultpng);
+        int error = ZopfliPNGOptimize(origpng, opts, false, &resultpng);
         // zopfli stopped early: the result is incomplete
         if (pool && pool->stop_requested()) throw Interrupted{};
+        // bKGD and sBIT follow the color type zopflipng chose, which must also suit the ICC profile
+        std::optional<png::CarriedChunks> chunks;
+        if (error == 0) {
+            chunks = opts.keep_colortype ? carried : png::retype_chunks(*carried, origpng, resultpng);
+            if (!chunks) {
+                Logger::log(LogLevel::Debug, "bKGD, sBIT or ICC profile the new color type doesn't suit, source's kept: " +
+                            input.filename().string(), get_name());
+                opts.keep_colortype = true;
+                resultpng.clear();
+                error = ZopfliPNGOptimize(origpng, opts, false, &resultpng);
+                if (pool && pool->stop_requested()) throw Interrupted{};
+                chunks = carried;
+            }
+        }
         if (error != 0) {
             // lodepng refuses some images libpng reads
             std::vector<unsigned char> pixels;
@@ -335,8 +349,8 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
             throw std::runtime_error("ZopflipngProcessor: optimization failed");
         }
 
-        // the source's ancillary chunks go back verbatim, in their original places
-        if (!png::insert_chunks(resultpng, *carried)) {
+        // the source's ancillary chunks go back in their original places
+        if (!png::insert_chunks(resultpng, *chunks)) {
             throw std::runtime_error("ZopflipngProcessor: cannot insert the PNG chunks");
         }
         resultpng.insert(resultpng.end(), tail.begin(), tail.end());
