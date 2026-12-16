@@ -91,3 +91,64 @@ pub extern "C" fn chisel_optimize_vorbis(
         Err(_) => -99, // fatal rust panic
     }
 }
+// lastpng: 0 written, -1 bad arguments, -2 the encoder refused the image, -3 it panicked
+#[no_mangle]
+pub extern "C" fn chisel_lastpng_encode(
+    pixels: *const u8,
+    len: usize,
+    width: u32,
+    height: u32,
+    color: c_int,
+    depth: c_int,
+    preserve_color_space: c_int,
+    out: *mut *mut u8,
+    out_len: *mut usize
+) -> c_int {
+    use lastpng::{BitDepth, ColorType, Encoder, EncoderOptions, Level, PixelFormat, PixelLayout};
+
+    if pixels.is_null() || out.is_null() || out_len.is_null() { return -1; }
+    let color = match color {
+        0 => ColorType::Grayscale,
+        2 => ColorType::Rgb,
+        4 => ColorType::GrayscaleAlpha,
+        6 => ColorType::Rgba,
+        _ => return -1,
+    };
+    let depth = match depth {
+        8 => BitDepth::Eight,
+        16 => BitDepth::Sixteen,
+        _ => return -1,
+    };
+    let input = unsafe { std::slice::from_raw_parts(pixels, len) };
+    let result = panic::catch_unwind(|| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let options = EncoderOptions {
+            level: Level::MaxEffort,
+            preserve_color_space: preserve_color_space != 0,
+            // colors under alpha 0 are part of the image chisel keeps
+            exact: true,
+        };
+        let format = PixelFormat::new(color, depth, PixelLayout::Packed);
+        let encoder = Encoder::from_buffer(width, height, format, input, options)?;
+        let mut png = Vec::new();
+        encoder.write_png(&mut png)?;
+        Ok(png)
+    });
+    match result {
+        Ok(Ok(png)) => {
+            let png = png.into_boxed_slice();
+            unsafe {
+                *out_len = png.len();
+                *out = Box::into_raw(png) as *mut u8;
+            }
+            0
+        }
+        Ok(Err(_)) => -2,
+        Err(_) => -3,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn chisel_lastpng_free(data: *mut u8, len: usize) {
+    if data.is_null() { return; }
+    unsafe { drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, len))); }
+}

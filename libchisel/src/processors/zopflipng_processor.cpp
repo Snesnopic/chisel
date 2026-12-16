@@ -19,6 +19,7 @@
 #include <new>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <stdexcept>
 #include <png.h>
 #include <zlib.h>
@@ -27,6 +28,14 @@
 #include <memory>
 #include <iostream>
 #include "file_utils.hpp"
+
+#ifdef HAVE_LASTPNG
+extern "C" {
+    int chisel_lastpng_encode(const unsigned char* pixels, size_t len, uint32_t width, uint32_t height, int color,
+                              int depth, int preserve_color_space, unsigned char** out, size_t* out_len);
+    void chisel_lastpng_free(unsigned char* data, size_t len);
+}
+#endif
 
 
 namespace chisel {
@@ -250,6 +259,70 @@ namespace {
         return 1;
     }
 
+#ifdef HAVE_LASTPNG
+    bool carries_chunk(const png::CarriedChunks& carried, const std::string_view type) {
+        for (const auto& group : carried.groups) {
+            for (const auto& chunk : group) {
+                if (chunk.size() >= 8 && std::string_view(reinterpret_cast<const char*>(chunk.data() + 4), 4) == type) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @brief The source re-encoded by lastpng at its strongest level, colors under alpha 0 kept, or nothing when it
+     * fails or doesn't decode back to the source's pixels.
+     *
+     * Pixels go in with the source's channels (palettes and tRNS expanded) and depth (8 or 16 bits), so with
+     * keep_color_space lastpng keeps gray images gray and color ones in color, as an ICC profile needs.
+     */
+    std::vector<unsigned char> lastpng_candidate(const std::vector<unsigned char>& png, const bool keep_color_space,
+                                                 const std::string& name) {
+        lodepng::State source;
+        source.decoder.color_convert = 0;
+        std::vector<unsigned char> native;
+        unsigned width = 0, height = 0;
+        if (lodepng::decode(native, width, height, source, png) != 0) return {};
+        const LodePNGColorMode& mode = source.info_png.color;
+
+        bool alpha = mode.colortype == LCT_GREY_ALPHA || mode.colortype == LCT_RGBA || mode.key_defined;
+        if (mode.colortype == LCT_PALETTE) {
+            for (std::size_t i = 0; i < mode.palettesize; ++i) alpha = alpha || mode.palette[4 * i + 3] != 255;
+        }
+        const bool gray = mode.colortype == LCT_GREY || mode.colortype == LCT_GREY_ALPHA;
+        const LodePNGColorType type = gray ? (alpha ? LCT_GREY_ALPHA : LCT_GREY) : (alpha ? LCT_RGBA : LCT_RGB);
+        const unsigned depth = mode.bitdepth == 16 ? 16 : 8;
+        native.clear();
+
+        std::vector<unsigned char> pixels;
+        if (lodepng::decode(pixels, width, height, png, type, depth) != 0) return {};
+        unsigned char* encoded = nullptr;
+        std::size_t encoded_size = 0;
+        const int status = chisel_lastpng_encode(pixels.data(), pixels.size(), width, height, static_cast<int>(type),
+                                                 static_cast<int>(depth), keep_color_space ? 1 : 0, &encoded,
+                                                 &encoded_size);
+        if (status != 0) {
+            Logger::log(LogLevel::Debug, "lastpng declined (" + std::to_string(status) + "): " + name, "ZopflipngProcessor");
+            return {};
+        }
+        std::vector<unsigned char> candidate(encoded, encoded + encoded_size);
+        chisel_lastpng_free(encoded, encoded_size);
+
+        // lastpng is young, so its output only counts if it decodes to the same pixels
+        std::vector<unsigned char> before, after;
+        unsigned wa = 0, ha = 0, wb = 0, hb = 0;
+        if (lodepng::decode(before, wa, ha, png, LCT_RGBA, 16) != 0 ||
+            lodepng::decode(after, wb, hb, candidate, LCT_RGBA, 16) != 0 || wa != wb || ha != hb || before != after) {
+            Logger::log(LogLevel::Warning, "lastpng's output doesn't decode to the source's pixels, not used: " + name,
+                        "ZopflipngProcessor");
+            return {};
+        }
+        return candidate;
+    }
+#endif
+
 } // namespace
 
 void ZopfliPngProcessor::recompress(const fs::path& input,
@@ -301,7 +374,8 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
         apply_filter_strategy_search(options, opts);
 
         // hIST and pCAL are written in terms of the source's palette and samples, and a container may declare them
-        opts.keep_colortype = animated || carried->color_bound || options.keep_pixel_format;
+        const bool keep_colortype = animated || carried->color_bound || options.keep_pixel_format;
+        opts.keep_colortype = keep_colortype;
         // on a pool worker, the filter strategies and zopfli's master blocks share the pool; the output stays the same
         ThreadPool* pool = ThreadPool::current();
         if (pool && pool->size() > 1) {
@@ -353,6 +427,24 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
         if (!png::insert_chunks(resultpng, *chunks)) {
             throw std::runtime_error("ZopflipngProcessor: cannot insert the PNG chunks");
         }
+#ifdef HAVE_LASTPNG
+        // lastpng picks its own color type too, which bKGD, sBIT and the ICC profile must suit in the same way
+        if (!keep_colortype) {
+            auto candidate = lastpng_candidate(origpng, carries_chunk(*carried, "iCCP"), input.filename().string());
+            if (pool && pool->stop_requested()) throw Interrupted{};
+            if (!candidate.empty()) {
+                const auto candidate_chunks = png::retype_chunks(*carried, origpng, candidate);
+                if (!candidate_chunks || !png::insert_chunks(candidate, *candidate_chunks)) {
+                    Logger::log(LogLevel::Debug, "lastpng's color type doesn't suit bKGD, sBIT or the ICC profile: " +
+                                input.filename().string(), get_name());
+                } else {
+                    Logger::log(LogLevel::Debug, "lastpng " + std::to_string(candidate.size()) + " bytes, zopflipng " +
+                                std::to_string(resultpng.size()) + ": " + input.filename().string(), get_name());
+                    if (candidate.size() < resultpng.size()) resultpng.swap(candidate);
+                }
+            }
+        }
+#endif
         resultpng.insert(resultpng.end(), tail.begin(), tail.end());
         if (!write_file(output, resultpng)) {
             throw std::runtime_error("ZopflipngProcessor: cannot write " + output.string());

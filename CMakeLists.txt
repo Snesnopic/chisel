@@ -731,7 +731,7 @@ endif()
 
 if(ENABLE_OPTIVORBIS)
     add_subdirectory(third_party/corrosion EXCLUDE_FROM_ALL)
-    add_compile_definitions(HAVE_OPTIVORBIS=1)
+    add_compile_definitions(HAVE_OPTIVORBIS=1 HAVE_LASTPNG=1)
 endif()
 
 # third-party code builds with warnings off (-w, /W0); chisel's own targets get them back
