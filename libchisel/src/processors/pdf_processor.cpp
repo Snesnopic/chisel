@@ -615,7 +615,7 @@ struct StreamJob {
     int obj_id = 0;
     std::vector<unsigned char> data;   ///< The file, the decoded stream, or the raw stream to inflate
     std::size_t raw_size = 0;          ///< Plain and predicted: the stream as it is, to beat
-    bool deflate = false;              ///< Optimized: whether the file goes back deflated
+    bool deflate = false;              ///< Optimized: whether the file goes back deflated, under /FlateDecode alone
     bool to_flate = false;             ///< Plain and unfiltered: whether the filter becomes /FlateDecode
     std::filesystem::path file;        ///< Optimized and unfiltered: the file it came back as, if any
     pdf_image::ImageInput image;
@@ -646,11 +646,8 @@ void compress_stream(StreamJob& job, const ProcessingOptions& options) {
             }
             break;
         case StreamJob::Kind::Optimized:
-            // the extracted file holds *decoded* content (e.g. a full PNG file
-            // guessed from a FlateDecode Image stream); the original filter is
-            // being kept on the dict, so the bytes must be re-compressed to stay
-            // valid under it. DCTDecode/JPXDecode extractions are already in their
-            // final on-disk form and need no re-wrapping.
+            // a decodable stream's file holds its decoded content, which goes back deflated under /FlateDecode;
+            // DCTDecode/JPXDecode extractions are the stream's own bytes and keep their filter
             if (!job.deflate) {
                 job.result = std::move(job.data);
                 break;
@@ -720,6 +717,10 @@ bool apply_stream(StreamJob& job) {
         }
         case StreamJob::Kind::Optimized:
             update_embedded_file_params(job.obj, job.file);
+            if (job.deflate) {
+                job.obj.replaceStreamData(provider, QPDFObjectHandle::newName("/FlateDecode"), QPDFObjectHandle::newNull());
+                break;
+            }
             job.obj.replaceStreamData(provider, dict.getKey("/Filter"), dict.getKey("/DecodeParms"));
             break;
         case StreamJob::Kind::Plain:
@@ -1362,7 +1363,9 @@ std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &
                     job.data.resize(static_cast<std::size_t>(sz));
                     ifs.read(reinterpret_cast<char*>(job.data.data()), sz);
                     job.kind = unfiltered ? StreamJob::Kind::Unfiltered : StreamJob::Kind::Optimized;
-                    job.deflate = is_flate;
+                    // a decodable stream was extracted decoded, whatever its filters and predictor were; one without
+                    // a filter (the catalog's or a PDF/A file's metadata) stays without
+                    job.deflate = info.decodable && !is_unfiltered(dict);
                     job.file = info.file;
                 }
                 // if no external file, but it's a plain flate/LZW/ASCII85/ASCIIHex stream
