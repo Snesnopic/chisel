@@ -255,20 +255,30 @@ def compare_pdf(a, b):
     if ca != 0 or not TOOLS["mutool"]:
         return
 
-    def render(path):
-        with tempfile.TemporaryDirectory() as d:
-            code, _, _ = run([TOOLS["mutool"], "draw", "-q", "-r", "12", "-F", "pnm", "-o",
-                              os.path.join(d, "p%d.pnm"), path], timeout=600)
-            if code != 0:
-                return None
-            return [hashlib.sha256(open(os.path.join(d, n), "rb").read()).hexdigest() for n in sorted(os.listdir(d))]
+    def render(dpi, pages=None):
+        def go(path):
+            with tempfile.TemporaryDirectory() as d:
+                cmd = [TOOLS["mutool"], "draw", "-q", "-r", str(dpi), "-F", "pnm", "-o", os.path.join(d, "p%d.pnm"), path]
+                code, _, _ = run(cmd + ([",".join(map(str, pages))] if pages else []), timeout=600)
+                if code != 0:
+                    return None
+                return {int(n[1:-4]): hashlib.sha256(open(os.path.join(d, n), "rb").read()).hexdigest()
+                        for n in os.listdir(d)}
+        return go
 
-    ra = with_temp(a, ".pdf", render)
+    ra = with_temp(a, ".pdf", render(12))
     if ra is None:
         return
-    rb = with_temp(b, ".pdf", render)
-    if ra != rb:
+    rb = with_temp(b, ".pdf", render(12))
+    if ra == rb:
+        return
+    if rb is None or ra.keys() != rb.keys():
         raise Mismatch("pages render differently (mutool, 12 dpi)")
+    # at 12 dpi mutool 1.27 draws an image used twice slightly differently from two identical images, so
+    # pages that differ there are drawn again at 72 dpi before they count as a mismatch
+    pages = sorted(p for p in ra if ra[p] != rb[p])
+    if with_temp(a, ".pdf", render(72, pages)) != with_temp(b, ".pdf", render(72, pages)):
+        raise Mismatch(f"pages render differently (mutool, 12 and 72 dpi), pages {pages[:10]}")
 
 
 def compare_zip(a, b, depth):
