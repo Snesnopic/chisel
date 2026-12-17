@@ -18,10 +18,10 @@
 namespace chisel {
 
     /**
-     * @brief Compacts OLE/CFBF containers on Windows by rebuilding streams into a fresh 512-byte-sector docfile.
-     * @details Copies streams (<4096 B first) via COM IStorage, restores CLSIDs/times, and verifies structure; disabled off Windows.
-     *          What the storage API lists, in the source and in the result, must match cfbf::read_directory, which reads
-     *          the directory on its own: a file where they disagree is left as it is.
+     * @brief Compacts OLE/CFBF containers by rewriting their streams and storages with no free space.
+     * @details cfbf::rewrite copies every reachable directory entry byte for byte (names, tree, CLSIDs, state bits,
+     *          times) into a fresh version 3 layout and reads the result back; on Windows the storage API must also
+     *          read the source and the result alike. A file either check refuses is left as it is.
      * @see https://github.com/Snesnopic/chisel/wiki/CfbfProcessor
      */
     class CfbfProcessor final : public IProcessor {
@@ -57,21 +57,15 @@ namespace chisel {
             return extension == ".thumbs.db" ? FileCategory::Database : FileCategory::Document;
         }
 
-        [[nodiscard]] bool can_recompress() const noexcept override {
-#ifdef _WIN32
-            return true;
-#else
-            return false;
-#endif
-        }
+        [[nodiscard]] bool can_recompress() const noexcept override { return true; }
 
         [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
 
-        /// @brief Rebuilds the CFBF docfile via Windows COM IStorage (512 B sectors); copies unchanged off Windows.
+        /// @brief Rewrites the compound file with no free space (cfbf::rewrite); a file it can't read is copied unchanged.
         void recompress(const std::filesystem::path& input,
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
-        /// @brief Compares root/sub-storage CLSIDs and stream bytes via COM on Windows; unused off Windows.
+        /// @brief Compares storages, streams and their metadata with cfbf::same_content, and on Windows through COM too.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a,
                                      const std::filesystem::path& b) const override;
 
