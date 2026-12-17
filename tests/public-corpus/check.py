@@ -9,6 +9,7 @@ import hashlib
 import io
 import lzma
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -232,7 +233,12 @@ def compare_pdf(a, b):
         raise Unchecked("qpdf missing")
 
     def check(path):
-        code, out, _ = run([TOOLS["qpdf"], "--check", path])
+        code, out, err = run([TOOLS["qpdf"], "--check", path])
+        # each qpdf version checks hint tables against its own way of linearizing (12.3 and 12.4 differ on
+        # outlines), so warnings about them alone say nothing about the file
+        warnings = [w for w in (out + err).decode(errors="replace").splitlines() if w.startswith("WARNING")]
+        if code == 3 and warnings and all(re.search(r"hint table|\(/E\) mismatch", w) for w in warnings):
+            code = 0
         pages = run([TOOLS["qpdf"], "--show-npages", path])
         return code, pages[1].strip() if pages[0] in (0, 3) else None
 
@@ -352,7 +358,8 @@ def compare_ole(a, b):
     except Exception as e:
         raise Mismatch(f"olefile reads the original but not the output: {e}")
     if sa.keys() != sb.keys():
-        raise Mismatch("stream names differ")
+        only_a, only_b = sorted(sa.keys() - sb.keys()), sorted(sb.keys() - sa.keys())
+        raise Mismatch(f"stream names differ: only in the original {only_a!r:.150}, only in the output {only_b!r:.150}")
     for k in sa:
         if sa[k] != sb[k]:
             raise Mismatch(f"stream {k} differs")
@@ -458,7 +465,8 @@ def main():
             sys.exit(1)
     errors = [line.rstrip() for line in open(log, encoding="utf-8", errors="replace") if "[ERROR]" in line]
     warnings = sum(1 for line in open(log, encoding="utf-8", errors="replace") if "[WARN]" in line)
-    rels = sorted(os.path.relpath(os.path.join(root, n), corpus) for root, _, names in os.walk(corpus)
+    # forward slashes on every platform, so the report and known-issues.tsv read the same everywhere
+    rels = sorted(os.path.relpath(os.path.join(root, n), corpus).replace(os.sep, "/") for root, _, names in os.walk(corpus)
                   for n in names if not n.startswith("."))
     print("tools:", ", ".join(f"{k} {'yes' if v else 'no'}" for k, v in TOOLS.items()),
           f"| Pillow {'yes' if Image else 'no'}, pypng {'yes' if pypng else 'no'}, olefile {'yes' if olefile else 'no'}")
@@ -470,7 +478,7 @@ def main():
             f.write("\t".join(map(str, r)) + "\n")
     by_source = {}
     for rel, size_in, size_out, status, _ in results:
-        s = by_source.setdefault(rel.split(os.sep)[0], {"files": 0, "in": 0, "out": 0})
+        s = by_source.setdefault(rel.split("/")[0], {"files": 0, "in": 0, "out": 0})
         s["files"] += 1
         s["in"] += size_in
         s["out"] += size_out
@@ -496,6 +504,13 @@ def main():
                 return True
         return False
     bad = [r for r in results if r[3] in ("mismatch", "missing")]
+    # outputs that failed a check are kept apart, so they can be looked at without rerunning chsl
+    shutil.rmtree(os.path.join(work, "mismatch"), ignore_errors=True)
+    for r in bad:
+        if r[3] == "mismatch":
+            dst = os.path.join(work, "mismatch", r[0])
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(out, r[0]), dst)
     new_bad = [r for r in bad if not is_known("check", r[0], r[4])]
     new_errors = [e for e in errors if not is_known("error", e, "")]
     for r in bad:

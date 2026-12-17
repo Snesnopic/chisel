@@ -717,6 +717,7 @@ jobs:
             corpus-work/report.tsv
             corpus-work/chisel.log
             corpus-work/chsl-output.txt
+            corpus-work/mismatch/
           if-no-files-found: warn
           retention-days: 14
 
