@@ -108,6 +108,8 @@ set(LIBCHISEL_SOURCES
         src/utils/c2pa_manifest.cpp
         include/png_structure.hpp
         src/utils/png_structure.cpp
+        include/cfbf_structure.hpp
+        src/utils/cfbf_structure.cpp
         include/mpeg_processor.hpp
         src/processors/mpeg_processor.cpp
         include/ogg_processor.hpp

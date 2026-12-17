@@ -3,6 +3,7 @@
 //
 
 #include "../../include/cfbf_processor.hpp"
+#include "../../include/cfbf_structure.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
 #include <stdexcept>
@@ -12,6 +13,8 @@
 #include <windows.h>
 #include <objbase.h>
 #include <shlwapi.h>
+#include <algorithm>
+#include <string>
 #include <vector>
 
 
@@ -35,12 +38,22 @@ namespace {
         FILETIME mtime;
     };
 
-    // recursively copy topology from one storage to another
+    std::u16string utf16(const wchar_t* name) {
+        std::u16string out;
+        for (const wchar_t* c = name; *c != L'\0'; ++c) {
+            out.push_back(static_cast<char16_t>(*c));
+        }
+        return out;
+    }
+
+    // recursively copy topology from one storage to another, listing what it copies in listed
     void copyTopology(IStorage& source,
                       IStorage& dest,
                       std::vector<CfbfStream>& streamsToCopy,
                       std::vector<IStorage*>& storagesToClose,
-                      std::vector<PendingStorageTimes>& pendingTimes) {
+                      std::vector<PendingStorageTimes>& pendingTimes,
+                      std::vector<std::u16string>& path,
+                      std::vector<chisel::cfbf::Entry>& listed) {
         IEnumSTATSTG* childs;
         if (FAILED(source.EnumElements(0, nullptr, 0, &childs))) {
             throw std::runtime_error("cfbf: cannot enumerate storage elements");
@@ -48,7 +61,11 @@ namespace {
 
         ULONG childrenActuallyFetched;
         STATSTG child;
-        while (S_OK == childs->Next(1, &child, &childrenActuallyFetched)) {
+        HRESULT next;
+        // S_FALSE ends the listing; any other result means it stopped partway
+        while (S_OK == (next = childs->Next(1, &child, &childrenActuallyFetched))) {
+            path.push_back(utf16(child.pwcsName));
+            listed.push_back({path, STGTY_STORAGE == child.type, STGTY_STREAM == child.type ? child.cbSize.QuadPart : 0});
             if (STGTY_STREAM == child.type) {
                 CfbfStream stream;
                 stream.size = child.cbSize.QuadPart;
@@ -96,17 +113,25 @@ namespace {
                 }
                 pendingTimes.push_back({destinationStorage, child.ctime, child.atime, child.mtime});
 
-                copyTopology(*sourceStorage, *destinationStorage, streamsToCopy, storagesToClose, pendingTimes);
+                copyTopology(*sourceStorage, *destinationStorage, streamsToCopy, storagesToClose, pendingTimes, path, listed);
 
                 // keep the storage open until all data is written
                 storagesToClose.push_back(destinationStorage);
                 storagesToClose.push_back(sourceStorage);
+            } else {
+                CoTaskMemFree(child.pwcsName);
+                childs->Release();
+                throw std::runtime_error("cfbf: element that is neither a stream nor a storage");
             }
 
+            path.pop_back();
             // free COM string allocation
             CoTaskMemFree(child.pwcsName);
         }
         childs->Release();
+        if (S_FALSE != next) {
+            throw std::runtime_error("cfbf: cannot enumerate storage elements");
+        }
     }
 
     bool verifyIdentical(IStorage& l, IStorage& r) {
@@ -117,7 +142,8 @@ namespace {
 
         ULONG childrenActuallyFetched;
         STATSTG child;
-        while (S_OK == childs->Next(1, &child, &childrenActuallyFetched)) {
+        HRESULT next;
+        while (S_OK == (next = childs->Next(1, &child, &childrenActuallyFetched))) {
             if (STGTY_STREAM == child.type) {
                 IStream* leftStream;
                 if (FAILED(l.OpenStream(child.pwcsName, nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &leftStream))) {
@@ -197,12 +223,16 @@ namespace {
 
                 leftStorage->Release();
                 rightStorage->Release();
+            } else {
+                CoTaskMemFree(child.pwcsName);
+                childs->Release();
+                return false;
             }
 
             CoTaskMemFree(child.pwcsName);
         }
         childs->Release();
-        return true;
+        return S_FALSE == next;
     }
 
     // deep byte-for-byte comparison for raw_equal(), unlike verifyIdentical()'s fast metadata-only check
@@ -215,7 +245,8 @@ namespace {
         bool identical = true;
         ULONG childrenActuallyFetched;
         STATSTG child;
-        while (identical && S_OK == childs->Next(1, &child, &childrenActuallyFetched)) {
+        HRESULT next = S_FALSE;
+        while (identical && S_OK == (next = childs->Next(1, &child, &childrenActuallyFetched))) {
             if (STGTY_STREAM == child.type) {
                 IStream* leftStream;
                 IStream* rightStream;
@@ -256,11 +287,13 @@ namespace {
                     leftStorage->Release();
                     rightStorage->Release();
                 }
+            } else {
+                identical = false;
             }
             CoTaskMemFree(child.pwcsName);
         }
         childs->Release();
-        return identical;
+        return identical && S_FALSE == next;
     }
 
     // helper to get a long-path compatible wstring for Windows
@@ -280,13 +313,16 @@ namespace {
         std::wstring sourcePath = getLongPath(source_path);
         std::wstring destPath = getLongPath(dest_path);
 
+        // read independently of the storage API, so an element it skips or a listing it cuts short shows up
+        const auto directory = chisel::cfbf::read_directory(source_path);
+
         IStorage* source;
         if (FAILED(StgOpenStorage(sourcePath.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &source))) {
             throw std::runtime_error("cfbf: cannot open source stream");
         }
 
 
-        STGOPTIONS opt = { 1, 0, 4096 };
+        STGOPTIONS opt = { 1, 0, 4096, nullptr };
         IStorage* destination;
         if (FAILED(StgCreateStorageEx(destPath.c_str(), STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, STGFMT_DOCFILE, 0, largeSectors ? &opt : nullptr, nullptr, IID_IStorage, (void**)&destination))) {
             source->Release();
@@ -309,10 +345,16 @@ namespace {
         std::vector<CfbfStream> streams;
         std::vector<IStorage*> storagesToClose;
         std::vector<PendingStorageTimes> pendingTimes;
+        std::vector<std::u16string> path;
+        std::vector<chisel::cfbf::Entry> listed;
 
         try {
             // 1. copy topology
-            copyTopology(*source, *destination, streams, storagesToClose, pendingTimes);
+            copyTopology(*source, *destination, streams, storagesToClose, pendingTimes, path, listed);
+            std::sort(listed.begin(), listed.end());
+            if (listed != directory) {
+                throw std::runtime_error("cfbf: the storage API lists other elements than the directory holds");
+            }
 
             // 2. copy small streams first (less than 4096 B)
             for (auto& stream : streams) {
@@ -410,6 +452,9 @@ namespace {
         if (!isIdentical) {
             throw std::runtime_error("cfbf: output verification failed (result is broken)");
         }
+        if (chisel::cfbf::read_directory(dest_path) != directory) {
+            throw std::runtime_error("cfbf: the rebuilt file holds other elements than the source");
+        }
     }
 
 } // anonymous namespace
@@ -433,7 +478,8 @@ void CfbfProcessor::recompress(const std::filesystem::path& input,
         optimizeCFBF(input, output, false);
     } catch (const std::exception& e) {
         if (coInit) CoUninitialize();
-        Logger::log(LogLevel::Warning, std::string("cfbf optimization failed (likely corrupt): ") + e.what(), get_name());
+        const auto name = input.filename().u8string();
+        Logger::log(LogLevel::Warning, std::string("CFBF left as is (") + e.what() + "): " + std::string(name.begin(), name.end()), get_name());
         std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
         return;
     }
@@ -453,6 +499,9 @@ bool CfbfProcessor::raw_equal([[maybe_unused]] const std::filesystem::path& a, [
 
     bool result = false;
     try {
+        if (chisel::cfbf::read_directory(a) != chisel::cfbf::read_directory(b)) {
+            throw std::runtime_error("cfbf: the two files hold other elements");
+        }
         std::wstring pathA = getLongPath(a);
         std::wstring pathB = getLongPath(b);
 

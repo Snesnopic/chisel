@@ -20,6 +20,8 @@ namespace chisel {
     /**
      * @brief Compacts OLE/CFBF containers on Windows by rebuilding streams into a fresh 512-byte-sector docfile.
      * @details Copies streams (<4096 B first) via COM IStorage, restores CLSIDs/times, and verifies structure; disabled off Windows.
+     *          What the storage API lists, in the source and in the result, must match cfbf::read_directory, which reads
+     *          the directory on its own: a file where they disagree is left as it is.
      * @see https://github.com/Snesnopic/chisel/wiki/CfbfProcessor
      */
     class CfbfProcessor final : public IProcessor {
