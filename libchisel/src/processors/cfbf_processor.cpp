@@ -207,15 +207,11 @@ namespace {
             const std::wstring resultPath = getLongPath(result);
             if (SUCCEEDED(StgOpenStorage(sourcePath.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &l)) &&
                 SUCCEEDED(StgOpenStorage(resultPath.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &r))) {
-                // the root has no parent entry to compare against, so its class id and times are checked here
+                // the root's times come from the file system, not its entry (which same_content compares), so only its class id is checked
                 STATSTG lStat, rStat;
                 same = SUCCEEDED(l->Stat(&lStat, STATFLAG_NONAME)) &&
                        SUCCEEDED(r->Stat(&rStat, STATFLAG_NONAME)) &&
                        lStat.clsid == rStat.clsid &&
-                       lStat.ctime.dwHighDateTime == rStat.ctime.dwHighDateTime &&
-                       lStat.ctime.dwLowDateTime == rStat.ctime.dwLowDateTime &&
-                       lStat.mtime.dwHighDateTime == rStat.mtime.dwHighDateTime &&
-                       lStat.mtime.dwLowDateTime == rStat.mtime.dwLowDateTime &&
                        verifyIdentical(*l, *r) && compareContentIdentical(*l, *r);
             }
         } catch (const std::exception&) {
