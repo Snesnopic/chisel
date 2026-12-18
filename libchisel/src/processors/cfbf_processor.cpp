@@ -44,20 +44,21 @@ namespace {
                     return false;
                 }
 
-                STATSTG rightStat;
-                if (FAILED(rightStream->Stat(&rightStat, STATFLAG_NONAME))) {
+                // both sides through Stat: the enumerator may report times a stream's own Stat leaves out
+                STATSTG leftStat, rightStat;
+                if (FAILED(leftStream->Stat(&leftStat, STATFLAG_NONAME)) || FAILED(rightStream->Stat(&rightStat, STATFLAG_NONAME))) {
                     leftStream->Release();
                     rightStream->Release();
                     CoTaskMemFree(child.pwcsName);
                     return false;
                 }
 
-                if (child.cbSize.QuadPart != rightStat.cbSize.QuadPart ||
-                    child.clsid != rightStat.clsid ||
-                    child.ctime.dwHighDateTime != rightStat.ctime.dwHighDateTime ||
-                    child.ctime.dwLowDateTime != rightStat.ctime.dwLowDateTime ||
-                    child.mtime.dwHighDateTime != rightStat.mtime.dwHighDateTime ||
-                    child.mtime.dwLowDateTime != rightStat.mtime.dwLowDateTime) {
+                if (leftStat.cbSize.QuadPart != rightStat.cbSize.QuadPart ||
+                    leftStat.clsid != rightStat.clsid ||
+                    leftStat.ctime.dwHighDateTime != rightStat.ctime.dwHighDateTime ||
+                    leftStat.ctime.dwLowDateTime != rightStat.ctime.dwLowDateTime ||
+                    leftStat.mtime.dwHighDateTime != rightStat.mtime.dwHighDateTime ||
+                    leftStat.mtime.dwLowDateTime != rightStat.mtime.dwLowDateTime) {
                     leftStream->Release();
                     rightStream->Release();
                     CoTaskMemFree(child.pwcsName);
