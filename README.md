@@ -179,7 +179,7 @@ If you prefer to compile chisel manually, you can follow the build instructions 
 The project fetches all its dependencies automatically via Git submodules.
 
 -   **All Platforms:**
-  -   `git` (with LFS support: run `git lfs install` once)
+  -   `git`
   -   `cmake` (≥ 3.20)
   -   `ninja` (recommended)
   -   Rust toolchain (required for OptiVorbis integration; install via [rustup.rs](https://rustup.rs))
@@ -241,8 +241,6 @@ Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
 ```bash
   git clone https://github.com/Snesnopic/chisel.git
   cd chisel
-  git lfs install
-  git lfs pull
   git submodule update --init --recursive
 ```
 

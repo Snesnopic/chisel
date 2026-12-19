@@ -4,8 +4,6 @@ USE_MDFILE_AS_MAINPAGE = README.md
 INPUT                  = ./libchisel/include \
                          ./README.md
 
-EXCLUDE = ./libchisel/include/magic_mgc.h
-
 RECURSIVE              = YES
 
 EXTRACT_PRIVATE        = YES
