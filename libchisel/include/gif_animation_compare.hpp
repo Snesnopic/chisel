@@ -38,8 +38,9 @@ struct GifCompareResult {
  * @param a First GIF's raw file bytes.
  * @param b Second GIF's raw file bytes.
  * @return equal=true only if both sides play back the exact same sequence of
- * canvases with the exact same per-moment durations; false (with a reason)
- * on any mismatch, decode failure, or invalid input.
+ * canvases with the exact same per-moment durations, both as written and as
+ * browsers show them (0 and 10 ms last 100 ms); false (with a reason) on any
+ * mismatch, decode failure, or invalid input.
  */
 GifCompareResult gif_animations_equal(std::span<const unsigned char> a, std::span<const unsigned char> b);
 

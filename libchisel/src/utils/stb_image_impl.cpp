@@ -30,7 +30,19 @@ namespace chisel {
 
 namespace {
 
-// one GIF, yielded a moment (a distinct canvas plus the summed delay of
+struct Duration {
+    long long written = 0; // ms, as the file says
+    long long shown = 0;   // ms, as browsers play it: 0 and 10 last 100
+
+    Duration& operator+=(const Duration& o) {
+        written += o.written;
+        shown += o.shown;
+        return *this;
+    }
+    bool operator==(const Duration&) const = default;
+};
+
+// one GIF, yielded a moment (a distinct canvas plus the summed durations of
 // every consecutive frame that rendered it) at a time. Decoding one canvas
 // at a time instead of stb_image's usual all-frames-in-one-buffer approach
 // is what keeps memory bounded on very large animations.
@@ -55,9 +67,9 @@ public:
     [[nodiscard]] int height() const { return g_.h; }
     [[nodiscard]] bool decode_failed() const { return failed_; }
 
-    // the next distinct canvas, carrying the summed delay of every frame
+    // the next distinct canvas, carrying the summed durations of every frame
     // that rendered it. Returns false once the animation is exhausted.
-    bool next(std::vector<unsigned char>& canvas, long long& delay) {
+    bool next(std::vector<unsigned char>& canvas, Duration& delay) {
         if (!held_ && !pull()) return false;
         canvas.swap(cur_);
         delay = cur_delay_;
@@ -90,7 +102,7 @@ private:
         back2_.swap(back1_);
         back1_.assign(u, u + stride);
         cur_.assign(u, u + stride);
-        cur_delay_ = g_.delay;
+        cur_delay_ = {.written = g_.delay, .shown = g_.delay <= 10 ? 100 : g_.delay};
         ++raw_frames_;
         held_ = true;
         return true;
@@ -99,7 +111,7 @@ private:
     std::vector<unsigned char> back1_, back2_, cur_;
     stbi__context s_{};
     stbi__gif g_{};
-    long long cur_delay_ = 0;
+    Duration cur_delay_;
     int raw_frames_ = 0;
     bool ok_ = false, done_ = false, failed_ = false, held_ = false;
 };
@@ -113,7 +125,7 @@ GifCompareResult gif_animations_equal(const std::span<const unsigned char> a, co
     }
 
     std::vector<unsigned char> ca, cb;
-    long long da = 0, db = 0;
+    Duration da, db;
     while (true) {
         const bool ha = ma.next(ca, da);
         const bool hb = mb.next(cb, db);
