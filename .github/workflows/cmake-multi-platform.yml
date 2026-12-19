@@ -72,7 +72,6 @@ jobs:
             build_type: Release
             c_compiler: cl
             cpp_compiler: cl
-            extra_cmake_args: -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x64-windows-static
             binary_path: bin/Release/chsl.exe
             asset_name: "windows-x64"
 
@@ -81,7 +80,6 @@ jobs:
             build_type: Release
             c_compiler: cl
             cpp_compiler: cl
-            extra_cmake_args: -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=arm64-windows-static
             binary_path: bin/Release/chsl.exe
             asset_name: "windows-arm64"
 
@@ -91,7 +89,7 @@ jobs:
             c_compiler: cl
             cpp_compiler: cl
             # the Visual Studio generator builds for the host (x64) unless told otherwise
-            extra_cmake_args: -A Win32 -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=x86-windows-static -DRust_RUSTUP_INSTALL_MISSING_TARGET=ON
+            extra_cmake_args: -A Win32 -DRust_RUSTUP_INSTALL_MISSING_TARGET=ON
             binary_path: bin/Release/chsl.exe
             asset_name: "windows-x86"
 
@@ -103,23 +101,20 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: recursive
-          fetch-depth: 0
 
+      # the image has the compilers and cmake; nasm is for mozjpeg's x86 SIMD code
       - name: Install build dependencies (Linux)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.id != 'ubuntu-arm'
         run: |
           # a mirror that drops a connection makes apt give up the whole install
           echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-            autoconf automake libtool m4 nasm yasm curl unzip tar gzip python3-pip
+          sudo apt-get install -y nasm
 
       - name: Install multilib dependencies (Linux x86)
         if: matrix.id == 'ubuntu-x86'
         run: |
           sudo dpkg --add-architecture i386
-          # a mirror that drops a connection makes apt give up the whole install
-          echo 'Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y gcc-multilib g++-multilib libc6:i386 libc6-dev:i386
 
@@ -150,10 +145,10 @@ jobs:
       - name: Install build dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew update
-          brew remove --force --ignore-dependencies $(brew list --formula)
-          brew remove --cask --force $(brew list)
-          brew install autoconf automake libtool nasm yasm cmake ninja
+          # no formula stays whose library chisel could link dynamically; cmake does, since Homebrew
+          # has no more bottles for Intel and would spend an hour compiling it again
+          brew remove --force --ignore-dependencies $(brew list --formula | grep -vx cmake)
+          if [ "${{ matrix.id }}" = macos-intel ]; then brew install nasm; fi
           # compile and link against the selected Xcode's SDK: the image also ships a newer Command Line Tools SDK
           echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
           xcode-select -p
@@ -165,17 +160,18 @@ jobs:
         with:
           arch: ${{ matrix.id == 'windows-arm' && 'arm64' || (matrix.id == 'windows-x86' && 'x86' || 'x64') }}
 
-      - name: Install build dependencies (Windows)
-        if: runner.os == 'Windows'
-        run: choco install ninja
-
+      # actions-rust-lang/setup-rust-toolchain installs bash from Homebrew first, 40 minutes of compiling on Intel
       - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
-          cache-workspaces: "libchisel/rust_bridge"
-          # restoring ~/.cargo/bin over a fresh rustup install left no usable rustc on macOS x64
-          cache-bin: false
+        shell: bash
+        run: |
+          if ! command -v rustup > /dev/null; then
+            curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL https://sh.rustup.rs | sh -s -- --default-toolchain none -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
 
       - name: Set build output directory
         id: strings
@@ -192,7 +188,7 @@ jobs:
           -S ${{ github.workspace }}
 
       - name: Build
-        run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }}
+        run: cmake --build ${{ steps.strings.outputs.build-output-dir }} --config ${{ matrix.build_type }} --parallel 4
 
       # a binary built for the wrong platform still links and passes the x64 tests
       - name: Check binary architecture (Windows)
@@ -433,7 +429,6 @@ jobs:
       - name: Install test dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install unzip
           python3 -m venv ${{ github.workspace }}/venv-gdrive
           ${{ github.workspace }}/venv-gdrive/bin/pip3 install --upgrade google-api-python-client google-auth-httplib2 google-auth-oauthlib
 

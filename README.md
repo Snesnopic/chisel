@@ -176,81 +176,51 @@ If you prefer to compile chisel manually, you can follow the build instructions 
 
 ### Requirements
 
-The project fetches all its dependencies automatically via Git submodules.
+All libraries come as Git submodules and are built with chisel. Only these tools are needed:
 
--   **All Platforms:**
-  -   `git`
-  -   `cmake` (≥ 3.20)
-  -   `ninja` (recommended)
-  -   Rust toolchain (required for OptiVorbis integration; install via [rustup.rs](https://rustup.rs))
--   **Linux:**
-  -   A modern C++20 compiler (GCC ≥ 11 or Clang ≥ 14)
-  -   `build-essential`, `pkg-config`
-  -   `autoconf`, `automake`, `libtool`, `m4`, `nasm`, `yasm` (required by some submodules)
--   **macOS:**
-  -   Xcode Command Line Tools (Clang with C++20 support)
-  -   `pkg-config`
-  -   `autoconf`, `automake`, `libtool`, `nasm`, `yasm` (required by some submodules)
--   **Windows:**
-  -   Visual Studio 2022 (with MSVC C++20 toolchain), `vcpkg`
+-   `git`
+-   CMake ≥ 3.22
+-   a C++20 compiler: GCC ≥ 12 or a recent Clang on Linux, the Xcode Command Line Tools on macOS, Visual Studio 2022 or later with the "Desktop development with C++" workload on Windows
+-   Rust ≥ 1.87 (from [rustup.rs](https://rustup.rs)), unless you [leave OptiVorbis out](#opting-out-of-specific-encoders)
+-   `nasm`, optional and only on x86 and x64: without it mozjpeg is built without its SIMD code and JPEGs take longer
 
+### Installing the tools
 
-### Installing dependencies
-
-#### Linux
-
-This command installs only the build tools. All libraries are submodules.
+#### Linux (Debian, Ubuntu)
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y build-essential cmake ninja-build pkg-config git \
-autoconf automake libtool m4 nasm yasm ccache
+sudo apt-get install build-essential cmake git nasm
 curl https://sh.rustup.rs -sSf | sh
 ```
 
 #### macOS (Homebrew)
 
 ```bash
-brew update
-brew install cmake ninja pkg-config git autoconf automake libtool nasm yasm
+brew install cmake          # on an Intel Mac: cmake nasm
 curl https://sh.rustup.rs -sSf | sh
 ```
 
 #### Windows
-Ensure you have installed Visual Studio 2022 (with the "Desktop development with C++" workload), Git and vcpkg configured.
 
 ```powershell
-# Download Visual Studio 2022 Community bootstrapper
-Invoke-WebRequest "https://aka.ms/vs/17/release/vs_community.exe" -OutFile vs.exe
-
-# Install "Desktop development with C++" workload
-.\vs.exe --quiet --wait --norestart --nocache `
-  --add Microsoft.VisualStudio.Workload.NativeDesktop `
-  --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
-  --add Microsoft.VisualStudio.Component.Windows10SDK.22621
-
-# Install Rust toolchain
-Invoke-WebRequest https://win.rustup.rs/x86_64 -OutFile rustup-init.exe
-.\rustup-init.exe -y
+winget install Git.Git Kitware.CMake Rustlang.Rustup NASM.NASM
+winget install Microsoft.VisualStudio.2022.Community --override "--passive --wait --add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended"
 ```
-
 
 ### Building chisel
 
-#### Clone the repository and initialize all submodules:
+#### Clone the repository with its submodules:
 ```bash
-  git clone https://github.com/Snesnopic/chisel.git
-  cd chisel
-  git submodule update --init --recursive
+git clone --recurse-submodules --shallow-submodules https://github.com/Snesnopic/chisel.git
+cd chisel
 ```
 
 #### Configure and build with CMake:
 ```bash
-mkdir build && cd build
-cmake .. -DCMAKE_BUILD_TYPE=Release
-cmake --build . --config Release
+cmake -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel 4
 ```
-> If you have Ninja, you can add `-G "Ninja"` to the first command.
+The program is `bin/Release/chsl` (`chsl.exe` on Windows). If you have Ninja, you can add `-G Ninja` to the first command.
 
 #### Opting out of specific encoders
 

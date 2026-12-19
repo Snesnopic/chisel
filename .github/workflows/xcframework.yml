@@ -17,19 +17,23 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: recursive
-          fetch-depth: 0
 
       - name: Install build dependencies
         run: |
-          brew update
-          brew remove --force --ignore-dependencies $(brew list --formula)
-          brew remove --cask --force $(brew list)
-          brew install autoconf automake libtool nasm yasm cmake gcc@12 ninja
+          # no formula stays whose headers or libraries the build could pick up
+          brew remove --force --ignore-dependencies $(brew list --formula | grep -vx cmake)
+          brew install nasm
 
       - name: Set up Rust
-        uses: actions-rust-lang/setup-rust-toolchain@v1
-        with:
-          toolchain: stable
+        shell: bash
+        run: |
+          if ! command -v rustup > /dev/null; then
+            curl --proto '=https' --tlsv1.2 --retry 10 --retry-connrefused -fsSL https://sh.rustup.rs | sh -s -- --default-toolchain none -y
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
 
       - name: Install Rust targets and components
         run: |
