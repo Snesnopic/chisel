@@ -82,9 +82,12 @@ shape of pixels that aren't square, and from EXIF only the orientation, the
 Adobe RGB marking of cameras and Apple's HDR values. PDF/A files keep the XMP
 that declares their conformance.
 .TP
-.B \-\-verify\-checksums
-Before a result replaces its original, decode both and check that their content
-is the same.
+.B \-\-no\-verify\-checksums
+Don't check the results. By default, before a result replaces its original, both
+are decoded and their content has to be the same; otherwise the original is kept
+and an error is reported.
+.BR \-\-verify\-checksums ,
+which used to turn this check on, is still accepted and changes nothing.
 .TP
 .B \-\-keep\-mtime
 Give every replaced input, and every file written to the output, its original's
@@ -208,11 +211,10 @@ Optimize a folder and everything below it, in place, with 4 threads:
 .B chsl \-r \-\-threads 4 Photos/
 .RE
 .PP
-Write the smaller copies of a folder to another one, checking every result
-first:
+Write the smaller copies of a folder to another one:
 .PP
 .RS
-.B chsl \-r \-\-verify\-checksums \-o optimized/ \-\-only\-improved Documents/
+.B chsl \-r \-o optimized/ \-\-only\-improved Documents/
 .RE
 .PP
 Optimize an image read from standard input:

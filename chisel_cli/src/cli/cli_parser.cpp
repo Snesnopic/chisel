@@ -57,8 +57,14 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
     app.add_flag("-q,--quiet", settings.quiet,
                  "Suppress non-error console output (progress bar, results).");
 
-    app.add_flag("--verify-checksums", settings.options.verify_checksums,
-                 "Verify raw checksums before replacing files.");
+    app.add_flag("--no-verify-checksums", [&](const int count) {
+        settings.options.verify_checksums = (count == 0);
+    }, "Don't check that each result decodes to its original's content before keeping it.");
+
+    // the default since 2.3.0, still accepted for the scripts that pass it; with both flags the check stays on
+    app.add_flag("--verify-checksums", [&](const int count) {
+        settings.options.verify_checksums = settings.options.verify_checksums || count > 0;
+    })->group("");
 
     app.add_flag("--no-progressive", [&](const int count) {
         settings.options.jpeg_progressive = (count == 0);

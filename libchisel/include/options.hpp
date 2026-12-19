@@ -20,7 +20,7 @@ namespace chisel {
     struct ProcessingOptions {
         size_t iterations = 15;                  ///< Zopfli iteration count for normal-sized inputs (default: 15)
         size_t iterations_large = iterations / 3;///< Zopfli iteration count for data of kZopfliLargeData bytes or more (default: iterations / 3)
-        bool verify_checksums = false;           ///< Verify decoded content equivalence via IProcessor::raw_equal() after Phase 2
+        bool verify_checksums = true;            ///< Verify decoded content equivalence via IProcessor::raw_equal() after Phase 2
         bool preserve_metadata = true;           ///< Preserve non-essential metadata chunks, tags, and comments during recompression
         bool break_signatures = false;           ///< Allow processing digitally signed files, invalidating their signatures
         bool copy_unchanged = true;              ///< Copy unimproved inputs as-is into the output directory when one is set

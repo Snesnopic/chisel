@@ -3,7 +3,7 @@
 **chisel** is a tool that losslessly optimizes files.
 
 It recursively explores folders, files inside ZIPs or **cover arts inside music files** (ID3, APE tags etc.), and supports **160+ file formats** by integrating many specialized encoders.
-It does NOT change the format of files, supports checksum verification to verify that the raw data of files hasn't been altered, and doesn't discard metadata or break signatures by default.
+It does NOT change the format of files, checks that each result decodes to the same content before it replaces the original, and doesn't discard metadata or break signatures by default.
 
 It is by default statically linked into a single binary, and it doesn't call any external binaries or use scripts.
 
@@ -100,8 +100,9 @@ On Windows (10 1903 or later), this installs the desktop app as well: Chisel app
     they look: color profiles, the shape of pixels that aren't square, and from EXIF only the orientation,
     the Adobe RGB marking of cameras and Apple's HDR values.
 
--   `--verify-checksums`
-    Verify raw checksums before replacing files.
+-   `--no-verify-checksums`
+    Don't check the results. By default, each result has to decode to the same content as its original before it replaces it;
+    otherwise the original is kept and an error is reported.
 
 -   `--keep-mtime`
     Give every replaced input, and every file written to the output, its original's modification time.
@@ -245,7 +246,7 @@ Extending `chisel` with a new encoder or format requires just a few operations:
    Write the implementation in `libchisel/src/processors/`.
    * Implement `recompress()`, making sure to respect the `options.preserve_metadata` flag if applicable for your format.
    * If your processor is a container, you must override `prepare_extraction()` and `finalize_extraction()`, ensuring the exact structure of the container is restored during finalization.
-   * *Note:* Implementing the `raw_equal()` method (used to verify that the meaningful content is bit-identical before and after compression) isn't strictly required to run the tool, but all tests run on the GitHub CI workers will execute with the `--verify-checksums` flag enabled, so it is highly recommended.
+   * *Note:* `raw_equal()` says whether two files hold the same content. chisel calls it on every result before replacing the original, so compare what the files decode to, not their bytes. Pure containers derive from `ContainerProcessor`, which doesn't need it.
 
 3. **Register it**
    The final step is to instantiate and register your new class inside the constructor of `ProcessorRegistry` in `libchisel/src/utils/processor_registry.cpp`.

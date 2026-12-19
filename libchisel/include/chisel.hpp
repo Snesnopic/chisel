@@ -110,7 +110,7 @@ public:
     Chisel& preserveMetadata(bool val);
 
     /**
-     * @brief Controls post-recompression integrity verification via IProcessor::raw_equal() (default: false).
+     * @brief Controls post-recompression integrity verification via IProcessor::raw_equal() (default: true).
      */
     Chisel& verifyChecksums(bool val);
 

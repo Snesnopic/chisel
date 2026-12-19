@@ -40,7 +40,7 @@ namespace {
         const Settings defaults;
         check(defaults.iterations == 15 && defaults.iterations_large == 5, "iterations 15 / 5");
         check(defaults.threads == default_threads() && defaults.threads >= 1, "threads = half the logical cores (" + std::to_string(defaults.threads) + ")");
-        check(defaults.preserve_metadata && !defaults.verify_checksums && !defaults.break_signatures, "metadata on, checksums off, signatures kept");
+        check(defaults.preserve_metadata && defaults.verify_checksums && !defaults.break_signatures, "metadata on, checksums verified, signatures kept");
         check(defaults.hide_unsupported && defaults.recursive_folder_import, "hide unsupported, recursive import");
         check(defaults.output_mode == OutputMode::KeepOriginal && defaults.output_folder.empty(), "keepOriginal, no output folder");
         check(!defaults.copy_unchanged && defaults.progressive_jpeg && !defaults.exhaustive_flac && !defaults.keep_modification_time,
@@ -56,7 +56,7 @@ namespace {
         custom.iterations_large = 1;
         custom.threads = 7;
         custom.preserve_metadata = false;
-        custom.verify_checksums = true;
+        custom.verify_checksums = false;
         custom.break_signatures = true;
         custom.hide_unsupported = false;
         custom.recursive_folder_import = false;
@@ -383,7 +383,7 @@ namespace {
                  "       chisel_app_headless formats\n"
                      "       chisel_app_headless [--mode overwrite|sideBySide|keepOriginal|outputFolder] [--out DIR]\n"
                      "         [--threads N] [--iterations N] [--iterations-large N] [--dry-run] [--no-recursive]\n"
-                     "         [--show-unsupported] [--verify] [--no-metadata] [--break-signatures] [--settings FILE]\n"
+                     "         [--show-unsupported] [--no-verify] [--no-metadata] [--break-signatures] [--settings FILE]\n"
                      "         [--copy-unchanged] [--keep-jpeg-scan] [--flac-exhaustive] [--keep-mtime]\n"
                      "         [--stats FILE] [--stop-on-start NAME] [--stop-after-ms N] [--append-on-start NAME]\n"
                      "         [--logs] [--global-logs] PATH...\n";
@@ -428,7 +428,7 @@ int main(int argc, char** argv) {
         else if (a == "--dry-run") opt.dry_run = true;
         else if (a == "--no-recursive") opt.settings.recursive_folder_import = false;
         else if (a == "--show-unsupported") opt.settings.hide_unsupported = false;
-        else if (a == "--verify") opt.settings.verify_checksums = true;
+        else if (a == "--no-verify") opt.settings.verify_checksums = false;
         else if (a == "--no-metadata") opt.settings.preserve_metadata = false;
         else if (a == "--break-signatures") opt.settings.break_signatures = true;
         else if (a == "--copy-unchanged") opt.settings.copy_unchanged = true;

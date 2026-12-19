@@ -817,7 +817,7 @@ namespace chisel {
                             std::error_code ec;
                             fs::remove(last_tmp, ec);
                             if (!checksum_ok) {
-                                event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="INTEGRITY CHECK FAILED: Data corruption detected", .is_container=item.is_container});
+                                event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Integrity check failed: the result doesn't match the original, which is kept", .is_container=item.is_container});
                             } else {
                                 Logger::log(LogLevel::Debug, "No size improvement, keeping original: " + file.string(), "Executor");
                                 event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::NoImprovement, .message="No size improvement", .is_container=item.is_container});
