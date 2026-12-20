@@ -147,7 +147,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	Conserver les métadonnées
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Conserve EXIF, XMP et les profils de couleur. Le désactiver donne des fichiers un peu plus petits, mais supprime la plupart des données non essentielles.
 Verify data integrity	Vérifier l'intégrité des données
-After each compression, checks that the content matches the original exactly. Slower.	Après chaque compression, vérifie que le contenu correspond exactement à l'original. Plus lent.
+After each compression, checks that the content matches the original exactly.	Après chaque compression, vérifie que le contenu correspond exactement à l'original.
 Optimize signed files	Optimiser les fichiers signés
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Les PDF et documents Office signés, les exécutables et les photos avec des identifiants de contenu sont laissés intacts pour que leur signature reste valide. Activer cette option invalide la signature.
 Performance	Performances

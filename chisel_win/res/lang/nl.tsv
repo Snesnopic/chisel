@@ -147,7 +147,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	Metagegevens behouden
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Behoudt EXIF, XMP en kleurprofielen. Uitgeschakeld geeft iets kleinere bestanden, maar de meeste niet-essentiële gegevens gaan verloren.
 Verify data integrity	Gegevensintegriteit controleren
-After each compression, checks that the content matches the original exactly. Slower.	Controleert na elke compressie of de inhoud precies overeenkomt met het origineel. Langzamer.
+After each compression, checks that the content matches the original exactly.	Controleert na elke compressie of de inhoud precies overeenkomt met het origineel.
 Optimize signed files	Ondertekende bestanden optimaliseren
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Ondertekende PDF's en Office-documenten, uitvoerbare bestanden en foto's met inhoudsreferenties blijven ongewijzigd, zodat hun handtekening geldig blijft. Ingeschakeld wordt de handtekening ongeldig.
 Performance	Prestaties

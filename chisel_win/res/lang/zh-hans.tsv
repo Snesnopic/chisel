@@ -147,7 +147,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	保留文件元数据
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	保留 EXIF、XMP 和颜色配置文件。关闭后文件会略小，但会删除大部分非必要数据。
 Verify data integrity	验证数据完整性
-After each compression, checks that the content matches the original exactly. Slower.	每次压缩后检查内容是否与原文件完全一致。速度较慢。
+After each compression, checks that the content matches the original exactly.	每次压缩后检查内容是否与原文件完全一致。
 Optimize signed files	优化已签名的文件
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	已签名的 PDF 和 Office 文档、可执行文件以及带有内容凭据的照片会保持不变，以使签名继续有效。开启此项会使签名失效。
 Performance	性能

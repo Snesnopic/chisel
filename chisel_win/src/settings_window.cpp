@@ -108,7 +108,7 @@ namespace chisel_win {
                        tr(L"Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data."),
                        ID_PRESERVE, false, false, 1, 94, 2);
                 option(tr(L"Verify data integrity"),
-                       tr(L"After each compression, checks that the content matches the original exactly. Slower."), ID_VERIFY, false,
+                       tr(L"After each compression, checks that the content matches the original exactly."), ID_VERIFY, false,
                        false, 1, 156, 1);
                 option(tr(L"Optimize signed files"),
                        tr(L"Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their "

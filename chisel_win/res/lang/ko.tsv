@@ -147,7 +147,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	파일 메타데이터 유지
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	EXIF, XMP, 색 프로필을 유지합니다. 끄면 파일이 조금 더 작아지지만 필수가 아닌 데이터 대부분이 제거됩니다.
 Verify data integrity	데이터 무결성 확인
-After each compression, checks that the content matches the original exactly. Slower.	압축할 때마다 내용이 원본과 정확히 일치하는지 확인합니다. 더 느립니다.
+After each compression, checks that the content matches the original exactly.	압축할 때마다 내용이 원본과 정확히 일치하는지 확인합니다.
 Optimize signed files	서명된 파일 최적화
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	서명된 PDF와 Office 문서, 실행 파일, 콘텐츠 자격 증명이 있는 사진은 서명이 유효하도록 그대로 둡니다. 이 옵션을 켜면 서명이 무효가 됩니다.
 Performance	성능
