@@ -23,6 +23,23 @@ namespace chisel_win {
             ID_LABEL_BASE = 400 // a label's id is its control's id plus this, so clicking it toggles the control
         };
 
+        // the radios' order on screen isn't OutputMode's
+        struct ModeRadio {
+            int id;
+            chisel_app::OutputMode mode;
+        };
+        constexpr ModeRadio kModeRadios[] = {
+            {ID_MODE_OVERWRITE, chisel_app::OutputMode::Overwrite},
+            {ID_MODE_KEEP, chisel_app::OutputMode::KeepOriginal},
+            {ID_MODE_SIDE, chisel_app::OutputMode::SideBySide},
+            {ID_MODE_FOLDER, chisel_app::OutputMode::OutputFolder},
+        };
+
+        // an option's title has its control's id plus ID_LABEL_BASE, its description plus 50 more
+        int control_of_label(const int id) {
+            return id >= ID_LABEL_BASE + 50 + ID_MODE_OVERWRITE ? id - ID_LABEL_BASE - 50 : id - ID_LABEL_BASE;
+        }
+
         enum class Role { Heading, Text, Desc, Warn, Input };
 
         constexpr int kWidth = 640, kHeight = 600, kTabH = 44, kFooterH = 60, kLeft = 24, kRight = 616;
@@ -219,8 +236,7 @@ namespace chisel_win {
 
             void load_values() {
                 syncing = true;
-                const int mode_id = ID_MODE_OVERWRITE + static_cast<int>(working.output_mode);
-                for (int id = ID_MODE_OVERWRITE; id <= ID_MODE_FOLDER; ++id) Button_SetCheck(item(id), id == mode_id ? BST_CHECKED : BST_UNCHECKED);
+                for (const auto& [id, mode] : kModeRadios) Button_SetCheck(item(id), mode == working.output_mode ? BST_CHECKED : BST_UNCHECKED);
                 SetWindowTextW(item(ID_FOLDER), working.output_folder.wstring().c_str());
                 Button_SetCheck(item(ID_SUBFOLDERS), working.recursive_folder_import ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_HIDE), working.hide_unsupported ? BST_CHECKED : BST_UNCHECKED);
@@ -256,14 +272,14 @@ namespace chisel_win {
                 EnableWindow(item(ID_FOLDER), folder && !locked);
                 EnableWindow(item(ID_BROWSE), folder && !locked);
                 EnableWindow(item(ID_COPY_UNCHANGED), folder && !locked);
-                EnableWindow(item(ID_COPY_UNCHANGED + ID_LABEL_BASE), folder && !locked);
+                InvalidateRect(item(ID_COPY_UNCHANGED + ID_LABEL_BASE), nullptr, TRUE);
                 EnableWindow(item(ID_APPLY), !locked && !(working == applied));
             }
 
             void read_values() {
                 if (syncing) return;
-                for (int id = ID_MODE_OVERWRITE; id <= ID_MODE_FOLDER; ++id) {
-                    if (Button_GetCheck(item(id)) == BST_CHECKED) working.output_mode = static_cast<chisel_app::OutputMode>(id - ID_MODE_OVERWRITE);
+                for (const auto& [id, mode] : kModeRadios) {
+                    if (Button_GetCheck(item(id)) == BST_CHECKED) working.output_mode = mode;
                 }
                 working.recursive_folder_import = Button_GetCheck(item(ID_SUBFOLDERS)) == BST_CHECKED;
                 working.hide_unsupported = Button_GetCheck(item(ID_HIDE)) == BST_CHECKED;
@@ -382,7 +398,12 @@ namespace chisel_win {
                         HDC dc = reinterpret_cast<HDC>(wp);
                         const auto& p = palette();
                         const Role role = role_of(reinterpret_cast<HWND>(lp));
-                        SetTextColor(dc, role == Role::Desc ? p.text2 : role == Role::Warn ? p.warn : p.text);
+                        COLORREF color = role == Role::Desc ? p.text2 : role == Role::Warn ? p.warn : p.text;
+                        // a disabled static draws embossed text in any color, so a title stays enabled and only looks disabled
+                        if (const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp)); role == Role::Text && id >= ID_LABEL_BASE) {
+                            if (HWND box = item(control_of_label(id)); box && !IsWindowEnabled(box)) color = p.disabled_fg;
+                        }
+                        SetTextColor(dc, color);
                         if (reinterpret_cast<HWND>(lp) == item(ID_FOLDER)) {
                             SetBkColor(dc, p.ctrl_bg);
                             return reinterpret_cast<LRESULT>(ctrl_brush);
@@ -435,9 +456,8 @@ namespace chisel_win {
                             SetWindowTextW(item(ID_ITER_LARGE), std::to_wstring(defaults.iterations_large).c_str());
                             read_values();
                         } else if (id >= ID_LABEL_BASE && code == STN_CLICKED) {
-                            // a click on an option's title (control id + 400) or description (+ 450) works like a click on its box
-                            const int control = id >= ID_LABEL_BASE + 50 + ID_MODE_OVERWRITE ? id - ID_LABEL_BASE - 50 : id - ID_LABEL_BASE;
-                            HWND box = item(control);
+                            // a click on an option's title or description works like a click on its box
+                            HWND box = item(control_of_label(id));
                             if (box && IsWindowEnabled(box)) {
                                 const LONG style = GetWindowLongW(box, GWL_STYLE) & BS_TYPEMASK;
                                 if (style == BS_AUTORADIOBUTTON) {
@@ -539,7 +559,7 @@ namespace chisel_win {
         ShowWindow(w.hwnd, SW_SHOW);
         SetFocus(GetDlgItem(w.hwnd, IDOK));
 
-        MSG msg;
+        MSG msg{};
         while (!w.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
             if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && (GetKeyState(VK_CONTROL) & 0x8000)) {
                 const bool back = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
