@@ -41,12 +41,14 @@ std::mutex g_results_mtx;
 
 // Helper to clear the current line
 inline void clear_line_internal() {
+    if (!chisel::color::terminal()) return;
     const unsigned term_width = get_terminal_width();
     std::cerr << "\r" << std::string(term_width - 1, ' ') << "\r";
 }
 
 // Updated Progress bar printer that accepts status text
 inline void print_progress_bar_internal(const std::size_t done, const std::size_t total, const std::string& status_text) {
+    if (!chisel::color::terminal()) return;
     const unsigned term_width = get_terminal_width();
 
     // Base info length estimation (~40 chars for stats)

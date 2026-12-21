@@ -45,10 +45,9 @@ inline bool env_equals(const char* name, const char* expected) {
 #endif
 }
 
-inline bool enabled() {
+// stderr is a terminal that can redraw a line: neither a file, a pipe nor TERM=dumb
+inline bool terminal() {
     static const bool on = []() {
-        // no-color.org: any non-empty NO_COLOR disables ANSI colors
-        if (env_non_empty("NO_COLOR")) return false;
         if (env_equals("TERM", "dumb")) return false;
 #ifdef _WIN32
         return _isatty(_fileno(stderr)) != 0;
@@ -56,6 +55,12 @@ inline bool enabled() {
         return isatty(STDERR_FILENO) != 0;
 #endif
     }();
+    return on;
+}
+
+inline bool enabled() {
+    // no-color.org: any non-empty NO_COLOR disables ANSI colors
+    static const bool on = !env_non_empty("NO_COLOR") && terminal();
     return on;
 }
 
