@@ -26,11 +26,13 @@ CLI::Validator not_a_flag(const bool pattern) {
 
 CLI::Validator thread_count() {
     return {[](const std::string& value) {
+        // every thread is started, so a mistyped count could take all the memory there is
+        const unsigned long long most = std::max(64ULL, 4ULL * std::thread::hardware_concurrency());
         unsigned long long count = 0;
         const char* end = value.data() + value.size();
         const auto [last, ec] = std::from_chars(value.data(), end, count);
-        if (ec != std::errc() || last != end || count == 0 || count > std::numeric_limits<unsigned>::max()) {
-            return "must be a whole number of threads, at least 1, not '" + value + "'";
+        if (ec != std::errc() || last != end || count == 0 || count > most) {
+            return "must be a whole number of threads from 1 to " + std::to_string(most) + ", not '" + value + "'";
         }
         return std::string();
     }, "POSITIVE"};

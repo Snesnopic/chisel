@@ -119,7 +119,9 @@ entries of zip-based files. Default: 15.
 Iterations of zopfli for large data, such as big images and streams. Default: 5.
 .TP
 .BI \-\-threads " n"
-Number of threads. Default: half of the processor's cores.
+Number of threads, at most four times the processor's logical cores
+(64 on smaller machines).
+Default: half of the processor's cores.
 .TP
 .BI \-\-include " pattern"
 Process only the files whose path matches the regular expression
