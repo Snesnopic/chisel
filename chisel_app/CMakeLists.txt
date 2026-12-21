@@ -24,6 +24,12 @@ endif()
 if(CHISEL_BUILD_APP_HEADLESS)
     add_executable(chisel_app_headless tools/headless.cpp)
     target_link_libraries(chisel_app_headless PRIVATE chisel_app)
+    if(WIN32)
+        target_sources(chisel_app_headless PRIVATE tools/headless.rc)
+        if(MSVC)
+            target_link_options(chisel_app_headless PRIVATE /MANIFEST:NO)
+        endif()
+    endif()
     set_target_properties(chisel_app_headless PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin/$<CONFIG>
     )

@@ -35,6 +35,10 @@ target_compile_definitions(chisel PRIVATE
 set_target_properties(chisel PROPERTIES OUTPUT_NAME "chsl")
 
 target_link_libraries(chisel PRIVATE libchisel)
+# the manifest comes from chisel.rc
+if(WIN32 AND MSVC)
+    target_link_options(chisel PRIVATE /MANIFEST:NO)
+endif()
 
 target_include_directories(chisel PRIVATE
         $<TARGET_PROPERTY:libchisel,INTERFACE_INCLUDE_DIRECTORIES>

@@ -1,0 +1,4 @@
+#include <windows.h>
+
+// the same code page and long paths as Chisel.exe
+1 24 "headless.manifest"
