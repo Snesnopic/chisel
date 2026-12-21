@@ -345,10 +345,19 @@ namespace chisel {
     }
     bool replaceable_in_place(const std::filesystem::path& file) {
 #ifdef _WIN32
-        // the read-only attribute; folders on Windows don't stop a file in them from being replaced
-        std::error_code ec;
-        const auto perms = fs::status(file, ec).permissions();
-        return !ec && (perms & fs::perms::owner_write) != fs::perms::none;
+        // ask for the rights replacing needs, so attribute and ACLs both count; a file in use isn't refused here
+        const auto denied = [](const fs::path& target, const DWORD access, const DWORD flags) {
+            const HANDLE handle = CreateFileW(target.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                              nullptr, OPEN_EXISTING, flags, nullptr);
+            if (handle != INVALID_HANDLE_VALUE) {
+                CloseHandle(handle);
+                return false;
+            }
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        };
+        const auto folder = file.has_parent_path() ? file.parent_path() : fs::path(".");
+        return !denied(file, FILE_WRITE_DATA, FILE_ATTRIBUTE_NORMAL) &&
+               !denied(folder, FILE_ADD_FILE, FILE_FLAG_BACKUP_SEMANTICS);
 #else
         // access() also accounts for the user the run is under, groups and ACLs
         const auto folder = file.has_parent_path() ? file.parent_path() : fs::path(".");
@@ -356,7 +365,7 @@ namespace chisel {
 #endif
     }
 
-    void copy_file_metadata(const std::filesystem::path& from, const std::filesystem::path& to) {
+    void copy_file_metadata([[maybe_unused]] const std::filesystem::path& from, [[maybe_unused]] const std::filesystem::path& to) {
 #ifndef _WIN32
         struct stat st{};
         if (::stat(from.c_str(), &st) != 0) return;
@@ -409,7 +418,7 @@ namespace chisel {
 #endif
     }
 
-    std::function<void(const std::filesystem::path&)> keep_access_control_list(const std::filesystem::path& file) {
+    std::function<void(const std::filesystem::path&)> keep_access_control_list([[maybe_unused]] const std::filesystem::path& file) {
 #ifdef __APPLE__
         acl_t acl = acl_get_file(file.c_str(), ACL_TYPE_EXTENDED);
         if (acl == nullptr) return [](const std::filesystem::path&) {};

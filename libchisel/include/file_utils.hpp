@@ -201,7 +201,7 @@ namespace chisel {
                        std::uint64_t limit = std::numeric_limits<std::uint64_t>::max());
 
     /**
-     * @brief Checks whether file can be replaced in place (POSIX file+dir W_OK; Windows owner_write).
+     * @brief Checks whether file can be replaced in place: the file can be written and its folder can take new files.
      */
     bool replaceable_in_place(const std::filesystem::path& file);
 
