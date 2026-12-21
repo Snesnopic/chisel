@@ -816,7 +816,11 @@ namespace chisel {
                         } else {
                             std::error_code ec;
                             fs::remove(last_tmp, ec);
-                            if (!checksum_ok) {
+                            if (!checksum_ok && !nested && changed_since_analysis(file)) {
+                                // the check read the file as it is now, not as it was analyzed
+                                Logger::log(LogLevel::Warning, "Changed during the run, left as is: " + file.string(), "Executor");
+                                event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::ChangedDuringRun, .message="Changed during the run", .is_container=item.is_container});
+                            } else if (!checksum_ok) {
                                 event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Integrity check failed: the result doesn't match the original, which is kept", .is_container=item.is_container});
                             } else {
                                 Logger::log(LogLevel::Debug, "No size improvement, keeping original: " + file.string(), "Executor");
