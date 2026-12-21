@@ -51,24 +51,52 @@ namespace chisel_app {
             return ec;
         }
 
-        // read before anything renames the original
-        std::optional<fs::file_time_type> mtime_to_keep(const bool keep, const fs::path& original) {
-            if (!keep) return std::nullopt;
-            std::error_code ec;
-            const auto mtime = fs::last_write_time(original, ec);
-            if (ec) return std::nullopt;
-            return mtime;
+        // what the placed result takes from the original, read before anything renames it
+        struct Kept {
+            std::optional<fs::file_time_type> mtime;
+#ifdef _WIN32
+            // copy_file_metadata does nothing on Windows, and the rename fallback keeps none of them
+            static constexpr DWORD kAttributes = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM |
+                                                 FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+            DWORD attributes = INVALID_FILE_ATTRIBUTES;
+#endif
+        };
+
+        Kept read_kept(const bool keep_mtime, const fs::path& original) {
+            Kept kept;
+            if (keep_mtime) {
+                std::error_code ec;
+                const auto mtime = fs::last_write_time(original, ec);
+                if (!ec) kept.mtime = mtime;
+            }
+#ifdef _WIN32
+            kept.attributes = GetFileAttributesW(original.c_str());
+#endif
+            return kept;
         }
 
         // a placed result that can't take the time is still placed: a warning, as chisel gives in place
-        void keep_mtime_on(const PlaceResult& r, const std::optional<fs::file_time_type>& mtime) {
-            if (!mtime || !r.error.empty() || r.result.empty()) return;
-            std::error_code ec;
-            fs::last_write_time(r.result, *mtime, ec);
-            if (ec) {
-                chisel::Logger::log(chisel::LogLevel::Warning, "Can't keep the modification time of " + to_utf8(r.result) +
-                                    " (" + ec.message() + ")", "chisel_app");
+        void apply_kept(const PlaceResult& r, const Kept& kept) {
+            if (!r.error.empty() || r.result.empty()) return;
+            if (kept.mtime) {
+                std::error_code ec;
+                fs::last_write_time(r.result, *kept.mtime, ec);
+                if (ec) {
+                    chisel::Logger::log(chisel::LogLevel::Warning, "Can't keep the modification time of " + to_utf8(r.result) +
+                                        " (" + ec.message() + ")", "chisel_app");
+                }
             }
+#ifdef _WIN32
+            // last, since a read-only result takes no time
+            if (kept.attributes == INVALID_FILE_ATTRIBUTES) return;
+            const DWORD now = GetFileAttributesW(r.result.c_str());
+            if (now == INVALID_FILE_ATTRIBUTES) return;
+            const DWORD wanted = (now & ~Kept::kAttributes) | (kept.attributes & Kept::kAttributes);
+            if (wanted != now && !SetFileAttributesW(r.result.c_str(), wanted)) {
+                chisel::Logger::log(chisel::LogLevel::Warning, "Can't give " + to_utf8(r.result) + " the original's attributes (" +
+                                    last_error().message() + ")", "chisel_app");
+            }
+#endif
         }
     } // namespace
 
@@ -213,17 +241,17 @@ namespace chisel_app {
     }
 
     PlaceResult place_result(const OutputMode mode, const fs::path& produced, const fs::path& original, const bool keep_mtime) {
-        const auto mtime = mtime_to_keep(keep_mtime, original);
+        const auto kept = read_kept(keep_mtime, original);
         auto r = place_next_to(mode, produced, original);
-        keep_mtime_on(r, mtime);
+        apply_kept(r, kept);
         return r;
     }
 
     PlaceResult place_in_folder(const fs::path& produced, const fs::path& original, const fs::path& target,
                                 const bool keep_mtime) {
-        const auto mtime = mtime_to_keep(keep_mtime, original);
+        const auto kept = read_kept(keep_mtime, original);
         auto r = move_into_folder(produced, original, target);
-        keep_mtime_on(r, mtime);
+        apply_kept(r, kept);
         return r;
     }
 
