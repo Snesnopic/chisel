@@ -1,6 +1,7 @@
 #include "chisel_app/stats.hpp"
 
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -154,6 +155,62 @@ namespace chisel_app {
         result.reserve(groups.size());
         for (auto& [key, group] : groups) result.push_back({key, std::move(group.first)});
         return result;
+    }
+
+    std::string stats_csv(const std::vector<StatRecord>& records, const std::string_view separator, const std::string_view decimal) {
+        const std::string_view sep = separator.empty() ? std::string_view(",") : separator;
+        std::string out = "\xEF\xBB\xBF";
+        const auto field = [&](const std::string_view text, const bool first = false) {
+            if (!first) out += sep;
+            if (text.find(sep) == std::string_view::npos && text.find_first_of("\"\r\n") == std::string_view::npos) {
+                out += text;
+                return;
+            }
+            out += '"';
+            for (const char c : text) {
+                if (c == '"') out += '"';
+                out += c;
+            }
+            out += '"';
+        };
+        const auto digits = [](const std::uint64_t value) {
+            char text[24];
+            const auto [end, ec] = std::to_chars(text, text + sizeof text, value);
+            return std::string(text, end);
+        };
+        const auto number = [&](const std::uint64_t value) { field(digits(value)); };
+        const std::string_view point = decimal.empty() ? std::string_view(".") : decimal;
+        field("date", true);
+        for (const std::string_view name : {"extension", "original_size", "compressed_size", "saved", "saved_percent", "duration_ms",
+                                            "run_id", "file_name"}) {
+            field(name);
+        }
+        out += "\r\n";
+        for (const auto& r : records) {
+            const auto tm = local_time(r.timestamp);
+            char date[32];
+            std::strftime(date, sizeof date, "%Y-%m-%d %H:%M:%S", &tm);
+            field(date, true);
+            field(r.extension);
+            number(r.original_size);
+            number(r.compressed_size);
+            number(r.saved());
+            // in hundredths, written by hand, so that no C locale picks the decimal point
+            const auto hundredths = r.original_size
+                                        ? static_cast<std::uint64_t>(std::llround(10000.0 * static_cast<double>(r.saved()) /
+                                                                                  static_cast<double>(r.original_size)))
+                                        : 0;
+            std::string percent = digits(hundredths / 100);
+            percent += point;
+            percent += static_cast<char>('0' + hundredths % 100 / 10);
+            percent += static_cast<char>('0' + hundredths % 10);
+            field(percent);
+            number(r.duration_ms);
+            field(r.run_id);
+            field(r.file_name);
+            out += "\r\n";
+        }
+        return out;
     }
 
 } // namespace chisel_app

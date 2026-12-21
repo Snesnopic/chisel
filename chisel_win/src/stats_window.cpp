@@ -48,14 +48,27 @@ namespace chisel_win {
             return static_cast<std::uint64_t>(nice * base);
         }
 
-        std::string csv(const std::string& field) {
-            if (field.find_first_of(",\"\r\n") == std::string::npos) return field;
-            std::string out = "\"";
-            for (const char c : field) {
-                if (c == '"') out += '"';
-                out += c;
-            }
-            return out + "\"";
+        // the chart's title and its day/month switch, side by side
+        struct ChartHeader {
+            int title = 0;   // the wider of the two titles
+            int segment = 0; // the whole switch
+        };
+
+        ChartHeader chart_header(HDC dc, const UINT dpi) {
+            const auto& f = fonts(dpi);
+            ChartHeader h;
+            h.title = std::max(measure_text(dc, tr(L"Space saved per day"), f.heading).cx,
+                               measure_text(dc, tr(L"Space saved per month"), f.heading).cx);
+            const int label = std::max(measure_text(dc, tr(L"By day"), f.ui_semibold).cx, measure_text(dc, tr(L"By month"), f.ui_semibold).cx);
+            h.segment = 2 * std::max(scale(93, dpi), label + scale(24, dpi)) + scale(4, dpi);
+            return h;
+        }
+
+        // Excel splits a csv opened by double click with this, not with a comma
+        std::wstring list_separator() {
+            wchar_t text[8] = {};
+            if (GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SLIST, text, 8) > 1) return text;
+            return L",";
         }
     } // namespace
 
@@ -175,7 +188,10 @@ namespace chisel_win {
         fill_rect(dc, rc, p.window);
         const SIZE ts = measure_text(dc, tr(L"Statistics"), f.title);
         draw_text(dc, tr(L"Statistics"), {s(20), 0, s(20) + ts.cx + 1, s(56)}, p.text, f.title, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        draw_text(dc, since_, {s(20) + ts.cx + s(12), 0, rc.right - s(280), s(56)}, p.text2, f.ui,
+        RECT buttons{};
+        GetWindowRect(export_button_, &buttons);
+        MapWindowPoints(nullptr, hwnd_, reinterpret_cast<POINT*>(&buttons), 2);
+        draw_text(dc, since_, {s(20) + ts.cx + s(12), 0, buttons.left - s(12), s(56)}, p.text2, f.ui,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
         // four cards
@@ -217,11 +233,13 @@ namespace chisel_win {
             total += b.saved;
             peak = std::max(peak, b.saved);
         }
+        const RECT seg{chart.right - s(16) - chart_header(dc, dpi_).segment, chart.top + s(18), chart.right - s(16), chart.top + s(50)};
         draw_text(dc, by_month_ ? tr(L"Space saved per month") : tr(L"Space saved per day"),
-                  {chart.left + s(16), chart.top + s(16), chart.right - s(200), chart.top + s(36)}, p.text, f.heading, DT_LEFT | DT_SINGLELINE);
+                  {chart.left + s(16), chart.top + s(16), seg.left - s(12), chart.top + s(36)}, p.text, f.heading,
+                  DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         draw_text(dc, trf(by_month_ ? L"Last 12 months: {0}" : L"Last 30 days: {0}", {format_bytes(total)}),
-                  {chart.left + s(16), chart.top + s(36), chart.right - s(200), chart.top + s(54)}, p.text2, f.ui_small, DT_LEFT | DT_SINGLELINE);
-        const RECT seg{chart.right - s(16) - s(190), chart.top + s(18), chart.right - s(16), chart.top + s(50)};
+                  {chart.left + s(16), chart.top + s(36), seg.left - s(12), chart.top + s(54)}, p.text2, f.ui_small,
+                  DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS);
         fill_round_rect(dc, seg, s(6), p.ctrl_bg, p.ctrl_border);
         seg_day_ = {seg.left + s(2), seg.top + s(2), (seg.left + seg.right) / 2, seg.bottom - s(2)};
         seg_month_ = {(seg.left + seg.right) / 2, seg.top + s(2), seg.right - s(2), seg.bottom - s(2)};
@@ -298,15 +316,9 @@ namespace chisel_win {
             MessageBoxW(hwnd_, tr(L"Can't write that file."), tr(L"Chisel statistics"), MB_OK | MB_ICONWARNING);
             return;
         }
-        out << "\xEF\xBB\xBF" << "date,extension,original_size,compressed_size,saved,saved_percent,duration_ms,run_id,file_name\r\n";
-        for (const auto& r : records_) {
-            const std::tm tm = local_tm(static_cast<std::time_t>(r.timestamp));
-            char date[32];
-            std::strftime(date, sizeof date, "%Y-%m-%d %H:%M:%S", &tm);
-            char pct[32];
-            snprintf(pct, sizeof pct, "%.2f", r.original_size ? 100.0 * static_cast<double>(r.saved()) / static_cast<double>(r.original_size) : 0.0);
-            out << date << ',' << csv(r.extension) << ',' << r.original_size << ',' << r.compressed_size << ',' << r.saved() << ','
-                << pct << ',' << r.duration_ms << ',' << csv(r.run_id) << ',' << csv(r.file_name) << "\r\n";
+        const std::string data = chisel_app::stats_csv(records_, narrow(list_separator()), narrow(std::wstring(1, decimal_separator())));
+        if (!out.write(data.data(), static_cast<std::streamsize>(data.size())).flush()) {
+            MessageBoxW(hwnd_, tr(L"Can't write that file."), tr(L"Chisel statistics"), MB_OK | MB_ICONWARNING);
         }
     }
 
@@ -347,7 +359,20 @@ namespace chisel_win {
                 return 0;
             case WM_GETMINMAXINFO: {
                 auto* mm = reinterpret_cast<MINMAXINFO*>(lp);
-                mm->ptMinTrackSize = {s(760), s(520)};
+                // the chart's title clears its switch and the heading's subtitle the buttons, in any language
+                HDC dc = GetDC(hwnd_);
+                const auto header = chart_header(dc, dpi_);
+                int client = header.title + header.segment + s(44) + s(352);
+                if (export_button_ && reset_button_) {
+                    const int buttons = std::max(s(130), button_width(export_button_, ButtonStyle::Normal, true, dpi_)) +
+                                        std::max(s(100), button_width(reset_button_, ButtonStyle::Normal, true, dpi_));
+                    const int heading = measure_text(dc, tr(L"Statistics"), fonts(dpi_).title).cx;
+                    client = std::max(client, s(20) + heading + s(12) + s(80) + s(12) + buttons + s(12) + s(20));
+                }
+                ReleaseDC(hwnd_, dc);
+                RECT frame{0, 0, client, 0};
+                AdjustWindowRectExForDpi(&frame, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, FALSE, 0, dpi_);
+                mm->ptMinTrackSize = {std::max<LONG>(s(760), frame.right - frame.left), s(520)};
                 return 0;
             }
             case WM_ERASEBKGND:

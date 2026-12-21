@@ -152,6 +152,42 @@ namespace {
         for (const auto& d : by_period(loaded, Period::Day)) {
             std::cout << "       " << d.key << ": " << d.summary.files << " files, " << d.summary.saved_bytes << " bytes\n";
         }
+        std::cout << "csv\n";
+        const std::vector<StatRecord> csv_records = {
+            {1763700000, "png", 1000, 600, 1500, "run-a", "a.png"},
+            {1763700100, "pdf", 3000, 1000, 2500, "run-a", "semi;colon, \"q\".pdf"},
+            {1763800000, "zip", 0, 0, 7, "run-b", "empty.zip"},
+        };
+        // lines without their crlf, the date (19 bytes, local time) cut off the records
+        const auto csv_lines = [](const std::string& text) {
+            std::vector<std::string> lines;
+            std::size_t at = 0;
+            for (std::size_t end; (end = text.find("\r\n", at)) != std::string::npos; at = end + 2) {
+                lines.push_back(text.substr(at, end - at));
+            }
+            if (at != text.size()) lines.push_back("UNTERMINATED " + text.substr(at));
+            for (std::size_t i = 1; i < lines.size(); ++i) lines[i] = lines[i].size() >= 19 ? lines[i].substr(19) : "SHORT " + lines[i];
+            return lines;
+        };
+        const auto regional = csv_lines(stats_csv(csv_records, ";", ","));
+        for (const auto& line : regional) std::cout << "       " << line << '\n';
+        check(regional.size() == 4 &&
+              regional[0] == "\xEF\xBB\xBF" "date;extension;original_size;compressed_size;saved;saved_percent;duration_ms;run_id;file_name",
+              "csv: byte order mark, header with the list separator");
+        check(regional.size() == 4 && regional[1] == ";png;1000;600;400;40,00;1500;run-a;a.png" &&
+              regional[2] == ";pdf;3000;1000;2000;66,67;2500;run-a;\"semi;colon, \"\"q\"\".pdf\"" &&
+              regional[3] == ";zip;0;0;0;0,00;7;run-b;empty.zip", "csv: ';' and ',' (Italian): decimal comma, quoted name");
+        const auto plain = csv_lines(stats_csv(csv_records, ",", "."));
+        check(plain.size() == 4 && plain[1] == ",png,1000,600,400,40.00,1500,run-a,a.png" &&
+              plain[2] == ",pdf,3000,1000,2000,66.67,2500,run-a,\"semi;colon, \"\"q\"\".pdf\"", "csv: ',' and '.' (English)");
+        const auto clash = csv_lines(stats_csv(csv_records, ",", ","));
+        check(clash.size() == 4 && clash[1] == ",png,1000,600,400,\"40,00\",1500,run-a,a.png",
+              "csv: a decimal symbol equal to the separator is quoted");
+        const std::string first = stats_csv({csv_records[0]}, ";", ",");
+        const auto date_at = first.find("\r\n") + 2;
+        check(first.substr(date_at, 10) == by_period({csv_records[0]}, Period::Day).front().key && first[date_at + 10] == ' ' &&
+              first[date_at + 13] == ':' && first[date_at + 16] == ':', "csv: local date and time");
+
         std::cout << (failures ? "SELFTEST FAILED: " + std::to_string(failures) + "\n" : "SELFTEST PASSED\n");
         return failures ? 1 : 0;
     }

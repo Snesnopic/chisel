@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace chisel_app {
@@ -65,6 +66,10 @@ namespace chisel_app {
 
     // oldest period first
     std::vector<PeriodStats> by_period(const std::vector<StatRecord>& records, Period period);
+
+    // utf-8 with a byte order mark, crlf lines, local times; separator and decimal symbol are the user's regional ones,
+    // which a spreadsheet opening the file by double click splits it with
+    std::string stats_csv(const std::vector<StatRecord>& records, std::string_view separator, std::string_view decimal);
 
     enum class Phase { Idle, Analyzing, Recompressing };
 
