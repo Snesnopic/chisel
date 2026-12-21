@@ -200,6 +200,10 @@ set(LIBDEFLATE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(libdeflate_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third_party/libdeflate")
 set(libdeflate_BINARY_DIR "${CMAKE_BINARY_DIR}/third_party/libdeflate-build")
 add_subdirectory(${libdeflate_SOURCE_DIR} ${libdeflate_BINARY_DIR} EXCLUDE_FROM_ALL)
+if(MSVC)
+    # MSVC 19.52 miscompiles this Adler-32 variant for inputs under 32 bytes, the AVX2 one takes over
+    target_compile_definitions(libdeflate_static PRIVATE LIBDEFLATE_ASSEMBLER_DOES_NOT_SUPPORT_AVX_VNNI)
+endif()
 
 # qadmimes
 add_subdirectory(third_party/qadmimes EXCLUDE_FROM_ALL)
