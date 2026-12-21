@@ -58,6 +58,8 @@ namespace chisel_win {
     // owner-drawn buttons in the design's three styles
     enum class ButtonStyle { Normal, Accent, Link };
     void draw_button(const DRAWITEMSTRUCT& di, ButtonStyle style, wchar_t icon, UINT dpi);
+    // an accent button's background, also for the toolbar's
+    COLORREF accent_fill(bool hot, bool pressed);
     // the width a button's text and icon need, padding included
     int button_width(HWND button, ButtonStyle style, bool icon, UINT dpi);
 

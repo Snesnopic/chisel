@@ -677,9 +677,7 @@ namespace chisel_win {
             const bool pressed = i == pressed_tool_ && t.enabled;
             COLORREF fg = t.enabled ? p.text : p.disabled_fg;
             if (t.kind == ToolItem::Accent) {
-                COLORREF bg = t.enabled ? p.accent : p.disabled_bg;
-                if (pressed) bg = RGB(GetRValue(bg) * 85 / 100, GetGValue(bg) * 85 / 100, GetBValue(bg) * 85 / 100);
-                fill_round_rect(dc, t.rc, s(4), bg);
+                fill_round_rect(dc, t.rc, s(4), t.enabled ? accent_fill(hot, pressed) : p.disabled_bg);
                 fg = t.enabled ? p.on_accent : p.disabled_fg;
                 fill_rect(dc, {t.drop.left, t.rc.top + s(8), t.drop.left + 1, t.rc.bottom - s(8)}, fg);
                 draw_glyph(dc, glyph::chevron_down, t.drop, fg, f.icons_small);

@@ -277,6 +277,56 @@ namespace chisel_win {
         DeleteObject(pen);
     }
 
+    namespace {
+        COLORREF mix(const COLORREF a, const COLORREF b, const int percent) {
+            const auto channel = [percent](const int x, const int y) { return x + (y - x) * percent / 100; };
+            return RGB(channel(GetRValue(a), GetRValue(b)), channel(GetGValue(a), GetGValue(b)), channel(GetBValue(a), GetBValue(b)));
+        }
+
+        // owner-drawn buttons get no hot state from windows: it's kept in the subclass's reference data
+        LRESULT CALLBACK hover_proc(HWND hwnd, const UINT msg, const WPARAM wp, const LPARAM lp, const UINT_PTR id, const DWORD_PTR hot) {
+            const auto set_hot = [&](const bool on) {
+                if (on == (hot != 0)) return;
+                SetWindowSubclass(hwnd, hover_proc, id, on ? 1 : 0);
+                InvalidateRect(hwnd, nullptr, FALSE);
+            };
+            switch (msg) {
+                case WM_MOUSEMOVE:
+                    if (!hot) {
+                        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, 0};
+                        if (TrackMouseEvent(&track)) set_hot(true);
+                    }
+                    break;
+                case WM_MOUSELEAVE:
+                    set_hot(false);
+                    break;
+                // a button hidden or disabled under the mouse
+                case WM_SHOWWINDOW:
+                case WM_ENABLE:
+                    if (!wp) set_hot(false);
+                    break;
+                case WM_NCDESTROY:
+                    RemoveWindowSubclass(hwnd, hover_proc, id);
+                    break;
+                default:
+                    break;
+            }
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        }
+
+        // a button is always drawn before the mouse can reach it, so its first drawing starts the tracking
+        bool track_hover(HWND button) {
+            DWORD_PTR hot = 0;
+            if (!GetWindowSubclass(button, hover_proc, 1, &hot)) SetWindowSubclass(button, hover_proc, 1, 0);
+            return hot != 0;
+        }
+    } // namespace
+
+    COLORREF accent_fill(const bool hot, const bool pressed) {
+        const auto& p = palette();
+        return pressed ? mix(p.accent, RGB(0, 0, 0), 25) : hot ? mix(p.accent, p.window, 12) : p.accent;
+    }
+
     void draw_button(const DRAWITEMSTRUCT& di, const ButtonStyle style, const wchar_t icon, const UINT dpi) {
         const auto& p = palette();
         const auto& f = fonts(dpi);
@@ -285,6 +335,7 @@ namespace chisel_win {
         const bool disabled = (di.itemState & ODS_DISABLED) != 0;
         const bool pressed = (di.itemState & ODS_SELECTED) != 0;
         const bool focused = (di.itemState & ODS_FOCUS) != 0 && (di.itemState & ODS_NOFOCUSRECT) == 0;
+        const bool hot = style != ButtonStyle::Link && track_hover(di.hwndItem);
         HWND parent = GetParent(di.hwndItem);
         // the area around the rounded corners takes the parent's background
         SendMessageW(parent, WM_CTLCOLORBTN, reinterpret_cast<WPARAM>(dc), reinterpret_cast<LPARAM>(di.hwndItem));
@@ -309,10 +360,10 @@ namespace chisel_win {
                 bg = style == ButtonStyle::Accent ? p.disabled_bg : p.ctrl_bg;
                 border = style == ButtonStyle::Accent ? p.disabled_bg : p.ctrl_border;
                 fg = p.disabled_fg;
-            } else if (pressed) {
-                bg = style == ButtonStyle::Accent ? RGB(GetRValue(p.accent) * 85 / 100, GetGValue(p.accent) * 85 / 100,
-                                                        GetBValue(p.accent) * 85 / 100)
-                                                  : p.hover;
+            } else if (style == ButtonStyle::Accent) {
+                bg = border = accent_fill(hot, pressed);
+            } else if (hot || pressed) {
+                bg = mix(p.ctrl_bg, p.text, pressed ? 14 : 8);
             }
             fill_round_rect(dc, rc, scale(4, dpi), bg, border);
             HFONT font = style == ButtonStyle::Accent ? f.ui_semibold : f.ui;
