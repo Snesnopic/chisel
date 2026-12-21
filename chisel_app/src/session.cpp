@@ -375,6 +375,18 @@ namespace chisel_app {
             for (const auto id : node.children) mark_remaining_stopped(nodes.at(id));
         }
 
+        // an exception out of the executor publishes nothing for the files it hadn't finished
+        void mark_remaining_failed(Node& node, const std::string& message) {
+            if (node.row.status == Status::Pending || node.row.status == Status::Processing) {
+                node.row.status = Status::Error;
+                node.row.error = message;
+                const auto msg = "ERROR [" + node.row.name + "]: " + message;
+                node.logs.push_back(msg);
+                global(msg);
+            }
+            for (const auto id : node.children) mark_remaining_failed(nodes.at(id), message);
+        }
+
         // --- event handlers (ChiselSwift's ChiselViewModel.startProcessing), called on chisel's threads
 
         void on_analyze_start(const fs::path& path) {
@@ -752,15 +764,31 @@ namespace chisel_app {
                         executor = &current;
                         if (stop_requested.load()) current.request_stop();
                     }
+                    std::string failure;
                     try {
                         current.process(group.inputs, group.layout_roots);
                     } catch (const std::exception& e) {
-                        push_log(static_cast<int>(chisel::LogLevel::Error), "Executor", e.what());
+                        failure = e.what();
                     } catch (...) {
-                        push_log(static_cast<int>(chisel::LogLevel::Error), "Executor", "Unknown non-standard exception");
+                        failure = "Unknown non-standard exception";
                     }
-                    std::lock_guard lock(exec_mtx);
-                    executor = nullptr;
+                    {
+                        std::lock_guard lock(exec_mtx);
+                        executor = nullptr;
+                    }
+                    if (!failure.empty()) {
+                        push_log(static_cast<int>(chisel::LogLevel::Error), "Executor", failure);
+                        {
+                            std::lock_guard lock(mtx);
+                            for (const auto& path : group.inputs) {
+                                if (const auto it = run_index.find(path.native()); it != run_index.end()) {
+                                    mark_remaining_failed(nodes.at(it->second), failure);
+                                }
+                            }
+                            ++version;
+                        }
+                        changed();
+                    }
                 }
                 if (group.temp_output) {
                     if (!group.target_folder.empty() && plan.options.copy_unchanged) place_unchanged(group);
