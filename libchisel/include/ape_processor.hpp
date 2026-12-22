@@ -18,7 +18,7 @@
 namespace chisel {
 
     /**
-     * @brief Recompresses Monkey's Audio files with MACLib at insane level and extracts cover art.
+     * @brief Recompresses Monkey's Audio files with MACLib at its two highest levels and extracts cover art.
      * @see https://github.com/Snesnopic/chisel/wiki/ApeProcessor
      */
     class ApeProcessor final : public IProcessor {
@@ -54,10 +54,10 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Decodes and re-encodes APE audio at APE_COMPRESSION_LEVEL_INSANE, preserving APEv2 and ID3v2 tags.
+         * @brief Re-encodes APE audio at the insane and extra high levels, keeping the smaller file.
          * @param input Path to the source APE file.
          * @param output Path to write the recompressed APE file.
-         * @param options Processing options (preserve_metadata controls APEv2 and ID3v2 tag copying).
+         * @param options Processing options (preserve_metadata keeps the tags and the original file's header and trailer).
          * @throws std::runtime_error if MACLib decoding or encoding fails.
          */
         void recompress(const std::filesystem::path& input,
