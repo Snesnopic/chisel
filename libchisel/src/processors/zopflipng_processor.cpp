@@ -304,6 +304,10 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
             return;
         }
 
+        // lodepng refuses a whole image for an ancillary chunk it can't parse, though zopflipng uses none of them
+        const auto image = png::image_only(origpng);
+        if (!image) throw std::runtime_error("ZopflipngProcessor: malformed PNG");
+
         // configure options
         ZopfliPNGOptions opts;
         opts.lossy_transparent = false;
@@ -331,7 +335,7 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
 
         // optimize
         std::vector<unsigned char> resultpng;
-        int error = ZopfliPNGOptimize(origpng, opts, false, &resultpng);
+        int error = ZopfliPNGOptimize(*image, opts, false, &resultpng);
         // zopfli stopped early: the result is incomplete
         if (pool && pool->stop_requested()) throw Interrupted{};
         // bKGD and sBIT follow the color type zopflipng chose, which must also suit the ICC profile
@@ -343,7 +347,7 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
                             input.filename().string(), get_name());
                 opts.keep_colortype = true;
                 resultpng.clear();
-                error = ZopfliPNGOptimize(origpng, opts, false, &resultpng);
+                error = ZopfliPNGOptimize(*image, opts, false, &resultpng);
                 if (pool && pool->stop_requested()) throw Interrupted{};
                 chunks = carried;
             }
@@ -352,7 +356,7 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
             // lodepng refuses some images libpng reads
             std::vector<unsigned char> pixels;
             unsigned width = 0, height = 0;
-            if (const unsigned decode_error = lodepng::decode(pixels, width, height, origpng)) {
+            if (const unsigned decode_error = lodepng::decode(pixels, width, height, *image)) {
                 Logger::log(LogLevel::Warning, std::string("PNG lodepng can't read (") +
                             lodepng_error_text(decode_error) + "), left as is: " + input.filename().string(), get_name());
                 fs::copy_file(input, output, fs::copy_options::overwrite_existing);

@@ -44,12 +44,14 @@ std::optional<std::vector<ChunkRef>> chunk_list(const std::span<const unsigned c
 
 enum class Carry { Keep, Drop, Retyped, ColorBound, Block };
 
+bool is_image_chunk(const std::string_view type) {
+    return type == "IHDR" || type == "PLTE" || type == "tRNS" || type == "IDAT" || type == "IEND";
+}
+
 Carry classify(const std::string_view type, const bool preserve_metadata, const bool keep_animation) {
     using namespace std::string_view_literals;
     // encoders write these anew
-    for (const auto rewritten : {"IHDR"sv, "PLTE"sv, "IDAT"sv, "IEND"sv, "tRNS"sv}) {
-        if (type == rewritten) return Carry::Drop;
-    }
+    if (is_image_chunk(type)) return Carry::Drop;
     if (type == "acTL" || type == "fcTL" || type == "fdAT") return keep_animation ? Carry::Keep : Carry::Drop;
     // how the image looks or is used, kept without metadata too
     for (const auto kept : {"iCCP"sv, "sRGB"sv, "gAMA"sv, "cHRM"sv, "cICP"sv, "mDCV"sv, "cLLI"sv, "sTER"sv,
@@ -105,6 +107,19 @@ std::optional<std::size_t> image_end(const std::span<const unsigned char> data) 
     const auto chunks = chunk_list(data);
     if (!chunks) return std::nullopt;
     return chunks->back().offset + chunks->back().size;
+}
+
+std::optional<std::vector<unsigned char>> image_only(const std::span<const unsigned char> png) {
+    const auto chunks = chunk_list(png);
+    if (!chunks) return std::nullopt;
+    std::vector<unsigned char> image(kSignature.begin(), kSignature.end());
+    image.reserve(png.size());
+    for (const auto& chunk : *chunks) {
+        if (!is_image_chunk(chunk.type)) continue;
+        const auto bytes = png.subspan(chunk.offset, chunk.size);
+        image.insert(image.end(), bytes.begin(), bytes.end());
+    }
+    return image;
 }
 
 std::optional<std::vector<unsigned char>> trailing_data(const std::filesystem::path& file) {

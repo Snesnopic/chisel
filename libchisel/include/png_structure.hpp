@@ -33,6 +33,12 @@ std::optional<std::size_t> image_end(std::span<const unsigned char> data);
 std::optional<std::vector<unsigned char>> trailing_data(const std::filesystem::path& file);
 
 /**
+ * @brief The PNG with nothing but the chunks that make up its still image: IHDR, PLTE, tRNS, IDAT and IEND.
+ * @return The reduced file, or std::nullopt for a malformed stream.
+ */
+std::optional<std::vector<unsigned char>> image_only(std::span<const unsigned char> png);
+
+/**
  * @brief Raw ancillary PNG chunks grouped by insertion slot (pre-PLTE, pre-IDAT, post-IDAT).
  */
 struct CarriedChunks {
