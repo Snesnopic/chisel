@@ -17,6 +17,7 @@
 #include <fstream>
 #include <limits>
 #include <new>
+#include <optional>
 #include <vector>
 #include <string>
 #include <stdexcept>
@@ -216,35 +217,47 @@ namespace {
         deflateTune(&stream, 16, 258, 258, 200);
 
         try {
-            std::vector<unsigned char> scratch(std::max<std::size_t>(
-                65536, static_cast<std::size_t>(deflateBound(&stream, static_cast<uLong>(stride))) + 64));
-            std::array<std::vector<unsigned char>, 5> attempts;
-            for (auto& buf : attempts) buf.resize(stride);
+            struct Attempt {
+                std::vector<unsigned char> row;
+                std::vector<unsigned char> scratch;
+                std::optional<uLong> size;
+            };
+            std::array<Attempt, 5> attempts;
+            const std::size_t bound = static_cast<std::size_t>(deflateBound(&stream, static_cast<uLong>(stride))) + 64;
+            for (Attempt& attempt : attempts) {
+                attempt.row.resize(stride);
+                attempt.scratch.resize(std::max<std::size_t>(65536, bound));
+            }
 
-            ThreadPool* pool = ThreadPool::current();
             for (std::size_t y = 0; y < h; ++y) {
                 // zopfli stops on its own and chisel then discards the result
-                if (pool != nullptr && pool->stop_requested()) return 0;
+                if (stop_requested()) return 0;
                 const unsigned char* row = rows + y * stride + 1;
                 const unsigned char* prev = y > 0 ? rows + (y - 1) * stride + 1 : nullptr;
 
-                unsigned char best_type = 0;
-                uLong best_size = std::numeric_limits<uLong>::max();
-                for (unsigned char type = 0; type < 5; ++type) {
-                    filter_scanline(type, row, prev, attempts[type].data(), linebytes, bytewidth);
+                // each filter on its own copy of the stream, which none of them changes
+                run_parallel(attempts.size(), [&](const std::size_t type) {
+                    Attempt& attempt = attempts[type];
+                    attempt.size.reset();
+                    filter_scanline(static_cast<unsigned char>(type), row, prev, attempt.row.data(), linebytes, bytewidth);
                     z_stream test_strm{};
-                    if (deflateCopy(&test_strm, &stream) != Z_OK) return 0;
+                    if (deflateCopy(&test_strm, &stream) != Z_OK) return;
                     DeflateGuard test_guard{&test_strm};
-                    if (!drain_deflate(test_strm, attempts[type].data(), stride, Z_FINISH, scratch)) return 0;
-                    if (test_strm.total_out < best_size) {
-                        best_size = test_strm.total_out;
-                        best_type = type;
+                    if (drain_deflate(test_strm, attempt.row.data(), stride, Z_FINISH, attempt.scratch)) {
+                        attempt.size = test_strm.total_out;
                     }
+                });
+                std::size_t best = 0;
+                for (std::size_t type = 0; type < attempts.size(); ++type) {
+                    if (!attempts[type].size) return 0;
+                    if (*attempts[type].size < *attempts[best].size) best = type;
                 }
-                filters[y] = best_type;
-                if (!drain_deflate(stream, attempts[best_type].data(), stride, Z_NO_FLUSH, scratch)) return 0;
+                filters[y] = static_cast<unsigned char>(best);
+                if (!drain_deflate(stream, attempts[best].row.data(), stride, Z_NO_FLUSH, attempts[best].scratch)) return 0;
             }
         } catch (const std::bad_alloc&) {
+            return 0;
+        } catch (const Interrupted&) {
             return 0;
         }
         return 1;

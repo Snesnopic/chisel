@@ -346,8 +346,9 @@ namespace chisel {
 
         png_set_write_fn(wr.png, &encoded, append_to_vector, flush_nothing);
 
-        // set max compression
-        png_set_compression_level(wr.png, 9);
+        // zopflipng comes next and takes only the pixels, the color type and the filters from here, except
+        // for an animation's later frames, which it copies as they are
+        png_set_compression_level(wr.png, decoded.is_animated ? 9 : 1);
         png_set_compression_mem_level(wr.png, 9);
         png_set_compression_strategy(wr.png, Z_DEFAULT_STRATEGY);
         png_set_filter(wr.png, PNG_FILTER_TYPE_BASE, PNG_ALL_FILTERS);
