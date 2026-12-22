@@ -41,6 +41,8 @@ CLI::Validator thread_count() {
 } // namespace
 
 void setup_cli_parser(CLI::App& app, Settings& settings) {
+    // //server/share is a path, not a windows-style option
+    app.allow_windows_style_options(false);
     // setup standard help and version flags
     app.set_help_flag("-h,--help", "Show this help message and exit.");
     app.set_version_flag("--version", CHISEL_VERSION);
