@@ -199,6 +199,8 @@ void end_worker(WebPWorker* worker) {
 
 bool init_lossless_config(WebPConfig& config) {
     if (!WebPConfigInit(&config) || !WebPConfigLosslessPreset(&config, 9)) return false;
+    // libwebp otherwise blanks the colors of fully transparent pixels
+    config.exact = 1;
     // same bytes either way: a second worker only makes sense with a thread to run it
     const ThreadPool* pool = ThreadPool::current();
     config.thread_level = pool != nullptr && pool->size() > 1 ? 1 : 0;
