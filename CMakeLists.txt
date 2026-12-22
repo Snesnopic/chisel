@@ -491,6 +491,13 @@ set(WEBP_BUILD_LIBWEBPMUX ON CACHE BOOL "" FORCE)
 set(libwebp_SOURCE_DIR "${CMAKE_SOURCE_DIR}/third_party/libwebp")
 set(libwebp_BINARY_DIR "${CMAKE_BINARY_DIR}/third_party/libwebp-build")
 add_subdirectory(${libwebp_SOURCE_DIR} ${libwebp_BINARY_DIR} EXCLUDE_FROM_ALL)
+# lossless progress reports go to webp_processor.cpp, which stops libwebp's second worker too
+set_source_files_properties(
+        "${libwebp_SOURCE_DIR}/src/enc/backward_references_enc.c"
+        "${libwebp_SOURCE_DIR}/src/enc/predictor_enc.c"
+        "${libwebp_SOURCE_DIR}/src/enc/vp8l_enc.c"
+        TARGET_DIRECTORY webpencode
+        PROPERTIES COMPILE_DEFINITIONS WebPReportProgress=chisel_webp_report_progress)
 add_library(thirdparty_webp ALIAS webp)
 add_library(thirdparty_webpdemux ALIAS webpdemux)
 add_library(thirdparty_webpmux ALIAS libwebpmux)
@@ -759,6 +766,7 @@ add_subdirectory(libchisel)
 chisel_warnings(libchisel)
 
 target_include_directories(libchisel SYSTEM PRIVATE
+        "${CMAKE_SOURCE_DIR}/third_party/libwebp"
         "${CMAKE_SOURCE_DIR}/third_party/mseedout/include"
         "${CMAKE_SOURCE_DIR}/third_party/mseedout/third_party/libmseed"
 )

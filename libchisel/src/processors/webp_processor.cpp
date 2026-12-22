@@ -11,6 +11,7 @@
 #include <webp/encode.h>
 #include <webp/mux.h>
 #include <webp/demux.h>
+#include "src/utils/thread_utils.h"
 #include <stdexcept>
 #include <vector>
 #include <fstream>
@@ -20,7 +21,19 @@
 #include <optional>
 #include <map>
 #include <string>
+#include <utility>
 #include "../../include/file_utils.hpp"
+
+// stands in for libwebp's WebPReportProgress in the lossless encoder (see CMakeLists.txt): the picture of its
+// second worker has no progress hook, so a stop would wait for that worker to finish
+extern "C" int chisel_webp_report_progress(const WebPPicture* const picture, const int percent, int* const last_percent) {
+    if (last_percent == nullptr || percent == *last_percent) return 1;
+    *last_percent = percent;
+    if (!chisel::stop_requested()) return 1;
+    auto* stopped = const_cast<WebPPicture*>(picture);
+    if (stopped->error_code == VP8_ENC_OK) stopped->error_code = VP8_ENC_ERROR_USER_ABORT;
+    return 0;
+}
 
 namespace chisel {
 
@@ -115,9 +128,81 @@ bool all_frames_lossless(const WebPData& webp_data) {
     return all_lossless;
 }
 
-// libwebp calls it as it encodes and gives up when it returns 0
-int keep_encoding(int, const WebPPicture*) {
-    return stop_requested() ? 0 : 1;
+// libwebp's workers on chisel's pool: Launch gives one worker half of the attempts and Execute, called next on
+// the same thread, does the other half, so both run in there
+thread_local WebPWorker* t_launched = nullptr;
+
+void run_hook(WebPWorker* worker) {
+    if (worker->hook != nullptr && worker->hook(worker->data1, worker->data2) == 0) worker->had_error = 1;
+}
+
+void run_launched() {
+    if (WebPWorker* launched = std::exchange(t_launched, nullptr)) {
+        run_hook(launched);
+        launched->status = OK;
+    }
+}
+
+void init_worker(WebPWorker* worker) {
+    *worker = WebPWorker{};
+}
+
+int reset_worker(WebPWorker* worker) {
+    worker->status = OK;
+    worker->had_error = 0;
+    return 1;
+}
+
+int sync_worker(WebPWorker* worker) {
+    if (worker == t_launched) run_launched();
+    return worker->had_error == 0 ? 1 : 0;
+}
+
+void launch_worker(WebPWorker* worker) {
+    run_launched();
+    worker->status = WORK;
+    t_launched = worker;
+}
+
+void execute_worker(WebPWorker* worker) {
+    if (t_launched == nullptr) {
+        run_hook(worker);
+        return;
+    }
+    const std::array<WebPWorker*, 2> workers{std::exchange(t_launched, nullptr), worker};
+    std::array<bool, 2> started{};
+    const auto run = [&](const std::size_t i) {
+        started[i] = true;
+        run_hook(workers[i]);
+    };
+    try {
+        run_parallel(workers.size(), run);
+    } catch (...) {
+        // no exception may cross libwebp, which needs a result from both; after a stop they give up at once
+        for (std::size_t i = 0; i < workers.size(); ++i) {
+            if (!started[i]) run(i);
+        }
+    }
+    workers[0]->status = OK;
+}
+
+void end_worker(WebPWorker* worker) {
+    sync_worker(worker);
+    worker->status = NOT_OK;
+}
+
+// set before main, since libwebp reads it without a lock
+[[maybe_unused]] const int kPoolWorkers = [] {
+    const WebPWorkerInterface workers{init_worker, reset_worker, sync_worker, launch_worker, execute_worker, end_worker};
+    return WebPSetWorkerInterface(&workers);
+}();
+
+bool init_lossless_config(WebPConfig& config) {
+    if (!WebPConfigInit(&config) || !WebPConfigLosslessPreset(&config, 9)) return false;
+    // same bytes either way: a second worker only makes sense with a thread to run it
+    const ThreadPool* pool = ThreadPool::current();
+    config.thread_level = pool != nullptr && pool->size() > 1 ? 1 : 0;
+    return true;
 }
 
 void recompress_static(const std::vector<uint8_t>& input_data,
@@ -128,7 +213,7 @@ void recompress_static(const std::vector<uint8_t>& input_data,
     if (!decoded) throw std::runtime_error("WebpProcessor: decode failed");
 
     WebPConfig config;
-    if (!WebPConfigInit(&config) || !WebPConfigLosslessPreset(&config, 9)) {
+    if (!init_lossless_config(config)) {
         WebPFree(decoded);
         throw std::runtime_error("WebpProcessor: WebPConfig init failed");
     }
@@ -152,7 +237,6 @@ void recompress_static(const std::vector<uint8_t>& input_data,
     WebPMemoryWriterInit(&writer);
     picture.writer = WebPMemoryWrite;
     picture.custom_ptr = &writer;
-    picture.progress_hook = keep_encoding;
 
     if (!WebPEncode(&config, &picture)) {
         WebPPictureFree(&picture);
@@ -253,7 +337,7 @@ void recompress_animated(const std::vector<uint8_t>& input_data,
     if (!enc_guard.enc) throw std::runtime_error("WebpProcessor: WebPAnimEncoderNew failed");
 
     WebPConfig config;
-    if (!WebPConfigInit(&config) || !WebPConfigLosslessPreset(&config, 9)) {
+    if (!init_lossless_config(config)) {
         throw std::runtime_error("WebpProcessor: WebPConfig init failed");
     }
 
@@ -277,7 +361,6 @@ void recompress_animated(const std::vector<uint8_t>& input_data,
         picture.width = static_cast<int>(anim_info.canvas_width);
         picture.height = static_cast<int>(anim_info.canvas_height);
         picture.use_argb = 1;
-        picture.progress_hook = keep_encoding;
         if (!WebPPictureImportRGBA(&picture, buf, static_cast<int>(anim_info.canvas_width) * 4)) {
             WebPPictureFree(&picture);
             throw std::runtime_error("WebpProcessor: WebPPictureImportRGBA failed");
