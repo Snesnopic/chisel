@@ -94,6 +94,8 @@ std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, cons
 class Mp4CleanupPlan {
 public:
     bool has_fragments = false;
+    // file offsets nothing here patches (camera gps index, encryption info, items): no byte may move
+    bool has_fixed_offsets = false;
     std::vector<std::pair<uint64_t, uint64_t>> removed_ranges; // (start, length), unsorted until finalize()
     std::vector<std::pair<uint64_t, uint64_t>> size_patches;   // (size-field pos, new value)
     std::vector<bool> size_patch_is64;                         // parallel to size_patches
@@ -116,10 +118,12 @@ public:
 
         std::vector<Box> ancestors;
         for (const auto& box : top) {
-            if (is_padding(box.fourcc)) {
+            if (is_padding(in, box)) {
                 remove_box(box, ancestors);
             } else if (box.fourcc == "meta" && !preserve_metadata_) {
                 remove_box(box, ancestors);
+            } else if (box.fourcc == "meta") {
+                find_item_offsets(in, box);
             } else if (box.fourcc == "moov") {
                 ancestors.push_back(box);
                 scan_moov(in, box, ancestors);
@@ -128,6 +132,11 @@ public:
             // ftyp, mdat, and anything unrecognized: left untouched.
         }
 
+        if (has_fixed_offsets) {
+            has_fixed_offsets = !removed_ranges.empty(); // nothing to report when nothing would have moved
+            removed_ranges.clear();
+            return;
+        }
         finalize();
     }
 
@@ -136,8 +145,26 @@ private:
     std::map<uint64_t, uint64_t> size_decrements_; // keyed by ancestor.start
     std::map<uint64_t, Box> container_by_start_;
 
-    static bool is_padding(const std::string& fourcc) {
-        return fourcc == "free" || fourcc == "skip" || fourcc == "wide";
+    // cameras keep gps logs and other data in free and skip boxes: only zeros are padding
+    bool is_padding(std::ifstream& in, const Box& box) const {
+        if (box.fourcc != "free" && box.fourcc != "skip" && box.fourcc != "wide") return false;
+        return !preserve_metadata_ || SparseRewriteUtil::all_zero(in, box.payload_start(), box.payload_size());
+    }
+
+    // iloc places items by file offset; meta is a full box in mp4, a plain one in quicktime
+    void find_item_offsets(std::ifstream& in, const Box& meta) {
+        const uint64_t end = meta.payload_start() + meta.payload_size();
+        for (const uint64_t skip : {uint64_t{4}, uint64_t{0}}) {
+            if (meta.payload_size() < skip + 8) continue;
+            try {
+                for (const auto& child : parse_boxes(in, meta.payload_start() + skip, end)) {
+                    if (child.fourcc == "iloc") has_fixed_offsets = true;
+                }
+                return;
+            } catch (const DamagedMp4&) {
+                // the other layout, or a meta box chisel doesn't touch anyway
+            }
+        }
     }
 
     void remove_box(const Box& box, const std::vector<Box>& ancestors) {
@@ -151,10 +178,14 @@ private:
     void scan_moov(std::ifstream& in, const Box& moov, std::vector<Box>& ancestors) {
         const auto children = parse_boxes(in, moov.payload_start(), moov.payload_start() + moov.payload_size());
         for (const auto& child : children) {
-            if (is_padding(child.fourcc)) {
+            if (is_padding(in, child)) {
                 remove_box(child, ancestors);
-            } else if ((child.fourcc == "udta" || child.fourcc == "meta") && !preserve_metadata_) {
+            } else if ((child.fourcc == "udta" || child.fourcc == "meta" || child.fourcc == "gps ") && !preserve_metadata_) {
                 remove_box(child, ancestors);
+            } else if (child.fourcc == "gps ") {
+                has_fixed_offsets = true;
+            } else if (child.fourcc == "meta") {
+                find_item_offsets(in, child);
             } else if (child.fourcc == "trak") {
                 ancestors.push_back(child);
                 scan_trak(in, child, ancestors);
@@ -166,10 +197,12 @@ private:
     void scan_trak(std::ifstream& in, const Box& trak, std::vector<Box>& ancestors) {
         const auto children = parse_boxes(in, trak.payload_start(), trak.payload_start() + trak.payload_size());
         for (const auto& child : children) {
-            if (is_padding(child.fourcc)) {
+            if (is_padding(in, child)) {
                 remove_box(child, ancestors);
             } else if (child.fourcc == "udta" && !preserve_metadata_) {
                 remove_box(child, ancestors);
+            } else if (child.fourcc == "meta") {
+                find_item_offsets(in, child);
             } else if (child.fourcc == "mdia") {
                 ancestors.push_back(child);
                 scan_mdia(in, child, ancestors);
@@ -201,6 +234,7 @@ private:
     void scan_stbl(std::ifstream& in, const Box& stbl) {
         const auto children = parse_boxes(in, stbl.payload_start(), stbl.payload_start() + stbl.payload_size());
         for (const auto& child : children) {
+            if (child.fourcc == "saio") has_fixed_offsets = true;
             if (child.fourcc != "stco" && child.fourcc != "co64") continue;
 
             uint8_t hdr[8];
@@ -392,6 +426,10 @@ void Mp4Processor::recompress(const fs::path& input,
         Logger::log(LogLevel::Warning, "Fragmented MP4, skipping container cleanup: " + input.string(), get_name());
         AudioMetadataUtil::placeholderCopyRecompress(input, output, get_name());
         return;
+    }
+
+    if (plan.has_fixed_offsets) {
+        Logger::log(LogLevel::Info, "MP4 with file offsets chisel can't update, container left as is: " + input.string(), get_name());
     }
 
     if (plan.removed_ranges.empty()) {

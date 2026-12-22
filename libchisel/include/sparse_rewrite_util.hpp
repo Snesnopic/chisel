@@ -44,6 +44,15 @@ public:
      */
     static void stream_copy_with_skips(std::ifstream& in, std::ofstream& out, uint64_t file_size,
                                        const std::vector<std::pair<uint64_t, uint64_t>>& removed_ranges);
+
+    /**
+     * @brief Tells whether @p length bytes of @p in from @p start are all zero, as padding is.
+     * @param in Source stream, seekable.
+     * @param start Position of the first byte.
+     * @param length Number of bytes; an empty range counts as zeros.
+     * @throws std::runtime_error if reading from @p in fails.
+     */
+    static bool all_zero(std::ifstream& in, uint64_t start, uint64_t length);
 };
 
 } // namespace chisel

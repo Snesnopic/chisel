@@ -45,4 +45,20 @@ void SparseRewriteUtil::stream_copy_with_skips(std::ifstream& in, std::ofstream&
     if (!out) throw std::runtime_error("sparse_rewrite: write failed while copying");
 }
 
+bool SparseRewriteUtil::all_zero(std::ifstream& in, const uint64_t start, const uint64_t length) {
+    std::vector<char> buffer(static_cast<size_t>(std::min<uint64_t>(length, 1 << 20)));
+    in.seekg(static_cast<std::streamoff>(start));
+    for (uint64_t left = length; left > 0;) {
+        const auto chunk = std::min<uint64_t>(buffer.size(), left);
+        in.read(buffer.data(), static_cast<std::streamsize>(chunk));
+        if (!in) throw std::runtime_error("sparse_rewrite: read failed while checking padding");
+        if (std::any_of(buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(chunk),
+                        [](const char c) { return c != 0; })) {
+            return false;
+        }
+        left -= chunk;
+    }
+    return true;
+}
+
 } // namespace chisel
