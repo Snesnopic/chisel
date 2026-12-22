@@ -4,6 +4,7 @@
 
 #include "../../include/archive_manifest.hpp"
 #include "../../include/logger.hpp"
+#include "../../include/thread_pool.hpp"
 #include "file_utils.hpp"
 #include <archive.h>
 #include <archive_entry.h>
@@ -336,6 +337,7 @@ bool write_archive_manifest(archive* a, const ArchiveManifest& manifest, const s
             return false;
         }
         while (in && in.is_open()) {
+            check_stop();
             in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
             if (const auto got = in.gcount(); got > 0 &&
                 archive_write_data(a, buffer.data(), static_cast<std::size_t>(got)) < 0) {

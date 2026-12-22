@@ -6,6 +6,7 @@
 #include "../../include/archive_manifest.hpp"
 #include "../../include/zip_rewriter.hpp"
 #include "../../include/logger.hpp"
+#include "../../include/thread_pool.hpp"
 #include "../../include/mime_detector.hpp"
 #include "../../include/file_type.hpp"
 #include "../../include/random_utils.hpp"
@@ -329,7 +330,15 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
     }
 
     const auto* manifest = std::any_cast<ArchiveManifest>(&content.extras);
-    if (manifest == nullptr || !create_with_libarchive(*manifest, tmp_archive, out_fmt)) {
+    bool created = false;
+    try {
+        created = manifest != nullptr && create_with_libarchive(*manifest, tmp_archive, out_fmt);
+    } catch (const Interrupted&) {
+        std::error_code rm_ec;
+        fs::remove(tmp_archive, rm_ec);
+        throw;
+    }
+    if (!created) {
         Logger::log(LogLevel::Error, "Archive creation failed: " + tmp_archive.string(), get_name());
         fs::remove_all(content.temp_dir);
         // create_with_libarchive may have already opened/partially written tmp_archive

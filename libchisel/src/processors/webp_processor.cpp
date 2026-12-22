@@ -6,6 +6,7 @@
 #include "../../include/c2pa_manifest.hpp"
 #include "../../include/jpeg_structure.hpp"
 #include "../../include/logger.hpp"
+#include "../../include/thread_pool.hpp"
 #include <webp/decode.h>
 #include <webp/encode.h>
 #include <webp/mux.h>
@@ -114,6 +115,11 @@ bool all_frames_lossless(const WebPData& webp_data) {
     return all_lossless;
 }
 
+// libwebp calls it as it encodes and gives up when it returns 0
+int keep_encoding(int, const WebPPicture*) {
+    return stop_requested() ? 0 : 1;
+}
+
 void recompress_static(const std::vector<uint8_t>& input_data,
                        const std::filesystem::path& output,
                        const ProcessingOptions& options) {
@@ -146,10 +152,12 @@ void recompress_static(const std::vector<uint8_t>& input_data,
     WebPMemoryWriterInit(&writer);
     picture.writer = WebPMemoryWrite;
     picture.custom_ptr = &writer;
+    picture.progress_hook = keep_encoding;
 
     if (!WebPEncode(&config, &picture)) {
         WebPPictureFree(&picture);
         WebPMemoryWriterClear(&writer);
+        check_stop();
         throw std::runtime_error("WebpProcessor: WebPEncode failed");
     }
     WebPPictureFree(&picture);
@@ -252,6 +260,7 @@ void recompress_animated(const std::vector<uint8_t>& input_data,
     int ts = 0;
     std::size_t frame_idx = 0;
     while (WebPAnimDecoderHasMoreFrames(dec_guard.dec)) {
+        check_stop();
         uint8_t* buf = nullptr;
         int decoder_timestamp = 0;
         if (!WebPAnimDecoderGetNext(dec_guard.dec, &buf, &decoder_timestamp)) {
@@ -268,6 +277,7 @@ void recompress_animated(const std::vector<uint8_t>& input_data,
         picture.width = static_cast<int>(anim_info.canvas_width);
         picture.height = static_cast<int>(anim_info.canvas_height);
         picture.use_argb = 1;
+        picture.progress_hook = keep_encoding;
         if (!WebPPictureImportRGBA(&picture, buf, static_cast<int>(anim_info.canvas_width) * 4)) {
             WebPPictureFree(&picture);
             throw std::runtime_error("WebpProcessor: WebPPictureImportRGBA failed");
@@ -276,6 +286,7 @@ void recompress_animated(const std::vector<uint8_t>& input_data,
         const bool added = WebPAnimEncoderAdd(enc_guard.enc, &picture, ts, &config);
         WebPPictureFree(&picture);
         if (!added) {
+            check_stop();
             throw std::runtime_error(std::string("WebpProcessor: WebPAnimEncoderAdd failed: ") +
                                      WebPAnimEncoderGetError(enc_guard.enc));
         }

@@ -6,8 +6,14 @@
 #include "../../include/logger.hpp"
 #include "../../include/random_utils.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
+// block-level calls: the only ones that take the input in pieces without copying it
+#define ZSTD_STATIC_LINKING_ONLY
+#define ZSTD_DISABLE_DEPRECATE_WARNINGS
 #include <zstd.h>
 #include <fstream>
+#include <memory>
+#include <span>
 #include <vector>
 #include <stdexcept>
 
@@ -87,6 +93,31 @@ std::optional<ExtractedContent> ZstdProcessor::prepare_extraction(const std::fil
     return content;
 }
 
+// one frame at level 22, with a look at the stop flag every 8 MB; up to there the bytes are ZSTD_compress's
+static std::vector<uint8_t> encode_zstd(const std::vector<uint8_t>& raw) {
+    const std::unique_ptr<ZSTD_CCtx, decltype(&ZSTD_freeCCtx)> ctx(ZSTD_createCCtx(), ZSTD_freeCCtx);
+    if (!ctx) throw std::runtime_error("ZSTD_createCCtx FAILED");
+    const auto checked = [](const std::size_t result) {
+        if (ZSTD_isError(result)) throw std::runtime_error(std::string("ZSTD COMPRESSION FAILED: ") + ZSTD_getErrorName(result));
+        return result;
+    };
+    checked(ZSTD_compressBegin_advanced(ctx.get(), nullptr, 0, ZSTD_getParams(22, raw.size(), 0), raw.size()));
+
+    std::vector<uint8_t> out(ZSTD_compressBound(raw.size()));
+    std::span<uint8_t> room(out);
+    std::span<const uint8_t> left(raw);
+    constexpr std::size_t piece = 8 * 1024 * 1024;
+    while (left.size() > piece) {
+        check_stop();
+        room = room.subspan(checked(ZSTD_compressContinue(ctx.get(), room.data(), room.size(), left.data(), piece)));
+        left = left.subspan(piece);
+    }
+    check_stop();
+    room = room.subspan(checked(ZSTD_compressEnd(ctx.get(), room.data(), room.size(), left.data(), left.size())));
+    out.resize(out.size() - room.size());
+    return out;
+}
+
 std::filesystem::path ZstdProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions&) {
     Logger::log(LogLevel::Debug, "STARTING ZSTD FINALIZATION FOR " + content.original_path.string(), get_name());
 
@@ -97,16 +128,7 @@ std::filesystem::path ZstdProcessor::finalize_extraction(const ExtractedContent&
     const auto& inner_path = content.extracted_files.front();
     const auto raw_data = read_file(inner_path);
 
-    size_t const max_out_size = ZSTD_compressBound(raw_data.size());
-    std::vector<uint8_t> compressed(max_out_size);
-
-    // force extreme compression level 22
-    size_t const result = ZSTD_compress(compressed.data(), max_out_size, raw_data.data(), raw_data.size(), 22);
-
-    if (ZSTD_isError(result)) {
-        throw std::runtime_error(std::string("ZSTD COMPRESSION FAILED: ") + ZSTD_getErrorName(result));
-    }
-    compressed.resize(result);
+    const auto compressed = encode_zstd(raw_data);
 
     std::filesystem::path output_path = std::filesystem::temp_directory_path() /
         temp_name(content.original_path, "_final", ".zst");

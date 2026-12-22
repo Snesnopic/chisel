@@ -6,6 +6,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/audio_metadata_util.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
 #include <MACLib.h>
 #include "CharacterHelper.h"
 #include <APETag.h>
@@ -201,6 +202,13 @@ void ApeProcessor::recompress(const std::filesystem::path& input,
     int64_t frames_processed_total = 0;
 
     while (frames_processed_total < total_frames) {
+        if (stop_requested()) {
+            pCompress->Finish(nullptr, 0, 0);
+            APE_SAFE_DELETE(pCompress)
+            delete pDecompress;
+            delete[] pMacString;
+            throw Interrupted{};
+        }
         APE::int64 blocks_retrieved = 0;
         const int rc = pDecompress->GetData(block.data(), block_frames_request, &blocks_retrieved);
         if (rc != ERROR_SUCCESS) {
@@ -303,6 +311,10 @@ std::vector<int32_t> decode_ape_pcm(const std::filesystem::path& file,
 
     int64_t frames_processed = 0;
     while (frames_processed < total_blocks) {
+        if (stop_requested()) {
+            delete dec;
+            throw Interrupted{};
+        }
         APE::int64 blocks_retrieved = 0;
         const int rc = dec->GetData(block.data(), block_frames_request, &blocks_retrieved);
         if (rc != ERROR_SUCCESS) {

@@ -103,9 +103,9 @@ public:
      *
      * @details Called from one of this pool's tasks, the iterations are shared with idle workers, and the
      * caller runs iterations itself rather than block while any are left; it can be nested. Called from
-     * anywhere else, the iterations run in order on the calling thread. The first exception an iteration
-     * throws is rethrown after all of them are done; iterations not started when a stop is requested
-     * are skipped, and Interrupted is thrown.
+     * anywhere else, or in a pool of one, the iterations run in order on the calling thread. The first
+     * exception an iteration throws is rethrown after all of them are done; iterations not started when
+     * a stop is requested are skipped, and Interrupted is thrown.
      */
     void parallel_for(std::size_t n, const std::function<void(std::size_t)>& body);
 
@@ -200,6 +200,11 @@ private:
  * @brief parallel_for() on the pool running the calling thread; outside a pool, the iterations run in order.
  */
 void run_parallel(std::size_t n, const std::function<void(std::size_t)>& body);
+
+/**
+ * @brief Whether a stop has been requested on the pool running the calling thread; false outside a pool.
+ */
+[[nodiscard]] bool stop_requested() noexcept;
 
 /**
  * @brief Throws Interrupted once a stop is requested on the pool running the calling thread.

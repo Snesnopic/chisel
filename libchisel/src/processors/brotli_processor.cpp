@@ -6,9 +6,12 @@
 #include "../../include/logger.hpp"
 #include "../../include/random_utils.hpp"
 #include "file_utils.hpp"
+#include "thread_pool.hpp"
 #include <brotli/decode.h>
 #include <brotli/encode.h>
+#include <algorithm>
 #include <fstream>
+#include <memory>
 #include <vector>
 #include <stdexcept>
 
@@ -66,6 +69,37 @@ static std::optional<std::vector<uint8_t>> decode_brotli(const std::vector<uint8
     return decompressed;
 }
 
+// what BrotliEncoderCompress writes, with a look at the stop flag between pieces
+static std::vector<uint8_t> encode_brotli(const std::vector<uint8_t>& raw) {
+    if (raw.empty()) return {6};
+    const std::unique_ptr<BrotliEncoderState, decltype(&BrotliEncoderDestroyInstance)> state(
+        BrotliEncoderCreateInstance(nullptr, nullptr, nullptr), BrotliEncoderDestroyInstance);
+    if (!state) throw std::runtime_error("Failed to create brotli encoder");
+    BrotliEncoderSetParameter(state.get(), BROTLI_PARAM_QUALITY, 11);
+    BrotliEncoderSetParameter(state.get(), BROTLI_PARAM_LGWIN, 24);
+    BrotliEncoderSetParameter(state.get(), BROTLI_PARAM_MODE, BROTLI_DEFAULT_MODE);
+    BrotliEncoderSetParameter(state.get(), BROTLI_PARAM_SIZE_HINT, static_cast<uint32_t>(raw.size()));
+
+    std::vector<uint8_t> out(BrotliEncoderMaxCompressedSize(raw.size()));
+    std::size_t available_out = out.size();
+    uint8_t* next_out = out.data();
+    const uint8_t* next_in = raw.data();
+    std::size_t left = raw.size();
+    do {
+        check_stop();
+        // the encoder works on 256 KB blocks, so the pieces don't change its output
+        std::size_t piece = std::min<std::size_t>(left, 256 * 1024);
+        left -= piece;
+        const auto op = left == 0 ? BROTLI_OPERATION_FINISH : BROTLI_OPERATION_PROCESS;
+        if (!BrotliEncoderCompressStream(state.get(), op, &piece, &next_in, &available_out, &next_out, nullptr) || piece != 0) {
+            throw std::runtime_error("Brotli compression failed");
+        }
+    } while (left > 0);
+    if (!BrotliEncoderIsFinished(state.get())) throw std::runtime_error("Brotli compression failed");
+    out.resize(out.size() - available_out);
+    return out;
+}
+
 std::optional<ExtractedContent> BrotliProcessor::prepare_extraction(const std::filesystem::path& input_path) {
     Logger::log(LogLevel::Debug, "Starting brotli extraction for " + input_path.string(), get_name());
 
@@ -114,24 +148,7 @@ std::filesystem::path BrotliProcessor::finalize_extraction(const ExtractedConten
     const auto& inner_path = content.extracted_files.front();
     const auto raw_data = read_file(inner_path);
 
-    const std::size_t max_out_size = BrotliEncoderMaxCompressedSize(raw_data.size());
-    std::vector<uint8_t> output_data(max_out_size);
-    std::size_t out_size = max_out_size;
-
-    const BROTLI_BOOL ok = BrotliEncoderCompress(
-        11,
-        24,
-        BROTLI_DEFAULT_MODE,
-        raw_data.size(),
-        raw_data.data(),
-        &out_size,
-        output_data.data()
-    );
-
-    if (!ok) {
-        throw std::runtime_error("Brotli compression failed");
-    }
-    output_data.resize(out_size);
+    const auto output_data = encode_brotli(raw_data);
 
     std::filesystem::path output_path = std::filesystem::temp_directory_path() /
         temp_name(content.original_path, "_final", ".br");

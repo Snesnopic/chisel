@@ -6,9 +6,13 @@
 #include "../../include/logger.hpp"
 #include "../../include/random_utils.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
 #define LZ4F_STATIC_LINKING_ONLY
 #include <lz4frame.h>
+#include <algorithm>
 #include <fstream>
+#include <memory>
+#include <span>
 #include <vector>
 #include <stdexcept>
 
@@ -102,6 +106,35 @@ std::optional<ExtractedContent> Lz4Processor::prepare_extraction(const std::file
     return content;
 }
 
+// what LZ4F_compressFrame writes, with a look at the stop flag every 4 MB
+static std::vector<uint8_t> encode_lz4(const std::vector<uint8_t>& raw, LZ4F_preferences_t prefs) {
+    const auto checked = [](const std::size_t result) {
+        if (LZ4F_isError(result)) throw std::runtime_error(std::string("LZ4 COMPRESSION FAILED: ") + LZ4F_getErrorName(result));
+        return result;
+    };
+    LZ4F_cctx* created = nullptr;
+    checked(LZ4F_createCompressionContext(&created, LZ4F_VERSION));
+    const std::unique_ptr<LZ4F_cctx, decltype(&LZ4F_freeCompressionContext)> ctx(created, LZ4F_freeCompressionContext);
+    prefs.autoFlush = 1;
+    if (raw.size() <= LZ4F_getBlockSize(prefs.frameInfo.blockSizeID)) prefs.frameInfo.blockMode = LZ4F_blockIndependent;
+    LZ4F_compressOptions_t options{};
+    options.stableSrc = 1;
+
+    std::vector<uint8_t> out(LZ4F_compressFrameBound(raw.size(), &prefs));
+    std::span<uint8_t> room(out);
+    room = room.subspan(checked(LZ4F_compressBegin(ctx.get(), room.data(), room.size(), &prefs)));
+    // whole blocks, whatever their size, so the pieces don't change the output
+    for (std::span<const uint8_t> left(raw); !left.empty();) {
+        check_stop();
+        const std::size_t piece = std::min<std::size_t>(left.size(), 4 * 1024 * 1024);
+        room = room.subspan(checked(LZ4F_compressUpdate(ctx.get(), room.data(), room.size(), left.data(), piece, &options)));
+        left = left.subspan(piece);
+    }
+    room = room.subspan(checked(LZ4F_compressEnd(ctx.get(), room.data(), room.size(), &options)));
+    out.resize(out.size() - room.size());
+    return out;
+}
+
 std::filesystem::path Lz4Processor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) {
     Logger::log(LogLevel::Debug, "STARTING LZ4 FINALIZATION FOR " + content.original_path.string(), get_name());
 
@@ -119,15 +152,7 @@ std::filesystem::path Lz4Processor::finalize_extraction(const ExtractedContent& 
         prefs.frameInfo.blockChecksumFlag = LZ4F_noBlockChecksum;
     }
 
-    std::size_t const bound = LZ4F_compressFrameBound(raw_data.size(), &prefs);
-    std::vector<uint8_t> compressed(bound);
-
-    std::size_t const result = LZ4F_compressFrame(compressed.data(), bound, raw_data.data(), raw_data.size(), &prefs);
-
-    if (LZ4F_isError(result)) {
-        throw std::runtime_error(std::string("LZ4 COMPRESSION FAILED: ") + LZ4F_getErrorName(result));
-    }
-    compressed.resize(result);
+    const auto compressed = encode_lz4(raw_data, prefs);
 
     std::filesystem::path output_path = std::filesystem::temp_directory_path() /
         temp_name(content.original_path, "_final", ".lz4");

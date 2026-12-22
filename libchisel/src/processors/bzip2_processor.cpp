@@ -6,6 +6,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/random_utils.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
 #include <bzlib.h>
 #include <algorithm>
 #include <fstream>
@@ -130,6 +131,10 @@ std::filesystem::path Bzip2Processor::finalize_extraction(const ExtractedContent
     constexpr std::size_t max_in = std::numeric_limits<unsigned int>::max();
     std::size_t pos = 0;
     do {
+        if (stop_requested()) {
+            BZ2_bzCompressEnd(&strm);
+            throw Interrupted{};
+        }
         // bzlib takes at most UINT_MAX bytes a call; only the last stretch finishes, and its size can't change once it does
         const std::size_t left = raw_data.size() - pos;
         const auto given = static_cast<unsigned int>(std::min(left, max_in));

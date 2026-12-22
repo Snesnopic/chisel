@@ -154,6 +154,10 @@ std::vector<uint8_t> drain(lzma_stream& strm, std::span<const uint8_t> raw) {
     strm.avail_in = raw.size();
     lzma_ret ret;
     do {
+        if (stop_requested()) {
+            lzma_end(&strm);
+            throw Interrupted{};
+        }
         strm.next_out = buf.data();
         strm.avail_out = buf.size();
         ret = lzma_code(&strm, LZMA_FINISH);

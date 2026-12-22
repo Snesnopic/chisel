@@ -26,8 +26,13 @@ void run_parallel(const std::size_t n, const std::function<void(std::size_t)>& b
     }
 }
 
+bool stop_requested() noexcept {
+    const ThreadPool* pool = ThreadPool::current();
+    return pool != nullptr && pool->stop_requested();
+}
+
 void check_stop() {
-    if (const ThreadPool* pool = ThreadPool::current(); pool && pool->stop_requested()) throw Interrupted{};
+    if (stop_requested()) throw Interrupted{};
 }
 
 ThreadPool::ThreadPool(unsigned threads) {
@@ -113,7 +118,10 @@ bool ThreadPool::help_one(std::unique_lock<std::mutex>& lock) {
 
 void ThreadPool::parallel_for(const std::size_t n, const std::function<void(std::size_t)>& body) {
     if (current() != this || workers_.size() < 2 || n < 2) {
-        for (std::size_t i = 0; i < n; ++i) body(i);
+        for (std::size_t i = 0; i < n; ++i) {
+            check_stop();
+            body(i);
+        }
         return;
     }
 

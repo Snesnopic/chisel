@@ -5,6 +5,7 @@
 #include "../../include/wavpack_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/audio_metadata_util.hpp"
+#include "../../include/thread_pool.hpp"
 #include <wavpack.h>
 #include <stdexcept>
 #include <vector>
@@ -109,6 +110,12 @@ void WavPackProcessor::recompress(const std::filesystem::path& input,
 
     uint32_t samples = 0;
     while ((samples = WavpackUnpackSamples(ctx_in, buffer.data(), block_size)) > 0) {
+        if (stop_requested()) {
+            WavpackCloseFile(ctx_out);
+            std::fclose(out);
+            WavpackCloseFile(ctx_in);
+            throw Interrupted{};
+        }
         if (!WavpackPackSamples(ctx_out, buffer.data(), samples)) {
             WavpackCloseFile(ctx_out);
             std::fclose(out);
@@ -207,6 +214,10 @@ std::vector<int32_t> decode_wavpack_pcm(const std::filesystem::path& file,
 
     uint32_t samples = 0;
     while ((samples = WavpackUnpackSamples(ctx, buffer.data(), block_size)) > 0) {
+        if (stop_requested()) {
+            WavpackCloseFile(ctx);
+            throw Interrupted{};
+        }
         pcm.insert(pcm.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(samples) * num_channels);
     }
 
