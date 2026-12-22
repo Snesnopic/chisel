@@ -55,7 +55,7 @@ void WavPackProcessor::recompress(const std::filesystem::path& input,
     }
 
     // prepare output
-    FILE* out = chisel::open_file(output.string().c_str(), "wb");
+    FILE* out = chisel::open_file(output, "wb");
     if (!out) {
         WavpackCloseFile(ctx_in);
         throw std::runtime_error("Cannot open output file");

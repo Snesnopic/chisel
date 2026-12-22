@@ -183,19 +183,6 @@ namespace {
         return identical && S_FALSE == next;
     }
 
-    // helper to get a long-path compatible wstring for Windows
-    std::wstring getLongPath(const std::filesystem::path& p) {
-        std::error_code ec;
-        auto abs_path = std::filesystem::absolute(p, ec);
-        if (ec) return p.wstring();
-        std::wstring native = abs_path.wstring();
-        // UNC paths (\\server\share\...) need the \\?\UNC\ prefix, not a plain \\?\ prefix
-        if (native.size() >= 2 && native[0] == L'\\' && native[1] == L'\\') {
-            return L"\\\\?\\UNC\\" + native.substr(2);
-        }
-        return L"\\\\?\\" + native;
-    }
-
     // reads source and result through the Windows storage API, a reader independent of chisel's own
     bool sameThroughStorageApi(const std::filesystem::path& source, const std::filesystem::path& result) {
         const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -204,8 +191,8 @@ namespace {
         IStorage* l = nullptr;
         IStorage* r = nullptr;
         try {
-            const std::wstring sourcePath = getLongPath(source);
-            const std::wstring resultPath = getLongPath(result);
+            const std::wstring sourcePath = chisel::long_path(source);
+            const std::wstring resultPath = chisel::long_path(result);
             if (SUCCEEDED(StgOpenStorage(sourcePath.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &l)) &&
                 SUCCEEDED(StgOpenStorage(resultPath.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &r))) {
                 // the root's times come from the file system, not its entry (which same_content compares), so only its class id is checked

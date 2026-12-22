@@ -80,6 +80,11 @@ namespace chisel {
      */
     FILE *open_file(const std::filesystem::path &path, const char *mode);
 
+#ifdef _WIN32
+    /// @brief Absolute path with the prefix that lifts the 260-character limit (\\?\ or, for a network share, \\?\UNC\).
+    std::wstring long_path(const std::filesystem::path &path);
+#endif
+
     /**
      * @brief Truncates a file's stem to <= 32 UTF-8 bytes and drops extensions longer than 16 bytes.
      *

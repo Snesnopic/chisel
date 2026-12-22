@@ -272,7 +272,7 @@ namespace chisel {
 
         // --- PASS 1: READ + ANALYZE ---
 
-        unique_FILE fp_in(chisel::open_file(input.string().c_str(), "rb"));
+        unique_FILE fp_in(chisel::open_file(input, "rb"));
         if (!fp_in) {
             Logger::log(LogLevel::Error, "Cannot open png input: " + input.string(), get_name());
             throw std::runtime_error("Cannot open PNG input (pass 1)");
@@ -489,7 +489,7 @@ namespace chisel {
          * per-frame RGBA16 pixel data, for use by raw_equal().
          */
         PngDecoded decode_png_file(const std::filesystem::path &file) {
-            const unique_FILE fp(chisel::open_file(file.string().c_str(), "rb"));
+            const unique_FILE fp(chisel::open_file(file, "rb"));
             if (!fp) throw std::runtime_error("Cannot open PNG: " + file.string());
 
             PngRead rd;
