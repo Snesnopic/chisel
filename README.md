@@ -58,6 +58,69 @@ The Linux binaries, Homebrew's included, need glibc 2.38 or later (Ubuntu 24.04,
 > The executable name is 'chsl' because 'chisel' already exists in brew. On Windows, `chisel` works too.
 
 
+## Benchmarks
+
+47 public files (39.88 MiB) in 12 categories, compressed by chisel 2.3.0 and other optimizers with 4 threads each, on a Mac and on a Windows PC (Leanify on Windows has only one thread). Times are the fastest of three runs. Every output was decoded and compared with its original: "altered files" counts those whose content isn't exactly the same any more (see the notes).
+
+| Tool | Metadata | Final size | Saved | Altered files | Time (Apple M2 Pro, macOS) | Time (Intel Core i5-13600KF, Windows 11) |
+|---|---|---:|---:|---:|---:|---:|
+| `chisel (default)` | keep | 36,117,866 B | 13.62% | **0** | 163.9 s | 185.3 s |
+| `chisel --no-meta` | strip | **35,939,847 B** | **14.04%** | **0** | 162.8 s | 184.0 s |
+| `fox -keep-metadata (recurse)` | keep | 40,618,955 B | 2.85% | 3 | **25.2 s** | **62.9 s** |
+| `fox (default)` | strip | 38,808,604 B | 7.18% | 3 | 188.7 s | 183.8 s |
+| `fox (recurse)` | strip | 38,196,096 B | 8.65% | 9 | 189.0 s | 183.2 s |
+| `Leanify -p` | strip | 39,149,861 B | 6.37% | 7 | 105.5 s | 312.2 s |
+
+<details>
+<summary>Space saved by category</summary>
+
+| Category (files) | `chisel (default)` | `chisel --no-meta` | `fox -keep-metadata (recurse)` | `fox (default)` | `fox (recurse)` | `Leanify -p` |
+|---|---:|---:|---:|---:|---:|---:|
+| PNG (7) | 7.25% | 7.27% | 7.82% | **7.83%** | **7.83%** | 7.21% |
+| JPEG (5) | 3.74% | **5.21%** | 2.39% | 2.91% | 2.91% | 3.89% |
+| ZIP / Office / EPUB (6) | 19.03% | **19.46%** | 0.15% | 13.99% | 19.26% | 18.03% |
+| GZip (2) | 3.77% | 3.77% | 3.77% | 4.05% | **4.30%** | 4.01% |
+| PDF (3) | 16.52% | **16.53%** | 0.80% | 0.80% | 0.80% | 0.00% |
+| GIF (2) | 41.29% | **41.30%** | 39.73% | 39.73% | 39.73% | 0.00% |
+| WebP (2) | **12.54%** | **12.54%** | 0.12% | 0.12% | 0.12% | 0.00% |
+| ICO / ICNS (2) | 15.97% | **15.98%** | 0.00% | 0.00% | 0.00% | 0.00% |
+| TIFF / JPEG XL (4) | **6.76%** | **6.76%** | 0.00% | 5.62% | 5.62% | 0.00% |
+| SVG / JSON (3) | **34.53%** | **34.53%** | 0.01% | 0.01% | 0.01% | 0.00% |
+| FLAC / MP3 (6) | 17.27% | **18.22%** | 17.11% | 17.11% | 17.11% | 0.00% |
+| XZ / SQLite / WOFF / WOFF2 (5) | **2.40%** | **2.40%** | 2.34% | 2.34% | 2.34% | 0.00% |
+
+The 15 files ECT reads:
+
+| Tool | Saved |
+|---|---:|
+| `ECT -3 -progressive` | 3.40% |
+| `ECT -9 -strip -progressive` | 4.85% |
+| `chisel (default)` | 4.97% |
+| `chisel --no-meta` | **5.72%** |
+| `fox -keep-metadata (recurse)` | 3.68% |
+| `fox (default)` | 4.37% |
+| `fox (recurse)` | 4.45% |
+| `Leanify -p` | 4.75% |
+
+</details>
+
+<details>
+<summary>Notes and how to repeat it</summary>
+
+Most of the altered content can't be seen: fox and Leanify change the color of fully transparent pixels and remove blank text and comments from XML, and fox rewrites numbers in SVG files, which render the same. Some of it is lost data: fox (recurse), and Leanify on the Mac, cut two C# source files in both `zlib-1.3.1` archives down to their XML comments; Leanify on Windows (8 altered files instead of 7) emptied a spreadsheet cell that held a space.
+
+`keep` leaves metadata in place, `strip` removes it.
+
+chisel's sizes are the same on both computers. fox and Leanify come out slightly different, since their versions or helper programs do: the tables have the better of the two runs (fox's on Windows, Leanify's on the Mac); the other saves at most 0.14 points less overall.
+
+**ECT** reads PNG, JPEG, ZIP and GZip only, so it has its own table. It ran with `--strict`: 2.6 s with `-3` and 31.1 s with `-9` on the Mac, 2.4 s and 29.3 s on Windows.
+
+On the Mac: fox 1.0.0 with the external tools available there, Leanify `dc557c4`, ECT `70cd650`, built from source. On Windows, their latest releases: fox 1.0.0 with the tools it brings, Leanify 0.4.3, which uses one thread, ECT 0.9.5.
+
+[`tests/benchmark`](tests/benchmark) holds the list of files, with their addresses and SHA-256, and the script that downloads them, runs the tools and checks the results.
+
+</details>
+
 ## Usage
 
 `chsl <file-or-directory>... [options]`
