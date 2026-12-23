@@ -50,7 +50,6 @@ std::atomic<bool> failed{false};
 std::atomic<bool> slot_busy[detail::kSlots];
 std::atomic<bool> zopfli_on{false};
 
-// the GPU works next to the CPU threads: a thread finding every slot taken does its work on the CPU
 int take_slot() {
     for (int s = 0; s < detail::kSlots; ++s) {
         bool expected = false;
@@ -81,6 +80,68 @@ struct SlotRelease {
         slot_freed.notify_one();
     }
 };
+
+using Clock = std::chrono::steady_clock;
+
+// The GPU prices predictors next to the CPU threads. A thread finding every slot taken compares how long it would
+// wait for its turn with how long the CPU takes, both from what this run measured per candidate-sample.
+// CHISEL_GPU_PATIENCE (development) multiplies the wait: a higher value sends more work to the CPU.
+struct PricingLoad {
+    double sent = 0;       // candidate-samples waiting for a slot or in one
+    double gpu_cost = 0;   // seconds a slot is held per candidate-sample, a moving average; 0 before the first
+    double cpu_cost = 0;   // the least a CPU thread took, 0 before the first
+};
+PricingLoad load; // guarded by slot_mutex
+
+// what this thread went to price on the CPU: its next call tells how long that took
+struct CpuShare {
+    Clock::time_point start;
+    double work = 0;
+};
+thread_local CpuShare cpu_share;
+
+double patience() {
+    static const double value = [] {
+        const auto text = detail::environment("CHISEL_GPU_PATIENCE");
+        return text ? std::strtod(text->c_str(), nullptr) : 1.0;
+    }();
+    return value;
+}
+
+double seconds_since(const Clock::time_point start) {
+    return std::chrono::duration<double>(Clock::now() - start).count();
+}
+
+// a slot for pricing work candidate-samples, or -1 when the CPU gets there first
+int slot_for_pricing(const double work) {
+    std::unique_lock lock(slot_mutex);
+    if (cpu_share.work > 0) {
+        // the time between two calls also holds other work, so the least seen is the closest
+        const double cost = seconds_since(cpu_share.start) / cpu_share.work;
+        load.cpu_cost = load.cpu_cost > 0 ? std::min(load.cpu_cost, cost) : cost;
+        cpu_share.work = 0;
+    }
+    int slot = take_slot();
+    if (slot < 0) {
+        const double wait = (load.sent / detail::kSlots + work) * load.gpu_cost;
+        if (load.gpu_cost > 0 && load.cpu_cost > 0 && wait * patience() < work * load.cpu_cost) {
+            load.sent += work;
+            slot_freed.wait_for(lock, std::chrono::seconds(10), [&slot] { return (slot = take_slot()) >= 0; });
+            if (slot < 0) load.sent -= work;
+        }
+    } else {
+        load.sent += work;
+    }
+    if (slot < 0) cpu_share = {Clock::now(), work};
+    return slot;
+}
+
+void pricing_done(const double work, const double held) {
+    const std::lock_guard lock(slot_mutex);
+    load.sent -= work;
+    const double cost = held / work;
+    load.gpu_cost = load.gpu_cost > 0 ? load.gpu_cost * 0.9 + cost * 0.1 : cost;
+}
 
 void gpu_failed(const std::string& error) {
     if (!failed.exchange(true)) {
@@ -136,9 +197,15 @@ bool price_lpc(const int32_t* shifted, const uint32_t bsize, const int64_t max_s
     detail::Backend* b = backend();
     if (b == nullptr || failed.load(std::memory_order_relaxed)) return false;
     if (count == 0) return true;
-    const int slot = take_slot();
+    const double samples = static_cast<double>(count) * bsize;
+    const int slot = slot_for_pricing(samples);
     if (slot < 0) return false;
     const SlotRelease release{slot};
+    struct Done {
+        double work;
+        Clock::time_point start = Clock::now();
+        ~Done() { pricing_done(work, seconds_since(start)); }
+    } const done{samples};
 
     // windows often quantize to the same predictor, which costs the same: each is priced once
     std::vector<LpcCandidate> unique;
