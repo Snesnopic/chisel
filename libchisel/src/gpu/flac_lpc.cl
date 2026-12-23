@@ -321,7 +321,7 @@ void partition_bits(uint n, const uint* c, uint* bits0, uint* bits1) {
         if (k <= 14) best0 = min(best0, bits);
     }
     if (high <= 30) {
-        const uint escape_bps = high < 0 ? 0u : (uint)max(high + 1, 1);
+        const uint escape_bps = (uint)max(high + 1, 1);
         const uint escape_bits = 5u + escape_bps * n;
         best0 = min(best0, escape_bits);
         best1 = min(best1, escape_bits);
