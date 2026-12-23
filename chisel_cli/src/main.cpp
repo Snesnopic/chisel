@@ -94,7 +94,7 @@ static std::atomic<bool> g_stop_requested{false};
 // async-signal-safe: only sets a flag, a watcher thread does the real work
 void signal_handler(int sig) {
     if (sig == SIGINT || sig == SIGTERM) {
-        g_stop_requested.store(true, std::memory_order_relaxed);
+        g_stop_requested.store(true);
     }
 }
 
@@ -108,7 +108,7 @@ void stop_watcher_loop() {
     std::cerr << color::cyan()
               << "\n[INTERRUPT] Stop detected. Waiting for threads to finish..."
               << color::reset() << std::endl;
-    auto* executor_ptr = g_executor.load(std::memory_order_relaxed);
+    auto* executor_ptr = g_executor.load();
     if (executor_ptr != nullptr) {
         executor_ptr->request_stop();
     }
@@ -190,8 +190,15 @@ int main(int argc, char* argv[]) {
         Logger::add_sink(std::move(consoleSink));
     }
 
+    std::signal(SIGINT, signal_handler);
+    std::signal(SIGTERM, signal_handler);
+    std::thread(stop_watcher_loop).detach();
+
+    // the driver may take seconds to compile the kernels on a first run
     if (settings.options.use_gpu) {
-        if (gpu::available()) {
+        const bool usable = gpu::available();
+        if (g_stop_requested.load()) return 130;
+        if (usable) {
             Logger::log(LogLevel::Info, "GPU: " + gpu::device_name(), "main");
         } else {
             settings.options.use_gpu = false;
@@ -200,9 +207,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    std::signal(SIGINT, signal_handler);
-    std::signal(SIGTERM, signal_handler);
-    std::thread(stop_watcher_loop).detach();
     init_utf8_locale();
 
     // registry of processors and event bus
@@ -556,6 +560,8 @@ int main(int argc, char* argv[]) {
                                bus,
                                settings.num_threads);
     g_executor.store(&executor);
+    // the watcher finds no executor to stop before this point
+    if (g_stop_requested.load()) executor.request_stop();
 
     if (!settings.quiet) {
         std::cerr << "\nCollecting files...\n\n" << std::flush;
