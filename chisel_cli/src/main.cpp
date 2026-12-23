@@ -190,8 +190,15 @@ int main(int argc, char* argv[]) {
         Logger::add_sink(std::move(consoleSink));
     }
 
+    std::signal(SIGINT, signal_handler);
+    std::signal(SIGTERM, signal_handler);
+    std::thread(stop_watcher_loop).detach();
+
+    // the driver may take seconds to compile the kernels on a first run
     if (settings.options.use_gpu) {
-        if (gpu::available()) {
+        const bool usable = gpu::available();
+        if (g_stop_requested.load()) return 130;
+        if (usable) {
             Logger::log(LogLevel::Info, "GPU: " + gpu::device_name(), "main");
         } else {
             settings.options.use_gpu = false;
@@ -200,9 +207,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    std::signal(SIGINT, signal_handler);
-    std::signal(SIGTERM, signal_handler);
-    std::thread(stop_watcher_loop).detach();
     init_utf8_locale();
 
     // registry of processors and event bus
