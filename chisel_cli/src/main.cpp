@@ -196,7 +196,7 @@ int main(int argc, char* argv[]) {
         } else {
             settings.options.use_gpu = false;
             Logger::log(LogLevel::Warning, "No GPU this build can use: --gpu has no effect", "main");
-            if (!settings.quiet) std::cerr << YELLOW << "No GPU this build can use: --gpu has no effect" << RESET << std::endl;
+            if (!settings.quiet) std::cerr << color::yellow() << "No GPU this build can use: --gpu has no effect" << color::reset() << std::endl;
         }
     }
 
