@@ -11,10 +11,12 @@
 #include <webp/encode.h>
 #include <webp/mux.h>
 #include <webp/demux.h>
+#include "src/dsp/lossless.h"
 #include "src/utils/thread_utils.h"
 #include <stdexcept>
 #include <vector>
 #include <fstream>
+#include <cstdint>
 #include <cstring>
 #include <array>
 #include <algorithm>
@@ -33,6 +35,24 @@ extern "C" int chisel_webp_report_progress(const WebPPicture* const picture, con
     auto* stopped = const_cast<WebPPicture*>(picture);
     if (stopped->error_code == VP8_ENC_OK) stopped->error_code = VP8_ENC_ERROR_USER_ABORT;
     return 0;
+}
+
+// the entropy function of histogram_enc.c (see CMakeLists.txt): after a stop no merge pays, so clustering soon ends
+static void webp_combined_entropy(const uint32_t x[], const uint32_t y[], const int length,
+                                  VP8LBitEntropy* const entropy, VP8LStreaks* const stats) {
+    if (!chisel::stop_requested()) {
+        VP8LGetCombinedEntropyUnrefined(x, y, length, entropy, stats);
+        return;
+    }
+    *stats = {};
+    VP8LBitEntropyInit(entropy);
+    entropy->nonzeros = 5;
+    entropy->entropy = std::uint64_t{1} << 54;
+}
+
+extern "C" {
+extern VP8LGetCombinedEntropyUnrefinedFunc chisel_webp_combined_entropy;
+VP8LGetCombinedEntropyUnrefinedFunc chisel_webp_combined_entropy = webp_combined_entropy;
 }
 
 namespace chisel {

@@ -498,6 +498,12 @@ set_source_files_properties(
         "${libwebp_SOURCE_DIR}/src/enc/vp8l_enc.c"
         TARGET_DIRECTORY webpencode
         PROPERTIES COMPILE_DEFINITIONS WebPReportProgress=chisel_webp_report_progress)
+# the histogram clustering reports nothing until it ends: its cost function looks at the stop instead
+set_source_files_properties(
+        "${libwebp_SOURCE_DIR}/src/enc/histogram_enc.c"
+        TARGET_DIRECTORY webpencode
+        PROPERTIES COMPILE_DEFINITIONS
+        "WebPReportProgress=chisel_webp_report_progress;VP8LGetCombinedEntropyUnrefined=chisel_webp_combined_entropy")
 add_library(thirdparty_webp ALIAS webp)
 add_library(thirdparty_webpdemux ALIAS webpdemux)
 add_library(thirdparty_webpmux ALIAS libwebpmux)
