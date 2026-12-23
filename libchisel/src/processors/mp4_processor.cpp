@@ -94,7 +94,7 @@ std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, cons
 class Mp4CleanupPlan {
 public:
     bool has_fragments = false;
-    // file offsets nothing here patches (camera gps index, encryption info, items): no byte may move
+    // file offsets nothing here patches (camera gps index, encryption info, items, a compressed moov): no byte may move
     bool has_fixed_offsets = false;
     std::vector<std::pair<uint64_t, uint64_t>> removed_ranges; // (start, length), unsorted until finalize()
     std::vector<std::pair<uint64_t, uint64_t>> size_patches;   // (size-field pos, new value)
@@ -122,8 +122,6 @@ public:
                 remove_box(box, ancestors);
             } else if (box.fourcc == "meta" && !preserve_metadata_) {
                 remove_box(box, ancestors);
-            } else if (box.fourcc == "meta") {
-                find_item_offsets(in, box);
             } else if (box.fourcc == "moov") {
                 ancestors.push_back(box);
                 scan_moov(in, box, ancestors);
@@ -132,8 +130,10 @@ public:
             // ftyp, mdat, and anything unrecognized: left untouched.
         }
 
+        if (removed_ranges.empty()) return;
+        std::sort(removed_ranges.begin(), removed_ranges.end());
+        find_unknown_offsets(in, top, file_size);
         if (has_fixed_offsets) {
-            has_fixed_offsets = !removed_ranges.empty(); // nothing to report when nothing would have moved
             removed_ranges.clear();
             return;
         }
@@ -151,19 +151,55 @@ private:
         return !preserve_metadata_ || SparseRewriteUtil::all_zero(in, box.payload_start(), box.payload_size());
     }
 
-    // iloc places items by file offset; meta is a full box in mp4, a plain one in quicktime
-    void find_item_offsets(std::ifstream& in, const Box& meta) {
-        const uint64_t end = meta.payload_start() + meta.payload_size();
-        for (const uint64_t skip : {uint64_t{4}, uint64_t{0}}) {
-            if (meta.payload_size() < skip + 8) continue;
-            try {
-                for (const auto& child : parse_boxes(in, meta.payload_start() + skip, end)) {
-                    if (child.fourcc == "iloc") has_fixed_offsets = true;
+    // Players find offset tables wherever a damaged or unusual structure puts them, so every byte that stays
+    // and isn't media is searched, not just the places the standard names.
+    void find_unknown_offsets(std::ifstream& in, const std::vector<Box>& top, const uint64_t file_size) {
+        std::vector<uint64_t> known;
+        for (const auto& stco : stco_list) known.push_back(stco.entries_pos);
+        std::sort(known.begin(), known.end());
+
+        auto skipped = removed_ranges;
+        for (const auto& box : top) {
+            if (box.fourcc == "mdat") skipped.emplace_back(box.payload_start(), box.payload_size());
+        }
+        std::sort(skipped.begin(), skipped.end());
+
+        uint64_t pos = 0;
+        for (const auto& [start, length] : skipped) {
+            if (start > pos) search_offsets(in, pos, start, file_size, known);
+            pos = std::max(pos, start + length);
+        }
+        if (pos < file_size) search_offsets(in, pos, file_size, file_size, known);
+    }
+
+    void search_offsets(std::ifstream& in, uint64_t pos, const uint64_t end, const uint64_t file_size,
+                        const std::vector<uint64_t>& known) {
+        constexpr size_t kOverlap = 16; // size, fourcc, version and flags, entry count
+        std::vector<uint8_t> buf(1 << 20);
+        while (pos < end) {
+            // read past the end of the range: a table's header may be all that lies before it
+            const auto want = static_cast<size_t>(std::min<uint64_t>(buf.size(), file_size - pos));
+            in.clear();
+            in.seekg(static_cast<std::streamoff>(pos));
+            in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(want));
+            if (!in) throw std::runtime_error("mp4: read failed");
+            for (size_t i = 0; i + 8 <= want && pos + i < end; ++i) {
+                const uint8_t* const type = buf.data() + i + 4;
+                const auto is = [&](const char* fourcc) { return std::memcmp(type, fourcc, 4) == 0; };
+                if (is("stco") || is("co64")) {
+                    if (i + kOverlap > want) continue;
+                    // the entry count has to fit in the file, or it's just four bytes of something else
+                    const uint64_t entries = pos + i + kOverlap;
+                    const uint64_t width = is("co64") ? 8 : 4;
+                    if (read_be32(buf.data() + i + 12) > (file_size - entries) / width) continue;
+                    if (!std::binary_search(known.begin(), known.end(), entries)) throw DamagedMp4("chunk offsets outside a sample table");
+                } else if (is("iloc") || is("saio") || is("gps ") || is("cmov")) {
+                    const uint32_t size = read_be32(buf.data() + i);
+                    if (size <= 1 || (size >= 8 && size <= file_size - pos - i)) has_fixed_offsets = true;
                 }
-                return;
-            } catch (const DamagedMp4&) {
-                // the other layout, or a meta box chisel doesn't touch anyway
             }
+            if (want < buf.size() || pos + want >= end + kOverlap) break;
+            pos += want - kOverlap + 1;
         }
     }
 
@@ -182,10 +218,6 @@ private:
                 remove_box(child, ancestors);
             } else if ((child.fourcc == "udta" || child.fourcc == "meta" || child.fourcc == "gps ") && !preserve_metadata_) {
                 remove_box(child, ancestors);
-            } else if (child.fourcc == "gps ") {
-                has_fixed_offsets = true;
-            } else if (child.fourcc == "meta") {
-                find_item_offsets(in, child);
             } else if (child.fourcc == "trak") {
                 ancestors.push_back(child);
                 scan_trak(in, child, ancestors);
@@ -201,8 +233,6 @@ private:
                 remove_box(child, ancestors);
             } else if (child.fourcc == "udta" && !preserve_metadata_) {
                 remove_box(child, ancestors);
-            } else if (child.fourcc == "meta") {
-                find_item_offsets(in, child);
             } else if (child.fourcc == "mdia") {
                 ancestors.push_back(child);
                 scan_mdia(in, child, ancestors);
@@ -234,7 +264,6 @@ private:
     void scan_stbl(std::ifstream& in, const Box& stbl) {
         const auto children = parse_boxes(in, stbl.payload_start(), stbl.payload_start() + stbl.payload_size());
         for (const auto& child : children) {
-            if (child.fourcc == "saio") has_fixed_offsets = true;
             if (child.fourcc != "stco" && child.fourcc != "co64") continue;
 
             uint8_t hdr[8];
@@ -255,8 +284,6 @@ private:
     }
 
     void finalize() {
-        std::sort(removed_ranges.begin(), removed_ranges.end());
-
         for (const auto& [start, decrement] : size_decrements_) {
             const Box& box = container_by_start_.at(start);
             if (!box.explicit_size) continue; // size==0: self-correcting via truncation
