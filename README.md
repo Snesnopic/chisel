@@ -252,7 +252,7 @@ All libraries come as Git submodules and are built with chisel. Only these tools
 -   `git`
 -   CMake ≥ 3.22
 -   a C++20 compiler: GCC ≥ 13 or a recent Clang on Linux, the Xcode Command Line Tools on macOS, Visual Studio 2022 or later with the "Desktop development with C++" workload on Windows
--   Rust ≥ 1.87 (from [rustup.rs](https://rustup.rs)), unless you [leave OptiVorbis out](#opting-out-of-specific-encoders)
+-   Rust ≥ 1.98 (from [rustup.rs](https://rustup.rs)), unless you [leave OptiVorbis and lastpng out](#opting-out-of-specific-encoders)
 -   `nasm`, optional and only on x86 and x64: without it mozjpeg is built without its SIMD code and JPEGs take longer
 
 ### Installing the tools
@@ -295,7 +295,7 @@ The program is `bin/Release/chsl` (`chsl.exe` on Windows). If you have Ninja, yo
 
 #### Opting out of specific encoders
 
-You can also opt out of the OptiVorbis integration (which requires Rust) with `-DENABLE_OPTIVORBIS=OFF`.
+You can also opt out of OptiVorbis and lastpng (which require Rust) with `-DENABLE_OPTIVORBIS=OFF`.
 You can do the same for MKV optimizations (libmkclean specifically) with `-DENABLE_MATROSKA=OFF`.
 
 
@@ -331,7 +331,7 @@ Extending `chisel` with a new encoder or format requires just a few operations:
 | Images        | GIF                               | .gif                                                                                                                                                                                                    | optigif                                        |
 | Images        | JPEG XL                           | .jxl                                                                                                                                                                                                    | libjxl                                         |
 | Images        | WebP                              | .webp                                                                                                                                                                                                   | libwebp                                        |
-| Images        | PNG / Android 9-Patch             | .png, .apng                                                                                                                                                                                             | zopflipng                                      |
+| Images        | PNG / Android 9-Patch             | .png, .apng                                                                                                                                                                                             | zopflipng, lastpng                             |
 | Images        | TIFF                              | .tif, .tiff                                                                                                                                                                                             | libtiff, Zopfli                                |
 | Images        | TrueVision TGA                    | .tga, .targa, .icb, .vda, .vst                                                                                                                                                                          | stb                                            |
 | Images        | Windows Bitmap                    | .bmp, .dib                                                                                                                                                                                              | bmplib                                         |
@@ -436,6 +436,7 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[brotli](https://github.com/google/brotli)**: Generic-purpose lossless compression.
 - **[sqlite3](https://www.sqlite.org/)**: SQLite database engine.
 - **[OptiVorbis](https://github.com/OptiVorbis/OptiVorbis)**: Ogg Vorbis recompression (Rust-based).
+- **[lastpng](https://github.com/homm/lastpng)**: PNG recompression (Rust-based).
 - **[libmseed](https://github.com/EarthScope/libmseed)**: miniSEED data format library.
 - **[pugixml](https://github.com/zeux/pugixml)**: Light-weight, simple and fast XML parser.
 - **[yyjson](https://github.com/ibireme/yyjson)**: High-performance JSON library.

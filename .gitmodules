@@ -110,3 +110,6 @@
 [submodule "third_party/yyjson"]
 	path = third_party/yyjson
 	url = https://github.com/ibireme/yyjson.git
+[submodule "third_party/lastpng"]
+	path = third_party/lastpng
+	url = https://github.com/homm/lastpng.git

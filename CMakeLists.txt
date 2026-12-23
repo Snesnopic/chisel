@@ -22,7 +22,7 @@ macro(add_custom_target target_name)
 endmacro()
 
 option(CHISEL_BUILD_CLI "Build the chisel command-line executable" ON)
-option(ENABLE_OPTIVORBIS "Enable rust optivorbis bridge" ON)
+option(ENABLE_OPTIVORBIS "Enable the Rust bridge (OptiVorbis and lastpng)" ON)
 option(ENABLE_MATROSKA "Enable MKV/MKA/WebM support through libmkclean" ON)
 option(CHISEL_TSAN "Build with ThreadSanitizer instead of the Debug build's ASan/UBSan (not MSVC)" OFF)
 if(WIN32)
@@ -744,7 +744,7 @@ endif()
 
 if(ENABLE_OPTIVORBIS)
     add_subdirectory(third_party/corrosion EXCLUDE_FROM_ALL)
-    add_compile_definitions(HAVE_OPTIVORBIS=1)
+    add_compile_definitions(HAVE_OPTIVORBIS=1 HAVE_LASTPNG=1)
 endif()
 
 # third-party code builds with warnings off (-w, /W0); chisel's own targets get them back
