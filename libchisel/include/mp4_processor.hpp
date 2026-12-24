@@ -18,7 +18,7 @@
 namespace chisel {
 
 /**
- * @brief Strips ISOBMFF padding and optional metadata boxes, patches stco/co64 offsets, and extracts cover art.
+ * @brief Recompresses ALAC tracks, strips ISOBMFF padding and optional metadata boxes, patches stco/co64 offsets, and extracts cover art.
  * @see https://github.com/Snesnopic/chisel/wiki/Mp4Processor
  */
 class Mp4Processor final : public IProcessor {
@@ -58,9 +58,9 @@ public:
     // --- operations ---
 
     /**
-     * @brief Drops free/skip/wide (and udta/meta if !preserve_metadata), patching stco/co64; skips moof files.
+     * @brief Drops free/skip/wide (and udta/meta if !preserve_metadata) and recompresses ALAC packets, patching stco/co64; skips moof files.
      * @param input Path to the source file.
-     * @param output Path to write the cleaned file.
+     * @param output Path to write the smaller file.
      * @param options Processing options.
      * @throws std::runtime_error on a malformed or unreadable box structure.
      */
@@ -86,10 +86,10 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief Compares track count, stsz/stz2 sample counts, and concatenated top-level mdat payload bytes.
+     * @brief Compares track count, stsz/stz2 sample counts, and the media data: byte for byte, but for ALAC packets, which are decoded.
      * @param a First file.
      * @param b Second file.
-     * @return true if track count, sample counts, and mdat payload bytes match.
+     * @return true if track count, sample counts, and media data match.
      */
     [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 

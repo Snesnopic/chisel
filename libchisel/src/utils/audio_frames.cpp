@@ -3,6 +3,7 @@
 //
 
 #include "audio_frames.hpp"
+#include "../../../third_party/alacout/src/alac_codec.hpp"
 #include <FLAC/stream_decoder.h>
 #include <minimp3.h>
 #include <algorithm>
@@ -98,11 +99,35 @@ private:
     mp3dec_t decoder_{};
 };
 
+class AlacFrames final : public AudioFrames {
+public:
+    explicit AlacFrames(const std::vector<std::uint8_t>& cookie) : ready_(alacout::detail::parse_cookie(cookie.data(), cookie.size(), cookie_)) {}
+
+    std::size_t decode(const std::uint8_t* p, const std::size_t n) override {
+        alacout::detail::Packet packet;
+        if (!ready_ || alacout::detail::decode_packet(cookie_, p, n, packet) != alacout::detail::DecodeStatus::ok) return 0;
+        audio_.add_number(packet.samples);
+        for (const auto& element : packet.elements) {
+            audio_.add_number(element.params.tag);
+            audio_.add_number(element.params.instance);
+            for (unsigned c = 0; c < element.params.channels(); ++c) {
+                audio_.add(reinterpret_cast<const std::uint8_t*>(element.pcm[c].data()), element.pcm[c].size() * sizeof(std::int32_t));
+            }
+        }
+        return n;
+    }
+
+private:
+    alacout::detail::Cookie cookie_;
+    bool ready_;
+};
+
 } // namespace
 
 std::unique_ptr<AudioFrames> AudioFrames::for_track(const std::string_view codec, const std::vector<std::uint8_t>& codec_private) {
     if (codec == "A_FLAC") return std::make_unique<FlacFrames>(codec_private);
     if (codec == "A_MPEG/L3") return std::make_unique<Mp3Frames>();
+    if (codec == "A_ALAC") return std::make_unique<AlacFrames>(codec_private);
     return nullptr;
 }
 

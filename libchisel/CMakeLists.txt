@@ -177,6 +177,8 @@ set(LIBCHISEL_SOURCES
         src/processors/cso_processor.cpp
         include/gcz_processor.hpp
         src/processors/gcz_processor.cpp
+        include/caf_processor.hpp
+        src/processors/caf_processor.cpp
         include/zarchive_processor.hpp
         src/processors/zarchive_processor.cpp
 
@@ -209,6 +211,7 @@ target_include_directories(libchisel SYSTEM PRIVATE
         ${libflac_SOURCE_DIR}/include
         ${libflac_BINARY_DIR}/include
         ${CMAKE_SOURCE_DIR}/third_party/flacoutcpp/include
+        ${CMAKE_SOURCE_DIR}/third_party/alacout/include
         ${CMAKE_SOURCE_DIR}/third_party/mp3packercpp/third_party/minimp3
         ${CMAKE_SOURCE_DIR}/third_party/optigif/include
         ${libpng_SOURCE_DIR}

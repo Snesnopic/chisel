@@ -109,3 +109,6 @@
 [submodule "third_party/lastpng"]
 	path = third_party/lastpng
 	url = https://github.com/homm/lastpng.git
+[submodule "third_party/alacout"]
+	path = third_party/alacout
+	url = https://github.com/Snesnopic/alacout

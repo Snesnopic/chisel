@@ -296,6 +296,9 @@ add_subdirectory(third_party/rehuff_theora EXCLUDE_FROM_ALL)
 set(FLACOUT_NATIVE OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/flacoutcpp EXCLUDE_FROM_ALL)
 
+# alacout
+add_subdirectory(third_party/alacout EXCLUDE_FROM_ALL)
+
 # optigif
 set(OPTIGIF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/optigif EXCLUDE_FROM_ALL)
@@ -700,6 +703,7 @@ set_source_files_properties(
 set(CHISEL_LIBS
         FLAC
         flacout_lib
+        alacout_lib
         MAC
         png_static
         archive_static
@@ -802,7 +806,7 @@ set(NON_UNITY_TARGETS
         FLAC sharpyuv hwy libzstd_static brotlienc libqpdf_object
         jxl_dec-obj jxl_enc-obj png_static archive_static wavpack
         libdeflate_static zlibstatic tag liblzma lz4_static libkanzi
-        openjp2 flacout_lib
+        openjp2 flacout_lib alacout_lib
 )
 
 foreach(tgt IN LISTS NON_UNITY_TARGETS)

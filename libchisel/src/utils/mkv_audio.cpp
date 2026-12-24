@@ -3,6 +3,7 @@
 //
 
 #include "mkv_audio.hpp"
+#include "alac_config.hpp"
 #include "audio_frames.hpp"
 #include "flac_config.hpp"
 #include "flac_frames.hpp"
@@ -28,6 +29,7 @@ using Bytes = std::vector<std::uint8_t>;
 
 // flacoutcpp holds a chunk's samples in memory: this many are 256 MB
 constexpr std::uint64_t kChunkSamples = 64ull << 20;
+constexpr std::size_t kChunkPackets = 1024;  ///< ALAC packets worked on at a time
 constexpr std::size_t kStreamInfo = 42;  ///< "fLaC", the STREAMINFO block's header and its data
 
 struct AudioTrack {
@@ -39,7 +41,7 @@ struct AudioTrack {
     std::uint64_t after = 0;
     bool given_up = false;
 
-    // the flac chunk being gathered
+    // the flac or alac chunk being gathered
     Bytes chunk;
     std::vector<std::uint32_t> chunk_sizes;
     std::vector<flac::FrameHeader> headers;
@@ -117,7 +119,7 @@ struct MkvAudio::Impl {
         if (added) {
             if (folder.empty()) folder = make_temp_dir_for(input, "mkv-audio");
             t.info = info;
-            t.file = folder / ("track_" + std::to_string(info.number) + (info.codec == "A_FLAC" ? ".frames" : ".mp3"));
+            t.file = folder / ("track_" + std::to_string(info.number) + (info.codec == "A_MPEG/L3" ? ".mp3" : ".frames"));
             t.out.open(t.file, std::ios::binary | std::ios::trunc);
             if (!t.out) throw std::runtime_error("can't write " + t.file.string());
             if (info.codec == "A_FLAC" && !is_flac_header(info.codec_private)) give_up(t, "no STREAMINFO");
@@ -234,6 +236,37 @@ struct MkvAudio::Impl {
         return frames;
     }
 
+    void add_alac(AudioTrack& t, const std::uint8_t* packet, const std::size_t size) {
+        t.chunk.insert(t.chunk.end(), packet, packet + size);
+        t.chunk_sizes.push_back(static_cast<std::uint32_t>(size));
+        if (t.chunk_sizes.size() == kChunkPackets) encode_alac(t);
+    }
+
+    /**
+     * @brief Writes the chunk's packets to the track's file, encoded again where that's smaller.
+     */
+    void encode_alac(AudioTrack& t) {
+        const Bytes& cookie = t.info.codec_private;
+        const alacout::Config cfg = alac_config(tag);
+        std::vector<std::size_t> starts;
+        starts.reserve(t.chunk_sizes.size());
+        std::size_t at = 0;
+        for (const std::uint32_t size : t.chunk_sizes) {
+            starts.push_back(at);
+            at += size;
+        }
+        std::vector<alacout::PacketResult> fresh(starts.size());
+        run_parallel(starts.size(), [&](const std::size_t i) {
+            const std::uint8_t* old = t.chunk.data() + starts[i];
+            fresh[i] = alacout::pack_packet(cookie.data(), cookie.size(), old, t.chunk_sizes[i], cfg);
+        });
+        // the verifier decodes a track whole or takes it as it is
+        if (!std::ranges::all_of(fresh, &alacout::PacketResult::parsed)) return give_up(t, "it has a packet alacout doesn't know");
+        for (const auto& packet : fresh) t.put(packet.data.data(), packet.data.size());
+        t.chunk.clear();
+        t.chunk_sizes.clear();
+    }
+
     std::vector<Bytes> unusable(const AudioTrack& t) const {
         Logger::log(LogLevel::Warning, "New frames of track " + std::to_string(t.info.number) + " don't match, some left as they were: " + input.string(), tag);
         return {};
@@ -308,13 +341,14 @@ MkvAudio::MkvAudio(fs::path input, const ProcessingOptions& options, const std::
 
 MkvAudio::~MkvAudio() = default;
 
-bool MkvAudio::wants(const MkvTrackInfo& track) { return track.codec == "A_FLAC" || track.codec == "A_MPEG/L3"; }
+bool MkvAudio::wants(const MkvTrackInfo& track) { return track.codec == "A_FLAC" || track.codec == "A_ALAC" || track.codec == "A_MPEG/L3"; }
 
 void MkvAudio::add(const MkvTrackInfo& track, const std::uint8_t* frame, const std::size_t size) {
     AudioTrack& t = impl_->track_for(track);
     if (t.given_up) return;
     t.before += size;
     if (track.codec == "A_FLAC") impl_->add_flac(t, frame, size);
+    else if (track.codec == "A_ALAC") impl_->add_alac(t, frame, size);
     else t.put(frame, size);
 }
 
@@ -323,8 +357,10 @@ std::vector<MkvTrackFrames> MkvAudio::finish() {
     for (auto& [number, t] : impl_->tracks) {
         if (t.given_up) continue;
         const bool flac = t.info.codec == "A_FLAC";
-        if (flac) {
-            impl_->encode_chunk(t);
+        if (flac || t.info.codec == "A_ALAC") {
+            if (flac) impl_->encode_chunk(t);
+            else impl_->encode_alac(t);
+            if (t.given_up) continue;
             t.out.close();
             if (!t.out) throw std::runtime_error("can't write " + t.file.string());
         } else if (!impl_->pack_mp3(t)) {

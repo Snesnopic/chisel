@@ -7,6 +7,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/audio_metadata_util.hpp"
 #include "../../include/sparse_rewrite_util.hpp"
+#include "../utils/alac_config.hpp"
 #include "file_utils.hpp"
 #include <algorithm>
 #include <array>
@@ -425,12 +426,10 @@ bool mdat_bytes_equal(const fs::path& a, const fs::path& b, const MdatSummary& s
     return true;
 }
 
-} // namespace
-
-void Mp4Processor::recompress(const fs::path& input,
-                              const fs::path& output, const ProcessingOptions &options) {
-    Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
-
+/**
+ * @brief Writes a copy of an MP4 file without the bytes that aren't needed.
+ */
+void clean_container(const fs::path& input, const fs::path& output, const bool preserve_metadata, const std::string_view tag) {
     std::ifstream in(input, std::ios::binary);
     if (!in) throw std::runtime_error("Mp4Processor: cannot open " + input.string());
     in.seekg(0, std::ios::end);
@@ -439,29 +438,29 @@ void Mp4Processor::recompress(const fs::path& input,
 
     Mp4CleanupPlan plan;
     try {
-        plan.scan(in, file_size, options.preserve_metadata);
+        plan.scan(in, file_size, preserve_metadata);
         uint64_t removed = 0;
         for (const auto& [start, length] : plan.removed_ranges) removed += length;
         if (removed >= file_size) throw DamagedMp4("nothing but padding or metadata");
     } catch (const DamagedMp4& e) {
-        Logger::log(LogLevel::Warning, "Damaged MP4 (" + std::string(e.what()) + "), left as is: " + input.string(), get_name());
+        Logger::log(LogLevel::Warning, "Damaged MP4 (" + std::string(e.what()) + "), left as is: " + input.string(), tag);
         fs::copy_file(input, output, fs::copy_options::overwrite_existing);
         return;
     }
 
     if (plan.has_fragments) {
-        Logger::log(LogLevel::Warning, "Fragmented MP4, skipping container cleanup: " + input.string(), get_name());
-        AudioMetadataUtil::placeholderCopyRecompress(input, output, get_name());
+        Logger::log(LogLevel::Warning, "Fragmented MP4, skipping container cleanup: " + input.string(), tag);
+        AudioMetadataUtil::placeholderCopyRecompress(input, output, tag);
         return;
     }
 
     if (plan.has_fixed_offsets) {
-        Logger::log(LogLevel::Info, "MP4 with file offsets chisel can't update, container left as is: " + input.string(), get_name());
+        Logger::log(LogLevel::Info, "MP4 with file offsets chisel can't update, container left as is: " + input.string(), tag);
     }
 
     if (plan.removed_ranges.empty()) {
-        AudioMetadataUtil::placeholderCopyRecompress(input, output, get_name());
-        Logger::log(LogLevel::Debug, "Nothing to strip for " + input.string(), get_name());
+        AudioMetadataUtil::placeholderCopyRecompress(input, output, tag);
+        Logger::log(LogLevel::Debug, "Nothing to strip for " + input.string(), tag);
         return;
     }
 
@@ -471,6 +470,42 @@ void Mp4Processor::recompress(const fs::path& input,
         SparseRewriteUtil::stream_copy_with_skips(in, out, file_size, plan.removed_ranges);
     }
     apply_patches(output, plan);
+}
+
+/**
+ * @brief Whether both files hold the same, once their ALAC packets are decoded.
+ */
+bool alac_equal(const fs::path& a, const fs::path& b, const std::string_view tag) {
+    const alacout::Config cfg = alac_config(tag);
+    if (alacout::verify_equal(a, b, cfg)) return true;
+
+    // the new file may have lost its metadata too: take it away from the old one and look again
+    struct TempDir {
+        fs::path path;
+        std::string_view tag;
+        ~TempDir() { cleanup_temp_dir(path, tag); }
+    } const dir{.path = make_temp_dir_for(a, "mp4-verify"), .tag = tag};
+    const fs::path plain = dir.path / "plain.mp4";
+    clean_container(a, plain, false, tag);
+    const auto sa = summarize(a);
+    const auto sp = summarize(plain);
+    return sa.track_count == sp.track_count && sa.sample_counts == sp.sample_counts && mdat_bytes_equal(a, plain, sa, sp) &&
+           alacout::verify_equal(plain, b, cfg);
+}
+
+} // namespace
+
+void Mp4Processor::recompress(const fs::path& input,
+                              const fs::path& output, const ProcessingOptions &options) {
+    Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
+
+    clean_container(input, output, options.preserve_metadata, get_name());
+    // files it can't do, and those without ALAC, stay as they are
+    alacout::Stats stats;
+    if (alacout::pack_file(output, output, alac_config(get_name()), &stats) && stats.packets_total > 0) {
+        Logger::log(LogLevel::Info, "ALAC: " + std::to_string(stats.packet_bytes_in) + " -> " + std::to_string(stats.packet_bytes_out) + " bytes, " +
+                    std::to_string(stats.packets_skipped) + " of " + std::to_string(stats.packets_total) + " packets not decoded: " + input.string(), get_name());
+    }
 
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
 }
@@ -489,7 +524,7 @@ bool Mp4Processor::raw_equal(const fs::path& a, const fs::path& b) const {
         const auto sb = summarize(b);
         if (sa.track_count != sb.track_count) return false;
         if (sa.sample_counts != sb.sample_counts) return false;
-        return mdat_bytes_equal(a, b, sa, sb);
+        return mdat_bytes_equal(a, b, sa, sb) || alac_equal(a, b, get_name());
     } catch (const std::exception& e) {
         Logger::log(LogLevel::Warning, std::string("raw_equal: ") + e.what(), get_name());
         return false;
