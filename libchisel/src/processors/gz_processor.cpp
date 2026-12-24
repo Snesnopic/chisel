@@ -8,7 +8,10 @@
 #include "../../include/thread_pool.hpp"
 #include "../../include/zopfli_compressor.hpp"
 #include <libdeflate.h>
+#include <algorithm>
 #include <fstream>
+#include <memory>
+#include <numeric>
 #include <vector>
 #include <stdexcept>
 #include <cstring>
@@ -240,6 +243,28 @@ std::size_t fast_deflate_size(const std::vector<uint8_t>& raw) {
     return size;
 }
 
+// libdeflate keeps one core busy from start to end and can't be stopped: on big inputs, pieces run first
+constexpr std::size_t kPieceSize = std::size_t{8} << 20;
+// what a cut costs, with room to spare: about 1 KB on text and executables
+constexpr std::size_t kCutCost = 4096;
+
+// the least the best level makes of raw as a whole, judging by its pieces
+std::size_t estimate_deflate_size(const std::vector<uint8_t>& raw) {
+    const std::size_t pieces = (raw.size() + kPieceSize - 1) / kPieceSize;
+    std::vector<std::size_t> sizes(pieces);
+    run_parallel(pieces, [&](const std::size_t i) {
+        const std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> best(
+            libdeflate_alloc_compressor(kGzDeflateLevel), libdeflate_free_compressor);
+        if (!best) throw std::runtime_error("GzProcessor: libdeflate_alloc_compressor failed");
+        const std::size_t begin = i * kPieceSize;
+        const std::size_t size = std::min(kPieceSize, raw.size() - begin);
+        std::vector<uint8_t> out(libdeflate_deflate_compress_bound(best.get(), size));
+        sizes[i] = libdeflate_deflate_compress(best.get(), raw.data() + begin, size, out.data(), out.size());
+    });
+    const std::size_t total = std::accumulate(sizes.begin(), sizes.end(), std::size_t{0});
+    return total - std::min(total, (pieces - 1) * kCutCost);
+}
+
 // ─── Process a single gz member ──────────────────────────────────────────────
 
 /**
@@ -316,7 +341,16 @@ bool process_member(Reader& r, Writer& w, const ProcessingOptions& options,
     const auto worth_zopfli = [&](const std::size_t size) {
         return static_cast<uint64_t>(size) * 100 <= static_cast<uint64_t>(raw.size()) * 90;
     };
-    if (worth_zopfli(fast_deflate_size(raw))) {
+    const bool shrinks = worth_zopfli(fast_deflate_size(raw));
+    if (shrinks && raw.size() > 2 * kPieceSize) {
+        std::size_t estimate = 0;
+        run_parallel(2, [&](const std::size_t i) { i == 0 ? void(estimate = estimate_deflate_size(raw)) : run_zopfli(); });
+        if (zopfli.size() < estimate) {
+            compressed.swap(zopfli);
+        } else {
+            run_libdeflate();
+        }
+    } else if (shrinks) {
         run_parallel(2, [&](const std::size_t i) { i == 0 ? run_libdeflate() : run_zopfli(); });
     } else {
         run_libdeflate();
