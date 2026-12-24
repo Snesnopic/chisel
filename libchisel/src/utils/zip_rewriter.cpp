@@ -737,6 +737,7 @@ std::optional<ZipManifest> read_zip_manifest(const fs::path& input, const fs::pa
         std::ofstream os(out, std::ios::binary);
         std::uint32_t crc = 0;
         const bool ok = os && stream_entry(in, e, [&](const std::uint8_t* data, const std::size_t n) {
+            check_stop();
             crc = crc_of(data, n, crc);
             os.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(n));
             return static_cast<bool>(os);
@@ -1017,7 +1018,14 @@ std::optional<ExtractedContent> extract_zip_package(const std::filesystem::path&
     content.temp_dir = make_temp_dir_for(input, prefix);
 
     // rewritten with its headers as they were, which libarchive's writer can't do
-    if (auto zip = read_zip_manifest(input, content.temp_dir, tag)) {
+    std::optional<ZipManifest> zip;
+    try {
+        zip = read_zip_manifest(input, content.temp_dir, tag);
+    } catch (const Interrupted&) {
+        cleanup_temp_dir(content.temp_dir, tag);
+        throw;
+    }
+    if (zip) {
         content.extracted_files = zip_manifest_files(*zip);
         content.extras = std::move(*zip);
         Logger::log(LogLevel::Debug, "Exiting prepare_extraction for " + input.string(), tag);

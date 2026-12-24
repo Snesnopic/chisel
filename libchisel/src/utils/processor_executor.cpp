@@ -601,6 +601,9 @@ namespace chisel {
             std::optional<std::string> extraction_error;
             try {
                 content = processor->prepare_extraction(current_path);
+            } catch (const Interrupted&) {
+                event_bus_.publish(FileAnalyzeSkippedEvent{.path=path, .parent_container=parent, .reason=SkipReason::Interrupted, .message="Interrupted"});
+                return;
             } catch (const std::exception& e) {
                 Logger::log(LogLevel::Error, "Exception during prepare_extraction for " + path.string() + ": " + e.what(), "Executor");
                 extraction_error = e.what();

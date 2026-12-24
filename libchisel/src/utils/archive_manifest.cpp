@@ -79,6 +79,7 @@ bool extract_data(archive* a, archive_entry* entry, const fs::path& out, const s
     la_int64_t end = 0;
     int r = ARCHIVE_OK;
     while ((r = archive_read_data_block(a, &block, &size, &offset)) == ARCHIVE_OK) {
+        check_stop();
         // sparse entries skip their holes
         if (offset != end) os.seekp(offset);
         os.write(static_cast<const char*>(block), static_cast<std::streamsize>(size));
@@ -223,6 +224,7 @@ std::optional<ArchiveManifest> read_archive_manifest(const fs::path& input, cons
     ArchiveManifest manifest;
     archive_entry* entry = nullptr;
     while ((r = archive_read_next_header(a.get(), &entry)) != ARCHIVE_EOF) {
+        check_stop();
         // a warning can mean a name or owner that didn't convert, which couldn't be written back
         if (r != ARCHIVE_OK) {
             Logger::log(LogLevel::Warning, "Can't read entry, left as it is: " + archive_error(a.get()), tag);
@@ -288,6 +290,7 @@ std::string compare_archive_manifest(const fs::path& rebuilt, const ArchiveManif
         std::ifstream in(item.data, std::ios::binary);
         if (!in) return name + ": can't read " + item.data.string();
         for (;;) {
+            check_stop();
             const la_ssize_t n = archive_read_data(a.get(), got.data(), got.size());
             if (n < 0) return name + ": " + text(archive_error_string(a.get()));
             in.read(want.data(), n);

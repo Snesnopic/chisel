@@ -242,41 +242,37 @@ static bool create_with_libarchive(const ArchiveManifest& manifest, const fs::pa
 
 // --- IProcessor implementation ---
 
-std::optional<ExtractedContent> ArchiveProcessor::prepare_extraction(const std::filesystem::path& input_path) {
-    Logger::log(LogLevel::Debug, "Entering prepare_extraction for " + input_path.string(), get_name());
-
-    ExtractedContent content;
-    content.original_path = input_path;
-    content.temp_dir = chisel::make_temp_dir_for(input_path, "archive");
+static std::optional<ExtractedContent> extract(ExtractedContent content, const std::string_view tag) {
+    const fs::path& input_path = content.original_path;
 
     // Detect format
     content.format = detect_format(input_path);
 
     if (!can_read_format(content.format)) {
-        Logger::log(LogLevel::Warning, "Unreadable or unrecognized format: " + input_path.filename().string(), get_name());
-        cleanup_temp_dir(content.temp_dir, get_name());
+        Logger::log(LogLevel::Warning, "Unreadable or unrecognized format: " + input_path.filename().string(), tag);
+        cleanup_temp_dir(content.temp_dir, tag);
         return std::nullopt;
     }
 
     // zips are rewritten with their headers as they were, which libarchive's writer can't do
     if (writes_as_zip(content.format)) {
-        if (auto zip = read_zip_manifest(input_path, content.temp_dir, get_name())) {
+        if (auto zip = read_zip_manifest(input_path, content.temp_dir, tag)) {
             content.extracted_files = zip_manifest_files(*zip);
             content.extras = std::move(*zip);
-            Logger::log(LogLevel::Info, "Extracted files: " + std::to_string(content.extracted_files.size()), get_name());
+            Logger::log(LogLevel::Info, "Extracted files: " + std::to_string(content.extracted_files.size()), tag);
             return content;
         }
         // libarchive would rebuild it from whatever entries it finds, leaving the rest out
         Logger::log(LogLevel::Warning, "Zip layout chisel can't read (damaged, split or holding records it doesn't handle), "
-                                       "left as is: " + input_path.string(), get_name());
-        cleanup_temp_dir(content.temp_dir, get_name());
+                                       "left as is: " + input_path.string(), tag);
+        cleanup_temp_dir(content.temp_dir, tag);
         return std::nullopt;
     }
 
-    auto manifest = read_archive_manifest(input_path, content.temp_dir, get_name());
+    auto manifest = read_archive_manifest(input_path, content.temp_dir, tag);
     if (!manifest) {
-        Logger::log(LogLevel::Warning, "Extraction failed, left as it is: " + input_path.filename().string(), get_name());
-        cleanup_temp_dir(content.temp_dir, get_name());
+        Logger::log(LogLevel::Warning, "Extraction failed, left as it is: " + input_path.filename().string(), tag);
+        cleanup_temp_dir(content.temp_dir, tag);
         return std::nullopt;
     }
 
@@ -287,11 +283,25 @@ std::optional<ExtractedContent> ArchiveProcessor::prepare_extraction(const std::
     Logger::log(
         LogLevel::Info,
         "Extracted files: " + std::to_string(content.extracted_files.size()),
-        get_name()
+        tag
     );
 
-    Logger::log(LogLevel::Debug, "Exiting prepare_extraction for " + input_path.string(), get_name());
+    Logger::log(LogLevel::Debug, "Exiting prepare_extraction for " + input_path.string(), tag);
     return content;
+}
+
+std::optional<ExtractedContent> ArchiveProcessor::prepare_extraction(const std::filesystem::path& input_path) {
+    Logger::log(LogLevel::Debug, "Entering prepare_extraction for " + input_path.string(), get_name());
+
+    ExtractedContent content;
+    content.original_path = input_path;
+    content.temp_dir = chisel::make_temp_dir_for(input_path, "archive");
+    try {
+        return extract(content, get_name());
+    } catch (const Interrupted&) {
+        cleanup_temp_dir(content.temp_dir, get_name());
+        throw;
+    }
 }
 
 std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions &options) {
@@ -356,7 +366,14 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
     }
 
     // only an archive that reads back as its manifest may replace the original
-    if (const std::string diff = compare_archive_manifest(tmp_archive, *manifest); !diff.empty()) {
+    std::string diff;
+    try {
+        diff = compare_archive_manifest(tmp_archive, *manifest);
+    } catch (const Interrupted&) {
+        fs::remove(tmp_archive, ec);
+        throw;
+    }
+    if (!diff.empty()) {
         fs::remove_all(content.temp_dir);
         fs::remove(tmp_archive, ec);
         throw std::runtime_error("ArchiveProcessor: the rebuilt archive differs from its source at " + diff);
