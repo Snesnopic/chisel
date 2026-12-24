@@ -19,7 +19,8 @@ namespace chisel {
 
     std::vector<unsigned char> ZopfliCompressor::compress(const std::span<const unsigned char> input,
                                                           const unsigned iterations,
-                                                          const ZopfliFormat format) {
+                                                          const ZopfliFormat format,
+                                                          const std::size_t history) {
         ZopfliOptions opts;
         ZopfliInitOptions(&opts);
 
@@ -50,7 +51,11 @@ namespace chisel {
                 ZopfliZlibCompress(&opts, input.data(), input.size(), &out_data, &out_size);
                 break;
             case ZopfliFormat::DEFLATE:
-                ZopfliDeflate(&opts,2,1, input.data(), input.size(), &bp, &out_data, &out_size);
+                if (history > 0) {
+                    ZopfliDeflatePart(&opts, 2, 1, input.data(), history, input.size(), &bp, &out_data, &out_size);
+                } else {
+                    ZopfliDeflate(&opts,2,1, input.data(), input.size(), &bp, &out_data, &out_size);
+                }
                 break;
             case ZopfliFormat::GZIP:
                 ZopfliGzipCompress(&opts, input.data(), input.size(), &out_data, &out_size);

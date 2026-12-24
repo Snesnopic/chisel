@@ -12,6 +12,7 @@
 
 #include <vector>
 #include <span>
+#include <cstddef>
 #include <cstdint>
 
 namespace chisel {
@@ -51,12 +52,14 @@ namespace chisel {
          * @param input The raw input data to be compressed.
          * @param iterations Number of Zopfli iterations (0 defaults to 15).
          * @param format The desired output container format (ZLIB, DEFLATE, or GZIP).
+         * @param history How many of the first bytes the reader already has: matches reach into them (DEFLATE only).
          * @return A vector containing the compressed data.
          */
         static std::vector<unsigned char> compress(
             std::span<const unsigned char> input,
             unsigned iterations,
-            ZopfliFormat format = ZopfliFormat::ZLIB
+            ZopfliFormat format = ZopfliFormat::ZLIB,
+            std::size_t history = 0
         );
     };
 

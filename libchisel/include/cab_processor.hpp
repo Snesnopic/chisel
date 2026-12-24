@@ -18,7 +18,7 @@
 namespace chisel {
 
 /**
- * @brief Recompresses MSZIP blocks in MSCF cabinets with libdeflate level 12.
+ * @brief Recompresses MSZIP blocks in MSCF cabinets with zopfli, each one matching into the blocks before it.
  * @details Skips multi-volume, signed, or per-folder/data reserved CABs; copies non-MSZIP folders verbatim.
  * @see https://github.com/Snesnopic/chisel/wiki/CabProcessor
  */
@@ -54,7 +54,7 @@ public:
 
     // --- operations ---
 
-    /// @brief Recompresses MSZIP CFDATA blocks with libdeflate 12, stripping empty RESERVE headers if smaller.
+    /// @brief Recompresses MSZIP CFDATA blocks with zopfli, stripping empty RESERVE headers if smaller.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path,
                     const ProcessingOptions& options) override;

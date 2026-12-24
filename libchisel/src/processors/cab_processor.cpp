@@ -5,8 +5,12 @@
 #include "../../include/cab_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
-#include <libdeflate.h>
+#include "../../include/thread_pool.hpp"
+#include "../../include/zopfli_compressor.hpp"
+#include <zlib.h>
+#include <algorithm>
 #include <fstream>
+#include <span>
 #include <vector>
 #include <stdexcept>
 #include <cstring>
@@ -52,27 +56,28 @@
  *     char[]    szName        NUL-terminated filename
  *
  *   CFDATA blocks (referenced by each CFFOLDER):
- *     uint32    csum          Adler-style checksum (or 0)
+ *     uint32    csum          XOR of the block's 32-bit words (or 0)
  *     uint16    cbData        compressed data size
  *     uint16    cbUncomp      uncompressed data size
  *     uint8[cbData] ab        compressed payload
  *
  *   For MSZIP (typeCompress == 0x0001), each CFDATA block's payload starts
  *   with the two-byte magic "CK" followed by a raw DEFLATE stream
- *   (i.e. zlib without the zlib wrapper, just raw deflate bytes).
+ *   (i.e. zlib without the zlib wrapper, just raw deflate bytes).  Each
+ *   stream is complete, but its matches reach back into the 32 KB of the
+ *   folder's data before it: a block can't be read without the ones before.
  *
  * Strategy:
  *   1. Parse header, extended header (if any), folders, files.
- *   2. For each MSZIP folder, read all CFDATA blocks, decompress the raw
- *      DEFLATE payload (stripping the "CK" magic), re-compress with
- *      libdeflate at level 12 (maximum), prepend the "CK" magic again.
+ *   2. Decode each MSZIP folder in order, then compress its blocks again
+ *      with zopfli, each with the data before it as history, and keep a
+ *      block's old payload when the new one isn't smaller.
  *   3. Rebuild the CAB: recompute offsets, update cbCabinet, strip any
  *      reserved extension in the header (they indicated unsigned / empty
  *      signing space — we already skip signed files), clear flags & 0x0004.
  *   4. The CFFILE table is copied verbatim (file metadata is preserved).
- *   5. CFDATA checksums: the CAB spec defines a specific checksum algorithm.
- *      Setting it to 0 is explicitly valid ("checksum omitted") and is what
- *      most modern CAB writers do for MSZIP blocks.
+ *   5. CFDATA checksums are checked first, then computed for the new
+ *      payloads; a block that had none (0) stays without.
  */
 
 namespace chisel {
@@ -87,7 +92,7 @@ constexpr uint16_t kFlagNextCab   = 0x0002; ///< NEXT_CABINET
 constexpr uint16_t kCompNone      = 0x0000;
 constexpr uint16_t kCompMszip     = 0x0001;
 constexpr uint8_t  kMszipMagic[2] = { 'C', 'K' };
-constexpr int      kCabDeflateLevel  = 12; ///< libdeflate max level
+constexpr std::size_t kMszipWindow = 32768; ///< how far back a block may reach
 
 // ─── layout structs ──────────────────────────────────────────────────────────
 
@@ -139,7 +144,7 @@ public:
 class NotMscf final : public std::exception {};
 
 void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::path& input_path,
-                    const std::filesystem::path& output_path);
+                    const std::filesystem::path& output_path, const ProcessingOptions& options);
 
 struct Span {
     const uint8_t* data;
@@ -160,52 +165,98 @@ struct Span {
     const uint8_t* cur() const { return data + pos; }
 };
 
-// ─── MSZIP decompress ─────────────────────────────────────────────────────────
+// ─── CFDATA blocks ────────────────────────────────────────────────────────────
+
+struct Block {
+    std::span<const uint8_t> payload;
+    uint16_t uncompressed;
+    bool checksummed;
+};
+
+uint32_t xor_words(const std::span<const uint8_t> data, uint32_t sum) {
+    std::size_t i = 0;
+    for (; i + 4 <= data.size(); i += 4)
+        sum ^= uint32_t{data[i]} | uint32_t{data[i + 1]} << 8 | uint32_t{data[i + 2]} << 16 | uint32_t{data[i + 3]} << 24;
+    // the last 1-3 bytes go in the other way around
+    uint32_t rest = 0;
+    for (; i < data.size(); ++i) rest = rest << 8 | data[i];
+    return sum ^ rest;
+}
+
+// header is what follows csum in a CFDATA: the two sizes and any reserved bytes
+uint32_t block_checksum(const std::span<const uint8_t> payload, const std::span<const uint8_t> header) {
+    return xor_words(header, xor_words(payload, 0));
+}
+
+std::vector<Block> read_blocks(const std::vector<uint8_t>& cab, const CfFolder& folder, const CfHeaderExt& ext) {
+    Span in{ cab.data(), cab.size() };
+    in.skip(folder.coffCabStart);
+    std::vector<Block> blocks;
+    blocks.reserve(folder.cCFDATA);
+    for (uint16_t i = 0; i < folder.cCFDATA; ++i) {
+        const uint8_t* start = in.cur();
+        CfData block{};
+        in.read(&block, sizeof(block));
+        in.skip(ext.cbCFData);
+        const std::span header(start + sizeof(uint32_t), in.cur());
+        const std::span payload(in.cur(), std::size_t{block.cbData});
+        in.skip(block.cbData);
+        if (block.csum != 0 && block.csum != block_checksum(payload, header))
+            throw DamagedCab("data block with a wrong checksum");
+        blocks.push_back({ payload, block.cbUncomp, block.csum != 0 });
+    }
+    return blocks;
+}
+
+// ─── MSZIP ────────────────────────────────────────────────────────────────────
 
 /**
- * @brief Decompress a single MSZIP CFDATA payload.
- *
- * MSZIP payload = "CK" + raw DEFLATE stream.  The uncompressed size is
- * given by the CFDATA.cbUncomp field.
+ * @brief Decodes an MSZIP folder: every payload is "CK" and a raw DEFLATE stream that may refer to the data before it.
  */
-std::vector<uint8_t> mszip_decompress(const uint8_t* src, const std::size_t src_len, const std::size_t uncomp_len) {
-    if (src_len < 2 || src[0] != kMszipMagic[0] || src[1] != kMszipMagic[1])
-        throw DamagedCab("MSZIP block without its 'CK' signature");
+std::vector<uint8_t> mszip_decompress(const std::vector<Block>& blocks) {
+    std::size_t total = 0;
+    for (const auto& block : blocks) total += block.uncompressed;
+    std::vector<uint8_t> out(total);
 
-    libdeflate_decompressor* dec = libdeflate_alloc_decompressor();
-    if (!dec) throw std::runtime_error("CabProcessor: libdeflate_alloc_decompressor failed");
+    z_stream z{};
+    if (inflateInit2(&z, -MAX_WBITS) != Z_OK) throw std::runtime_error("CabProcessor: inflateInit2 failed");
+    struct InflateEnd {
+        z_stream* z;
+        ~InflateEnd() { inflateEnd(z); }
+    } const guard{&z};
 
-    std::vector<uint8_t> out(uncomp_len);
-    std::size_t actual = 0;
-    const libdeflate_result res = libdeflate_deflate_decompress(
-        dec,
-        src + 2, src_len - 2,  // skip "CK"
-        out.data(), uncomp_len,
-        &actual
-    );
-    libdeflate_free_decompressor(dec);
-
-    if (res != LIBDEFLATE_SUCCESS)
-        throw std::runtime_error("CabProcessor: DEFLATE decompression failed (code " + std::to_string(res) + ")");
-    if (actual != uncomp_len)
-        throw std::runtime_error("CabProcessor: decompressed size mismatch");
-
+    std::size_t done = 0;
+    for (const auto& block : blocks) {
+        check_stop();
+        if (block.payload.size() < 2 || block.payload[0] != kMszipMagic[0] || block.payload[1] != kMszipMagic[1])
+            throw DamagedCab("MSZIP block without its 'CK' signature");
+        const std::size_t history = std::min(done, kMszipWindow);
+        if (inflateReset(&z) != Z_OK ||
+            (history > 0 && inflateSetDictionary(&z, out.data() + done - history, static_cast<uInt>(history)) != Z_OK))
+            throw std::runtime_error("CabProcessor: inflateSetDictionary failed");
+        z.next_in = const_cast<Bytef*>(block.payload.data() + 2);
+        z.avail_in = static_cast<uInt>(block.payload.size() - 2);
+        // zlib refuses a null output pointer, which an empty folder would give
+        uint8_t none = 0;
+        z.next_out = block.uncompressed > 0 ? out.data() + done : &none;
+        z.avail_out = block.uncompressed;
+        if (inflate(&z, Z_FINISH) != Z_STREAM_END || z.avail_out != 0)
+            throw DamagedCab("MSZIP block that doesn't decode to its declared size");
+        done += block.uncompressed;
+    }
     return out;
 }
 
 /**
- * @brief Compress a raw buffer into an MSZIP CFDATA payload ("CK" + raw DEFLATE).
+ * @brief Compresses size bytes of raw from start into an MSZIP payload, with the data before them as history.
  */
-std::vector<uint8_t> mszip_compress(libdeflate_compressor* comp,
-                                    const uint8_t* src, const std::size_t src_len) {
-    const std::size_t bound = libdeflate_deflate_compress_bound(comp, src_len);
-    std::vector<uint8_t> out(2 + bound);
-    out[0] = kMszipMagic[0];
-    out[1] = kMszipMagic[1];
-    const std::size_t actual = libdeflate_deflate_compress(comp, src, src_len, out.data() + 2, bound);
-    if (actual == 0)
-        throw std::runtime_error("CabProcessor: libdeflate_deflate_compress failed");
-    out.resize(2 + actual);
+std::vector<uint8_t> mszip_compress(const std::vector<uint8_t>& raw, const std::size_t start, const std::size_t size,
+                                    const unsigned iterations) {
+    const std::size_t history = std::min(start, kMszipWindow);
+    std::vector<uint8_t> out = ZopfliCompressor::compress(std::span(raw).subspan(start - history, history + size),
+                                                          iterations, ZopfliFormat::DEFLATE, history);
+    if (out.empty()) throw std::runtime_error("CabProcessor: zopfli gave no output");
+    out.insert(out.begin(), std::begin(kMszipMagic), std::end(kMszipMagic));
     return out;
 }
 
@@ -268,24 +319,13 @@ std::vector<uint8_t> decode_cab_payload(const std::filesystem::path& path) {
 
     std::vector<uint8_t> payload;
     for (const auto& folder : folders) {
-        Span fr{ in_data.data(), in_data.size() };
-        fr.skip(folder.coffCabStart);
-
-        for (uint16_t bi = 0; bi < folder.cCFDATA; ++bi) {
-            CfData block{};
-            fr.read(&block, sizeof(block));
-            if (ext.cbCFData > 0) fr.skip(ext.cbCFData);
-
-            const uint8_t* data_ptr = fr.cur();
-            fr.skip(block.cbData);
-
-            if (folder.typeCompress == kCompMszip) {
-                auto raw = mszip_decompress(data_ptr, block.cbData, block.cbUncomp);
-                payload.insert(payload.end(), raw.begin(), raw.end());
-            } else {
-                // stored or unsupported (Quantum/LZX) — verbatim payload
-                payload.insert(payload.end(), data_ptr, data_ptr + block.cbData);
-            }
+        const auto blocks = read_blocks(in_data, folder, ext);
+        if (folder.typeCompress == kCompMszip) {
+            const auto raw = mszip_decompress(blocks);
+            payload.insert(payload.end(), raw.begin(), raw.end());
+        } else {
+            // stored or unsupported (Quantum/LZX) — verbatim payload
+            for (const auto& block : blocks) payload.insert(payload.end(), block.payload.begin(), block.payload.end());
         }
     }
 
@@ -298,7 +338,7 @@ std::vector<uint8_t> decode_cab_payload(const std::filesystem::path& path) {
 
 void CabProcessor::recompress(const std::filesystem::path& input_path,
                                const std::filesystem::path& output_path,
-                               const ProcessingOptions& /*options*/) {
+                               const ProcessingOptions& options) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input_path.string(), get_name());
 
     const auto in_data = read_file(input_path);
@@ -307,7 +347,7 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
             throw std::runtime_error("CabProcessor: failed to write output");
     };
     try {
-        recompress_cab(in_data, input_path, output_path);
+        recompress_cab(in_data, input_path, output_path, options);
     } catch (const DamagedCab& e) {
         Logger::log(LogLevel::Warning, "Damaged CAB (" + std::string(e.what()) + "), left as is: " + input_path.string(), get_name());
         keep_original();
@@ -320,7 +360,7 @@ void CabProcessor::recompress(const std::filesystem::path& input_path,
 namespace {
 
 void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::path& input_path,
-                    const std::filesystem::path& output_path) {
+                    const std::filesystem::path& output_path, const ProcessingOptions& options) {
     if (in_data.size() < sizeof(CfHeader)) {
         if (in_data.size() < 4 || std::memcmp(in_data.data(), kMscfSig, 4) != 0) throw NotMscf();
         throw DamagedCab("shorter than a cabinet header");
@@ -354,6 +394,14 @@ void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::
         return;
     }
 
+    if (hdr.cbCabinet > in_data.size()) throw DamagedCab("shorter than its header says");
+    if (hdr.cbCabinet < in_data.size()) {
+        // whoever put data after the cabinet may look for it at a fixed place
+        Logger::log(LogLevel::Info, "CAB with data after its end, left as is: " + input_path.string(), "CabProcessor");
+        if (!write_file(output_path, in_data)) throw std::runtime_error("CabProcessor: failed to write output");
+        return;
+    }
+
     // ── Parse CFFFOLDERs ──────────────────────────────────────────────────────
     std::vector<CfFolder> folders(hdr.cFolders);
     for (uint16_t i = 0; i < hdr.cFolders; ++i) {
@@ -380,69 +428,37 @@ void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::
         in_data.begin() + static_cast<ptrdiff_t>(files_end));
 
     // ── Recompress MSZIP folders ──────────────────────────────────────────────
-    libdeflate_compressor* comp = libdeflate_alloc_compressor(kCabDeflateLevel);
-    if (!comp) throw std::runtime_error("CabProcessor: libdeflate_alloc_compressor failed");
-
-    struct RecompressedFolder {
-        std::vector<std::vector<uint8_t>> blocks; ///< recompressed CFDATA payloads
-        std::vector<uint16_t> uncomp_sizes;         ///< original uncompressed sizes per block
-        uint16_t type_compress;
+    struct NewBlock {
+        std::vector<uint8_t> payload;
+        uint16_t uncompressed;
+        bool checksummed;
     };
-
-    std::vector<RecompressedFolder> result_folders(hdr.cFolders);
+    std::vector<std::vector<NewBlock>> result_folders(hdr.cFolders);
     bool any_improvement = false;
 
     for (uint16_t fi = 0; fi < hdr.cFolders; ++fi) {
-        const auto& folder = folders[fi];
-        result_folders[fi].type_compress = folder.typeCompress;
+        const auto blocks = read_blocks(in_data, folders[fi], ext);
+        auto& result = result_folders[fi];
+        result.reserve(blocks.size());
+        for (const auto& block : blocks)
+            result.push_back({ { block.payload.begin(), block.payload.end() }, block.uncompressed, block.checksummed });
+        if (folders[fi].typeCompress != kCompMszip) continue; // stored, Quantum or LZX
 
-        if (folder.typeCompress != kCompMszip && folder.typeCompress != kCompNone) {
-            // Quantum / LZX — not handled; copy blocks as-is
-            Span fr{ in_data.data(), in_data.size() };
-            fr.skip(folder.coffCabStart);
-            for (uint16_t bi = 0; bi < folder.cCFDATA; ++bi) {
-                CfData block{};
-                fr.read(&block, sizeof(block));
-                if (ext.cbCFData > 0) fr.skip(ext.cbCFData);
-                std::vector<uint8_t> payload(block.cbData);
-                fr.read(payload.data(), block.cbData);
-                result_folders[fi].blocks.push_back(std::move(payload));
-                result_folders[fi].uncomp_sizes.push_back(block.cbUncomp);
-            }
-            continue;
-        }
-
-        Span fr{ in_data.data(), in_data.size() };
-        fr.skip(folder.coffCabStart);
-
-        for (uint16_t bi = 0; bi < folder.cCFDATA; ++bi) {
-            CfData block{};
-            fr.read(&block, sizeof(block));
-            if (ext.cbCFData > 0) fr.skip(ext.cbCFData);
-
-            std::vector<uint8_t> old_payload(block.cbData);
-            fr.read(old_payload.data(), block.cbData);
-
-            if (folder.typeCompress == kCompNone) {
-                // Stored blocks — just copy
-                result_folders[fi].blocks.push_back(old_payload);
-                result_folders[fi].uncomp_sizes.push_back(block.cbUncomp);
-                continue;
-            }
-
-            // MSZIP: decompress → recompress
-            auto raw = mszip_decompress(old_payload.data(), old_payload.size(), block.cbUncomp);
-            auto new_payload = mszip_compress(comp, raw.data(), raw.size());
-
-            if (new_payload.size() < old_payload.size())
-                any_improvement = true;
-
-            result_folders[fi].blocks.push_back(std::move(new_payload));
-            result_folders[fi].uncomp_sizes.push_back(block.cbUncomp);
-        }
+        const auto raw = mszip_decompress(blocks);
+        const auto iterations = options.zopfli_iterations(raw.size());
+        std::vector<std::size_t> starts(blocks.size());
+        for (std::size_t i = 1; i < blocks.size(); ++i) starts[i] = starts[i - 1] + blocks[i - 1].uncompressed;
+        // a block's history is plain data, so each one is compressed on its own
+        run_parallel(blocks.size(), [&](const std::size_t i) {
+            const auto& old = blocks[i];
+            // data that barely shrinks gains little from zopfli at many times the cost, as in zip entries
+            if (old.payload.size() * 100 > std::size_t{old.uncompressed} * 90) return;
+            auto payload = mszip_compress(raw, starts[i], old.uncompressed, iterations);
+            if (payload.size() < old.payload.size()) result[i].payload = std::move(payload);
+        });
+        for (std::size_t i = 0; i < blocks.size(); ++i)
+            any_improvement |= result[i].payload.size() < blocks[i].payload.size();
     }
-
-    libdeflate_free_compressor(comp);
 
     if (!any_improvement) {
         Logger::log(LogLevel::Debug, "No improvement from MSZIP recompression, keeping original", "CabProcessor");
@@ -464,9 +480,7 @@ void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::
     std::size_t cur_offset = data_start;
     for (uint16_t fi = 0; fi < hdr.cFolders; ++fi) {
         new_folder_offsets[fi] = static_cast<uint32_t>(cur_offset);
-        for (size_t bi = 0; bi < result_folders[fi].blocks.size(); ++bi) {
-            cur_offset += sizeof(CfData) + result_folders[fi].blocks[bi].size();
-        }
+        for (const auto& block : result_folders[fi]) cur_offset += sizeof(CfData) + block.payload.size();
     }
     std::size_t total_size = cur_offset;
 
@@ -498,17 +512,16 @@ void recompress_cab(const std::vector<uint8_t>& in_data, const std::filesystem::
 
     // CFDATA blocks
     for (uint16_t fi = 0; fi < hdr.cFolders; ++fi) {
-        for (size_t bi = 0; bi < result_folders[fi].blocks.size(); ++bi) {
-            const auto& payload = result_folders[fi].blocks[bi];
+        for (const auto& block : result_folders[fi]) {
             CfData new_block{};
-            new_block.csum    = 0; // omitted checksum
-            new_block.cbData  = static_cast<uint16_t>(payload.size());
-            new_block.cbUncomp = result_folders[fi].uncomp_sizes[bi];
+            new_block.cbData   = static_cast<uint16_t>(block.payload.size());
+            new_block.cbUncomp = block.uncompressed;
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&new_block);
+            if (block.checksummed)
+                new_block.csum = block_checksum(block.payload, { bytes + sizeof(uint32_t), bytes + sizeof(new_block) });
 
-            out.insert(out.end(),
-                reinterpret_cast<const uint8_t*>(&new_block),
-                reinterpret_cast<const uint8_t*>(&new_block) + sizeof(new_block));
-            out.insert(out.end(), payload.begin(), payload.end());
+            out.insert(out.end(), bytes, bytes + sizeof(new_block));
+            out.insert(out.end(), block.payload.begin(), block.payload.end());
         }
     }
 
