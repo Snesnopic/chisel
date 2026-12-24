@@ -22,7 +22,7 @@
 namespace chisel {
 
     /**
-     * @brief Optimizes MKV/MKA/WebM containers via mkclean and extracts cover art via AudioMetadataUtil.
+     * @brief Rewrites MKV/MKA/WebM containers, recompresses their FLAC and MP3 tracks and extracts image attachments.
      * @see https://github.com/Snesnopic/chisel/wiki/MkvProcessor
      */
     class MkvProcessor final : public IProcessor {
@@ -55,7 +55,7 @@ namespace chisel {
         // --- operations ---
 
         /**
-         * @brief Runs mkclean (--optimize --unsafe --quiet --keep-info) and keeps output only if raw_equal() passes.
+         * @brief Recompresses the audio tracks (MkvAudio) and writes the container again (MkvRewriter). What can't be read is left as is.
          * @param input Path to the source MKV/WebM file.
          * @param output Path to write the optimized file.
          * @param options Processing options.

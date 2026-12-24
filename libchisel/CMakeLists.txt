@@ -94,9 +94,13 @@ set(LIBCHISEL_SOURCES
         src/utils/archive_manifest.cpp
         src/utils/zip_rewriter.cpp
         include/mkv_tracks.hpp
+        include/mkv_writer.hpp
         include/tiff_rewriter.hpp
         src/utils/tiff_rewriter.cpp
         src/utils/mkv_tracks.cpp
+        src/utils/mkv_writer.cpp
+        src/utils/mkv_audio.cpp
+        src/utils/audio_frames.cpp
         include/audio_metadata_util.hpp
         src/utils/audio_metadata_util.cpp
         src/utils/base64_utils.cpp
@@ -205,6 +209,7 @@ target_include_directories(libchisel SYSTEM PRIVATE
         ${libflac_SOURCE_DIR}/include
         ${libflac_BINARY_DIR}/include
         ${CMAKE_SOURCE_DIR}/third_party/flacoutcpp/include
+        ${CMAKE_SOURCE_DIR}/third_party/mp3packercpp/third_party/minimp3
         ${CMAKE_SOURCE_DIR}/third_party/optigif/include
         ${libpng_SOURCE_DIR}
         ${libpng_BINARY_DIR}

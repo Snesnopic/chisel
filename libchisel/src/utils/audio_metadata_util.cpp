@@ -371,13 +371,6 @@ bool setFlacBlockLength(TagLib::ByteVector& block) {
 // marks the covers of an Ogg FLAC stream that come from its PICTURE blocks rather than its comments
 struct OggFlacPictureBlock {};
 
-// which Matroska attachment an extracted file came from
-struct MatroskaAttachment {
-    unsigned long long uid = 0;
-    TagLib::String file_name;
-    TagLib::String media_type;
-};
-
 // the header packets of an Ogg FLAC stream that hold a PICTURE block TagLib can read
 std::vector<unsigned int> oggFlacPicturePackets(TagLib::Ogg::File& file) {
     std::vector<unsigned int> packets;
@@ -948,7 +941,7 @@ AudioExtractionState AudioMetadataUtil::extractCovers(const std::filesystem::pat
     if (auto *mkvFile = dynamic_cast<TagLib::Matroska::File*>(file_ref)) {
         const auto *attachments = mkvFile->attachments();
         if (!attachments) return state;
-        // TagLib would write a random uid in place of a missing one, so they all stay as they are
+        // an attachment is found again by its uid
         if (std::ranges::any_of(attachments->attachedFileList(),
                                 [](const TagLib::Matroska::AttachedFile &file) { return file.uid() == 0; })) {
             Logger::log(LogLevel::Debug, "Attachment without a UID, attachments left as they are: " +
@@ -976,8 +969,7 @@ AudioExtractionState AudioMetadataUtil::extractCovers(const std::filesystem::pat
             info.mime_type = mime;
             info.picture_type = defaultFrontCoverType();
             info.description = file.description().to8Bit(true);
-            info.format_specific = MatroskaAttachment{.uid = file.uid(), .file_name = file.fileName(),
-                                                      .media_type = file.mediaType()};
+            info.format_specific = MatroskaAttachment{.uid = file.uid(), .file_name = file_name, .media_type = mime};
             state.extracted_covers.push_back(std::move(info));
         }
         return state;
@@ -1157,43 +1149,6 @@ bool AudioMetadataUtil::rebuildCovers(const std::filesystem::path &input_path,
     // ogg opus
     if (auto *oggOpus = dynamic_cast<TagLib::Ogg::Opus::File*>(file_ref)) {
         return rebuildOggPictures(*oggOpus, OggCodec::Opus, state.extracted_covers);
-    }
-
-    // mkv (matroska / webm)
-    if (auto *mkvFile = dynamic_cast<TagLib::Matroska::File*>(file_ref)) {
-        auto *attachments = mkvFile->attachments();
-        if (!attachments) return true;
-        const TagLib::Matroska::Attachments::AttachedFileList files = attachments->attachedFileList();
-        const auto same_attachment = [](const TagLib::Matroska::AttachedFile &file, const MatroskaAttachment &source) {
-            return file.uid() == source.uid && file.fileName() == source.file_name && file.mediaType() == source.media_type;
-        };
-        // every attachment goes back in its place, with its uid, name, type and description; only the data changes
-        attachments->clear();
-        for (const auto &file : files) {
-            TagLib::ByteVector data = file.data();
-            const MatroskaAttachment self{.uid = file.uid(), .file_name = file.fileName(), .media_type = file.mediaType()};
-            // mkclean may have moved it: it's found by uid, name and type, and only when that's unambiguous
-            const AudioCoverInfo *source = nullptr;
-            std::size_t found = 0;
-            for (const auto &info : state.extracted_covers) {
-                const auto *attachment = std::any_cast<MatroskaAttachment>(&info.format_specific);
-                if (attachment && same_attachment(file, *attachment)) {
-                    source = &info;
-                    ++found;
-                }
-            }
-            const auto twins = std::ranges::count_if(files, [&](const TagLib::Matroska::AttachedFile &other) {
-                return same_attachment(other, self);
-            });
-            if (found == 1 && twins == 1) {
-                if (TagLib::ByteVector rewritten = readFileToByteVector(source->temp_file_path); !rewritten.isEmpty()) {
-                    data = rewritten;
-                }
-            }
-            attachments->addAttachedFile(TagLib::Matroska::AttachedFile(data, file.fileName(), file.mediaType(),
-                                                                         file.uid(), file.description()));
-        }
-        return mkvFile->save();
     }
 
     // trueaudio

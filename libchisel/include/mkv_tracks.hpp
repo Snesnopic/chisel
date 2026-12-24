@@ -24,7 +24,9 @@ struct MkvTrackComparison {
 };
 
 /**
- * @brief Compares Matroska tracks by CRC32/Adler32 frame digests, side data, and result SeekHead/Cues.
+ * @brief Compares Matroska tracks by CRC32/Adler32 frame digests, timestamps, side data, and result SeekHead/Cues.
+ *
+ * A FLAC or MP3 track may hold different frames, as many as the source's, when they decode to the same audio.
  */
 MkvTrackComparison compare_mkv_tracks(const std::filesystem::path& source, const std::filesystem::path& result);
 

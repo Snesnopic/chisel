@@ -62,6 +62,15 @@ struct AudioCoverInfo {
 };
 
 /**
+ * @brief Which Matroska attachment an extracted file came from (AudioCoverInfo::format_specific).
+ */
+struct MatroskaAttachment {
+    unsigned long long uid = 0;
+    std::string file_name;
+    std::string media_type;
+};
+
+/**
  * @brief Ordered list of AudioCoverInfo records extracted from one audio or Matroska file.
  *
  * Preserve order to guarantee identical reconstruction when required.

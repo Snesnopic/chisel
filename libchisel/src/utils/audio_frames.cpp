@@ -1,0 +1,109 @@
+//
+// Created by Giuseppe Francione on 24/12/26.
+//
+
+#include "audio_frames.hpp"
+#include <FLAC/stream_decoder.h>
+#include <minimp3.h>
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <stdexcept>
+
+namespace chisel {
+
+namespace {
+
+class FlacFrames final : public AudioFrames {
+public:
+    explicit FlacFrames(const std::vector<std::uint8_t>& header) : decoder_(FLAC__stream_decoder_new(), &FLAC__stream_decoder_delete) {
+        if (!decoder_) throw std::runtime_error("can't create a FLAC decoder");
+        data_ = header.data();
+        size_ = header.size();
+        ready_ = FLAC__stream_decoder_init_stream(decoder_.get(), read, nullptr, tell, nullptr, nullptr, write, nullptr, error, this) ==
+                     FLAC__STREAM_DECODER_INIT_STATUS_OK &&
+                 FLAC__stream_decoder_process_until_end_of_metadata(decoder_.get()) && !failed_;
+    }
+
+    std::size_t decode(const std::uint8_t* p, const std::size_t n) override {
+        // every frame is on its own: nothing read ahead, and no silence for a gap in the numbers
+        if (!ready_ || !FLAC__stream_decoder_flush(decoder_.get())) return 0;
+        data_ = p;
+        size_ = n;
+        at_ = 0;
+        written_ = false;
+        failed_ = false;
+        FLAC__uint64 end = 0;
+        if (!FLAC__stream_decoder_process_single(decoder_.get()) || failed_ || !written_ ||
+            !FLAC__stream_decoder_get_decode_position(decoder_.get(), &end)) {
+            return 0;
+        }
+        return static_cast<std::size_t>(end);
+    }
+
+private:
+    static FLAC__StreamDecoderReadStatus read(const FLAC__StreamDecoder*, FLAC__byte buffer[], std::size_t* bytes, void* self) {
+        auto& f = *static_cast<FlacFrames*>(self);
+        *bytes = std::min(*bytes, f.size_ - f.at_);
+        if (*bytes == 0) return FLAC__STREAM_DECODER_READ_STATUS_END_OF_STREAM;
+        std::memcpy(buffer, f.data_ + f.at_, *bytes);
+        f.at_ += *bytes;
+        return FLAC__STREAM_DECODER_READ_STATUS_CONTINUE;
+    }
+
+    static FLAC__StreamDecoderTellStatus tell(const FLAC__StreamDecoder*, FLAC__uint64* offset, void* self) {
+        *offset = static_cast<FlacFrames*>(self)->at_;
+        return FLAC__STREAM_DECODER_TELL_STATUS_OK;
+    }
+
+    static FLAC__StreamDecoderWriteStatus write(const FLAC__StreamDecoder*, const FLAC__Frame* frame, const FLAC__int32* const buffer[], void* self) {
+        auto& f = *static_cast<FlacFrames*>(self);
+        const auto& h = frame->header;
+        for (const std::uint32_t v : {h.blocksize, h.sample_rate, h.channels, h.bits_per_sample}) f.audio_.add_number(v);
+        for (unsigned c = 0; c < h.channels; ++c) {
+            f.audio_.add(reinterpret_cast<const std::uint8_t*>(buffer[c]), h.blocksize * sizeof(FLAC__int32));
+        }
+        f.written_ = true;
+        return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
+    }
+
+    static void error(const FLAC__StreamDecoder*, FLAC__StreamDecoderErrorStatus, void* self) { static_cast<FlacFrames*>(self)->failed_ = true; }
+
+    std::unique_ptr<FLAC__StreamDecoder, decltype(&FLAC__stream_decoder_delete)> decoder_;
+    const std::uint8_t* data_ = nullptr;
+    std::size_t size_ = 0;
+    std::size_t at_ = 0;
+    bool ready_ = false;
+    bool written_ = false;
+    bool failed_ = false;
+};
+
+class Mp3Frames final : public AudioFrames {
+public:
+    Mp3Frames() { mp3dec_init(&decoder_); }
+
+    std::size_t decode(const std::uint8_t* p, const std::size_t n) override {
+        std::array<mp3d_sample_t, MINIMP3_MAX_SAMPLES_PER_FRAME> pcm{};
+        mp3dec_frame_info_t info{};
+        // a frame that borrows bits from others that aren't there gives no samples, and still counts
+        const int samples = mp3dec_decode_frame(&decoder_, p, static_cast<int>(n), pcm.data(), &info);
+        if (info.frame_bytes <= 0 || info.frame_offset != 0) return 0;
+        for (const int v : {samples, info.hz, info.channels, info.layer}) audio_.add_number(static_cast<std::uint64_t>(v));
+        audio_.add(reinterpret_cast<const std::uint8_t*>(pcm.data()),
+                   static_cast<std::size_t>(samples) * static_cast<std::size_t>(info.channels) * sizeof(mp3d_sample_t));
+        return static_cast<std::size_t>(info.frame_bytes);
+    }
+
+private:
+    mp3dec_t decoder_{};
+};
+
+} // namespace
+
+std::unique_ptr<AudioFrames> AudioFrames::for_track(const std::string_view codec, const std::vector<std::uint8_t>& codec_private) {
+    if (codec == "A_FLAC") return std::make_unique<FlacFrames>(codec_private);
+    if (codec == "A_MPEG/L3") return std::make_unique<Mp3Frames>();
+    return nullptr;
+}
+
+} // namespace chisel

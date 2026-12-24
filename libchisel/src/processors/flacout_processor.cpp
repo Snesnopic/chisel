@@ -6,7 +6,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/audio_metadata_util.hpp"
 #include "../../include/random_utils.hpp"
-#include "../../include/thread_pool.hpp"
+#include "../utils/flac_config.hpp"
 #include <flacoutcpp.hpp>
 #include <FLAC/all.h>
 #include <fstream>
@@ -185,16 +185,8 @@ void FlacoutProcessor::recompress(const std::filesystem::path &input,
                                   const std::filesystem::path &output, const ProcessingOptions &options) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
 
-    flacoutcpp::Config cfg;
+    flacoutcpp::Config cfg = flac_config(options);
     cfg.copy_metadata = options.preserve_metadata;
-    cfg.verbose = false;
-    if (options.flac_exhaustive) {
-        // what flacout's own -e means given alone: exact pricing, the full predictor sweep, its own window set
-        cfg.exhaustive = true;
-        cfg.max_candidates = 0;
-        cfg.precision_rungs = 0;
-        cfg.adaptive_windows = false;
-    }
     // only ever called on this thread
     std::vector<std::string> errors;
     cfg.on_message = [&](const flacoutcpp::MessageLevel level, const std::string_view text) {
@@ -202,15 +194,6 @@ void FlacoutProcessor::recompress(const std::filesystem::path &input,
         Logger::log(level == flacoutcpp::MessageLevel::warning ? LogLevel::Warning : LogLevel::Debug,
                     std::string(text), get_name());
     };
-    // flacoutcpp would otherwise start a thread per core for every file, whatever --threads says
-    cfg.max_threads = 1;
-    if (ThreadPool* pool = ThreadPool::current()) {
-        cfg.max_threads = static_cast<unsigned>(pool->size());
-        cfg.parallel_for = [pool](const std::size_t n, const std::function<void(std::size_t)>& body) {
-            pool->parallel_for(n, body);
-        };
-    }
-
     if (!flacoutcpp::optimise(input.string(), output.string(), cfg)) {
         // flacoutcpp refuses what flac --test rejects, rather than write libFLAC's guesses for the damaged frames
         if (const auto problem = input_problem(input)) {
