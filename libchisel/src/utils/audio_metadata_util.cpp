@@ -31,6 +31,7 @@
 #include "../../include/mime_detector.hpp"
 #include "../../include/file_utils.hpp"
 #include "../../include/random_utils.hpp"
+#include "id3v2_edit.hpp"
 #include <png.h>
 #include <jpeglib.h>
 #include <webp/decode.h>
@@ -510,88 +511,6 @@ bool rebuildOggPictures(TagLib::Ogg::File& file, const OggCodec codec, const std
     return file.TagLib::Ogg::File::save();
 }
 
-// RIFF (WAV) and FORM (AIFF) files keep their ID3v2 tag in an "id3 " or "ID3 " chunk
-bool isChunkContainer(const std::filesystem::path& file) {
-    std::ifstream in(file, std::ios::binary);
-    std::array<char, 12> head{};
-    if (!in.read(head.data(), static_cast<std::streamsize>(head.size()))) return false;
-    const std::string_view riff(head.data(), 4);
-    const std::string_view form(head.data() + 8, 4);
-    return (riff == "RIFF" && form == "WAVE") || (riff == "FORM" && (form == "AIFF" || form == "AIFC"));
-}
-
-bool copyRange(std::ifstream& in, std::ofstream& out, const uint64_t from, const uint64_t to) {
-    in.clear();
-    in.seekg(static_cast<std::streamoff>(from));
-    std::vector<char> buffer(1 << 20);
-    for (uint64_t left = to - from; left > 0;) {
-        const auto n = static_cast<std::streamsize>(std::min<uint64_t>(left, buffer.size()));
-        if (!in.read(buffer.data(), n)) return false;
-        out.write(buffer.data(), n);
-        left -= static_cast<uint64_t>(n);
-    }
-    return static_cast<bool>(out);
-}
-
-// the first "id3 " or "ID3 " chunk gets the new data where it is, with its size and the container's fixed
-bool replaceId3Chunk(const std::filesystem::path& file, const TagLib::ByteVector& data) {
-    std::ifstream in(file, std::ios::binary | std::ios::ate);
-    if (!in) return false;
-    const auto fileSize = static_cast<uint64_t>(in.tellg());
-    std::array<uint8_t, 12> head{};
-    in.seekg(0);
-    if (!in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()))) return false;
-    const bool le = std::memcmp(head.data(), "RIFF", 4) == 0;
-    const auto get32 = [le](const uint8_t* b) {
-        const uint32_t b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3];
-        return le ? b0 | b1 << 8 | b2 << 16 | b3 << 24 : b0 << 24 | b1 << 16 | b2 << 8 | b3;
-    };
-    const auto put32 = [le](uint8_t* b, const uint32_t v) {
-        for (int i = 0; i < 4; ++i) b[i] = static_cast<uint8_t>(v >> (le ? 8 * i : 8 * (3 - i)));
-    };
-
-    uint64_t chunk = 12;
-    uint32_t oldSize = 0;
-    for (std::array<uint8_t, 8> header{}; ; chunk += 8 + static_cast<uint64_t>(oldSize) + (oldSize & 1)) {
-        in.seekg(static_cast<std::streamoff>(chunk));
-        if (chunk + 8 > fileSize || !in.read(reinterpret_cast<char*>(header.data()), 8)) return false;
-        oldSize = get32(header.data() + 4);
-        if (std::memcmp(header.data(), "id3 ", 4) == 0 || std::memcmp(header.data(), "ID3 ", 4) == 0) break;
-    }
-    if (chunk + 8 + oldSize > fileSize) return false;
-    const uint64_t oldEnd = std::min<uint64_t>(fileSize, chunk + 8 + oldSize + (oldSize & 1));
-    const uint64_t newSize = data.size();
-    const uint64_t container = get32(head.data() + 4) + (newSize + (newSize & 1)) - (oldEnd - chunk - 8);
-    if (container > UINT32_MAX) return false;
-
-    const std::filesystem::path tmp = file.parent_path() / temp_name(file, ".id3");
-    bool written = false;
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        std::array<uint8_t, 4> size{};
-        put32(size.data(), static_cast<uint32_t>(container));
-        out.write(reinterpret_cast<const char*>(head.data()), 4);
-        out.write(reinterpret_cast<const char*>(size.data()), 4);
-        if (copyRange(in, out, 8, chunk + 4)) {
-            put32(size.data(), static_cast<uint32_t>(newSize));
-            out.write(reinterpret_cast<const char*>(size.data()), 4);
-            out.write(data.data(), static_cast<std::streamsize>(data.size()));
-            if (newSize & 1) out.put('\0');
-            written = copyRange(in, out, oldEnd, fileSize);
-        }
-        out.close();
-        written = written && out.good();
-    }
-    in.close();
-    std::error_code ec;
-    if (!written) {
-        std::filesystem::remove(tmp, ec);
-        return false;
-    }
-    std::filesystem::rename(tmp, file, ec);
-    return !ec;
-}
-
 // normalize picture type flac
 int normalizePictureTypeFromFlac(const TagLib::FLAC::Picture::Type t) {
     return t;
@@ -605,12 +524,18 @@ int defaultFrontCoverType() {
 
 // shared helper to extract cover from ID3v2 tag (MP3, WAV, AIFF)
 void extractId3v2Covers(TagLib::ID3v2::Tag* tag,
+                        const std::filesystem::path& file,
                         const std::filesystem::path& temp_dir,
                         std::vector<AudioCoverInfo>& extracted_covers) {
     if (!tag) return;
 
     int idx = 0;
     auto frames = tag->frameList("APIC");
+    if (frames.isEmpty()) return;
+    if (!id3v2::can_replace_pictures(file, frames.size())) {
+        Logger::log(LogLevel::Debug, "Unusual ID3v2 tag, left as it is: " + file.filename().string(), "AudioMetadataUtil");
+        return;
+    }
     for (auto frame : frames) {
         auto *apic = static_cast<TagLib::ID3v2::AttachedPictureFrame*>(frame);
 
@@ -637,66 +562,18 @@ TagLib::ID3v2::Version id3v2Version(const TagLib::ID3v2::Tag* tag) {
     return tag != nullptr && tag->header()->majorVersion() >= 4 ? TagLib::ID3v2::v4 : TagLib::ID3v2::v3;
 }
 
-// shared helper to reinsert cover in ID3v2 tag
-// returns true if edits were made
-bool rebuildId3v2Covers(TagLib::ID3v2::Tag* tag,
-                        const std::vector<AudioCoverInfo>& covers) {
-    if (!tag) return false;
-
-    // remove all existing APIC frames to avoid duplicates
-    tag->removeFrames("APIC");
-
-    for (const auto &info : covers) {
-        TagLib::ByteVector data = readFileToByteVector(info.temp_file_path);
-        if (data.isEmpty()) continue;
-
-        auto *frame = new TagLib::ID3v2::AttachedPictureFrame;
-        if (info.format_specific.has_value() && info.format_specific.type() == typeid(TagLib::String::Type)) {
-            frame->setTextEncoding(std::any_cast<TagLib::String::Type>(info.format_specific));
-        }
-        frame->setMimeType(TagLib::String(info.mime_type, TagLib::String::UTF8));
-        frame->setDescription(TagLib::String(info.description, TagLib::String::UTF8));
-        frame->setType(static_cast<TagLib::ID3v2::AttachedPictureFrame::Type>(info.picture_type));
-        frame->setPicture(data);
-
-        tag->addFrame(frame);
+// puts the covers back into the ID3v2 tag, wherever the format keeps it
+bool rebuildId3v2Covers(const std::filesystem::path& file, const std::vector<AudioCoverInfo>& covers) {
+    std::vector<std::filesystem::path> pictures;
+    pictures.reserve(covers.size());
+    for (const auto& info : covers) pictures.push_back(info.temp_file_path);
+    try {
+        return id3v2::replace_pictures(file, pictures);
+    } catch (const std::exception& e) {
+        Logger::log(LogLevel::Error, e.what(), "AudioMetadataUtil");
+        return false;
     }
-    return true;
 }
-
-// WAV and AIFF: TagLib renders the ID3v2 tag, but saving would move its chunk, bext and iXML to the end of the file
-bool rebuildChunkId3Covers(const std::filesystem::path& file, const std::vector<AudioCoverInfo>& covers) {
-    // TagLib keeps a pointer to the name: it has to outlive the file objects below
-#ifdef _WIN32
-    const std::wstring name = file.wstring();
-#else
-    const std::string name = file.string();
-#endif
-    TagLib::ByteVector rendered;
-    {
-        std::ifstream probe(file, std::ios::binary);
-        std::array<char, 4> magic{};
-        probe.read(magic.data(), static_cast<std::streamsize>(magic.size()));
-        probe.close();
-        std::unique_ptr<TagLib::File> taglibFile;
-        TagLib::ID3v2::Tag* tag = nullptr;
-        if (std::string_view(magic.data(), 4) == "RIFF") {
-            auto wav = std::make_unique<TagLib::RIFF::WAV::File>(name.c_str());
-            if (wav->hasID3v2Tag()) tag = wav->ID3v2Tag();
-            taglibFile = std::move(wav);
-        } else {
-            auto aiff = std::make_unique<TagLib::RIFF::AIFF::File>(name.c_str());
-            if (aiff->hasID3v2Tag()) tag = aiff->tag();
-            taglibFile = std::move(aiff);
-        }
-        if (!taglibFile->isValid() || tag == nullptr) return false;
-        const auto version = id3v2Version(tag);
-        if (!rebuildId3v2Covers(tag, covers)) return false;
-        rendered = tag->render(version);
-    }
-    return replaceId3Chunk(file, rendered);
-}
-
 
 int getPictureTypeFromApeKey(const TagLib::String &key) {
     const TagLib::String upperKey = key.upper();
@@ -871,19 +748,19 @@ AudioExtractionState AudioMetadataUtil::extractCovers(const std::filesystem::pat
 
     // mp3 (id3v2 apic)
     if (auto *mpegFile = dynamic_cast<TagLib::MPEG::File*>(file_ref)) {
-        extractId3v2Covers(mpegFile->ID3v2Tag(), temp_dir, state.extracted_covers);
+        extractId3v2Covers(mpegFile->ID3v2Tag(), input_path, temp_dir, state.extracted_covers);
         return state;
     }
 
     // wav (id3v2 apic)
     if (auto *wavFile = dynamic_cast<TagLib::RIFF::WAV::File*>(file_ref)) {
-        extractId3v2Covers(wavFile->ID3v2Tag(), temp_dir, state.extracted_covers);
+        extractId3v2Covers(wavFile->ID3v2Tag(), input_path, temp_dir, state.extracted_covers);
         return state;
     }
 
     // aiff (id3v2 apic)
     if (auto *aiffFile = dynamic_cast<TagLib::RIFF::AIFF::File*>(file_ref)) {
-        extractId3v2Covers(aiffFile->tag(), temp_dir, state.extracted_covers);
+        extractId3v2Covers(aiffFile->tag(), input_path, temp_dir, state.extracted_covers);
         return state;
     }
 
@@ -977,7 +854,7 @@ AudioExtractionState AudioMetadataUtil::extractCovers(const std::filesystem::pat
 
     // trueaudio (id3v2 apic)
     if (auto *ttaFile = dynamic_cast<TagLib::TrueAudio::File*>(file_ref)) {
-        extractId3v2Covers(ttaFile->ID3v2Tag(), temp_dir, state.extracted_covers);
+        extractId3v2Covers(ttaFile->ID3v2Tag(), input_path, temp_dir, state.extracted_covers);
         return state;
     }
 
@@ -1037,13 +914,13 @@ AudioExtractionState AudioMetadataUtil::extractCovers(const std::filesystem::pat
 
     // dsf
     if (auto *dsfFile = dynamic_cast<TagLib::DSF::File*>(file_ref)) {
-        extractId3v2Covers(dsfFile->tag(), temp_dir, state.extracted_covers);
+        extractId3v2Covers(dsfFile->tag(), input_path, temp_dir, state.extracted_covers);
         return state;
     }
 
     // dsdiff (id3v2 apic)
     if (auto *dsdiffFile = dynamic_cast<TagLib::DSDIFF::File*>(file_ref)) {
-        extractId3v2Covers(dsdiffFile->ID3v2Tag(), temp_dir, state.extracted_covers);
+        extractId3v2Covers(dsdiffFile->ID3v2Tag(), input_path, temp_dir, state.extracted_covers);
         return state;
     }
 
@@ -1059,8 +936,8 @@ bool AudioMetadataUtil::rebuildCovers(const std::filesystem::path &input_path,
     if (startsWith(input_path, "fLaC")) {
         return rebuildFlacPictures(input_path, state.extracted_covers);
     }
-    if (isChunkContainer(input_path)) {
-        return rebuildChunkId3Covers(input_path, state.extracted_covers);
+    for (const std::string_view magic : {"ID3", "RIFF", "FORM", "DSD ", "FRM8"}) {
+        if (startsWith(input_path, magic)) return rebuildId3v2Covers(input_path, state.extracted_covers);
     }
 #ifdef _WIN32
     TagLib::FileRef ref(input_path.wstring().c_str());
@@ -1092,17 +969,6 @@ bool AudioMetadataUtil::rebuildCovers(const std::filesystem::path &input_path,
             flacFile->addPicture(pic);
         }
         return flacFile->save();
-    }
-
-    // mp3
-    if (auto *mpegFile = dynamic_cast<TagLib::MPEG::File*>(file_ref)) {
-        const auto version = id3v2Version(mpegFile->ID3v2Tag());
-        if (rebuildId3v2Covers(mpegFile->ID3v2Tag(true), state.extracted_covers)) {
-            // only the ID3v2 tag changed: keep its version, and any ID3v1 or APE tag as it is
-            return mpegFile->save(TagLib::MPEG::File::ID3v2, TagLib::File::StripNone, version,
-                                  TagLib::File::DoNotDuplicate);
-        }
-        return false;
     }
 
     // ape
@@ -1149,18 +1015,6 @@ bool AudioMetadataUtil::rebuildCovers(const std::filesystem::path &input_path,
     // ogg opus
     if (auto *oggOpus = dynamic_cast<TagLib::Ogg::Opus::File*>(file_ref)) {
         return rebuildOggPictures(*oggOpus, OggCodec::Opus, state.extracted_covers);
-    }
-
-    // trueaudio
-    if (auto *ttaFile = dynamic_cast<TagLib::TrueAudio::File*>(file_ref)) {
-        // TagLib saves a TrueAudio ID3v2 tag only as 2.4: an older tag stays as it is, covers included
-        if (ttaFile->hasID3v2Tag() && id3v2Version(ttaFile->ID3v2Tag()) != TagLib::ID3v2::v4) {
-            return true;
-        }
-        if (rebuildId3v2Covers(ttaFile->ID3v2Tag(true), state.extracted_covers)) {
-            return ttaFile->save();
-        }
-        return false;
     }
 
     // wavpack
@@ -1214,24 +1068,6 @@ bool AudioMetadataUtil::rebuildCovers(const std::filesystem::path &input_path,
             tag->addAttribute("WM/Picture", TagLib::ASF::Attribute(pic.render()));
         }
         return asfFile->save();
-    }
-
-    // dsf
-    if (auto *dsfFile = dynamic_cast<TagLib::DSF::File*>(file_ref)) {
-        const auto version = id3v2Version(dsfFile->tag());
-        if (rebuildId3v2Covers(dsfFile->tag(), state.extracted_covers)) {
-            return dsfFile->save(version);
-        }
-        return false;
-    }
-
-    // dsdiff
-    if (auto *dsdiffFile = dynamic_cast<TagLib::DSDIFF::File*>(file_ref)) {
-        const auto version = id3v2Version(dsdiffFile->ID3v2Tag());
-        if (rebuildId3v2Covers(dsdiffFile->ID3v2Tag(true), state.extracted_covers)) {
-            return dsdiffFile->save(TagLib::DSDIFF::File::ID3v2, TagLib::File::StripNone, version);
-        }
-        return false;
     }
 
     return false;

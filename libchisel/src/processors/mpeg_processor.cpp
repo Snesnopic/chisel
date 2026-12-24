@@ -19,6 +19,7 @@
 #include "decoder.hpp"
 #include "file_type.hpp"
 #include "mp3_reader.hpp"
+#include "../utils/id3v2_edit.hpp"
 
 
 namespace chisel {
@@ -123,6 +124,7 @@ void MpegProcessor::recompress(const fs::path& input,
         if (!options.preserve_metadata && !AudioMetadataUtil::removeTextTags(output)) {
             throw std::runtime_error("MpegProcessor: cannot remove the tags");
         }
+        id3v2::trim_padding(output);
         return;
     }
 
@@ -156,6 +158,7 @@ void MpegProcessor::recompress(const fs::path& input,
     if (!options.preserve_metadata && !AudioMetadataUtil::removeTextTags(output)) {
         throw std::runtime_error("MpegProcessor: cannot remove the tags");
     }
+    id3v2::trim_padding(output);
 
     Logger::log(LogLevel::Debug, "Compression successful.", get_name());
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());

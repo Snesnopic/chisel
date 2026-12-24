@@ -114,6 +114,8 @@ set(LIBCHISEL_SOURCES
         src/utils/audio_frames.cpp
         include/audio_metadata_util.hpp
         src/utils/audio_metadata_util.cpp
+        src/utils/id3v2_edit.hpp
+        src/utils/id3v2_edit.cpp
         src/utils/base64_utils.cpp
         include/jpeg_structure.hpp
         src/utils/jpeg_structure.cpp

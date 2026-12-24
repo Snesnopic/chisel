@@ -8,6 +8,7 @@
 #include "../../include/file_utils.hpp"
 #include "../../include/logger.hpp"
 #include "../utils/aac_config.hpp"
+#include "../utils/id3v2_edit.hpp"
 #include <stdexcept>
 #include <string>
 
@@ -33,6 +34,7 @@ void AacProcessor::recompress(const fs::path& input_path, const fs::path& output
     if (!options.preserve_metadata && !AudioMetadataUtil::removeTextTags(output_path)) {
         throw std::runtime_error("AacProcessor: cannot remove the tags");
     }
+    id3v2::trim_padding(output_path);
 }
 
 std::optional<ExtractedContent> AacProcessor::prepare_extraction(const fs::path& input_path) {
@@ -47,7 +49,7 @@ bool AacProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     const auto messages = aac_config(get_name()).on_message;
     if (aacpacker::verify_equal(a, b, messages)) return true;
 
-    // the new file may have lost its text tags too: take them away from the old one and look again
+    // the new file may have lost its tag's padding, and its text tags: take them away from the old one and look again
     struct TempDir {
         fs::path path;
         std::string_view tag;
@@ -55,7 +57,11 @@ bool AacProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     } const dir{.path = make_temp_dir_for(a, "aac-verify"), .tag = get_name()};
     const fs::path plain = dir.path / "plain.aac";
     fs::copy_file(a, plain, fs::copy_options::overwrite_existing);
-    return AudioMetadataUtil::removeTextTags(plain) && aacpacker::verify_equal(plain, b, messages);
+    id3v2::trim_padding(plain);
+    if (aacpacker::verify_equal(plain, b, messages)) return true;
+    if (!AudioMetadataUtil::removeTextTags(plain)) return false;
+    id3v2::trim_padding(plain);
+    return aacpacker::verify_equal(plain, b, messages);
 }
 
 bool AacProcessor::is_signed(const fs::path& file_path) const {
