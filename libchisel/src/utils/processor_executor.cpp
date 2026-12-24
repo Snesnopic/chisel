@@ -10,6 +10,7 @@
 #include "../../include/events.hpp"
 #include "../../include/event_bus.hpp"
 #include <algorithm>
+#include <set>
 #include <filesystem>
 #include <future>
 #include <vector>
@@ -246,8 +247,14 @@ namespace chisel {
                     Logger::log(LogLevel::Error, "Failed to create output directory: " + output_dir_.string(), "Executor");
                     return;
                 }
+                // once per folder: on Windows the call takes half a millisecond even when the folder is there
+                std::set<fs::path> made;
                 for (const auto &path: inputs) {
-                    fs::create_directories(destination_for(path).parent_path(), ec);
+                    if (stop_flag_.load(std::memory_order_relaxed)) return;
+                    auto folder = destination_for(path).parent_path();
+                    if (made.contains(folder)) continue;
+                    fs::create_directories(folder, ec);
+                    made.insert(std::move(folder));
                 }
             } else if (output_dir_.has_parent_path()) {
                 fs::create_directories(output_dir_.parent_path(), ec);
