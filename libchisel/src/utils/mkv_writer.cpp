@@ -35,6 +35,18 @@ constexpr std::uint32_t kCueDuration = 0xB2;
 constexpr std::uint32_t kCueBlockNumber = 0x5378;
 constexpr std::uint32_t kCueCodecState = 0xEA;
 constexpr std::uint32_t kCueTimeId = 0xB3;
+constexpr std::uint32_t kVideo = 0xE0;
+constexpr std::uint32_t kPixelWidth = 0xB0;
+constexpr std::uint32_t kPixelHeight = 0xBA;
+constexpr std::uint32_t kDisplayWidth = 0x54B0;
+constexpr std::uint32_t kDisplayHeight = 0x54BA;
+constexpr std::uint32_t kDisplayUnit = 0x54B2;
+constexpr std::uint32_t kPixelCrops[] = {0x54AA, 0x54BB, 0x54CC, 0x54DD};
+constexpr std::uint32_t kAudio = 0xE1;
+constexpr std::uint32_t kSamplingFrequency = 0xB5;
+constexpr std::uint32_t kOutputSamplingFrequency = 0x78B5;
+constexpr std::uint32_t kReferencePriority = 0xFA;
+constexpr std::uint32_t kSlices = 0x8E;
 constexpr std::size_t kMaxHeader = 255;              ///< longest run of bytes taken off the frames of a track
 constexpr std::uint64_t kMaxPacked = 1ull << 30;     ///< most subtitle data held in memory
 
@@ -60,16 +72,17 @@ constexpr Shape kShapes[] = {
     // ebml header
     {0x4286, U, 1, {}}, {0x42F7, U, 1, {}}, {0x42F2, U, 4, {}}, {0x42F3, U, 8, {}}, {0x4287, U, {}, {}}, {0x4285, U, {}, {}},
     // info
-    {0x6924, M, {}, {}}, {0x2AD7B1, U, 1000000, {}}, {0x4489, F, {}, {}},
+    {0x6924, M, {}, {}}, {0x69FC, U, {}, {}}, {0x69BF, U, {}, {}}, {0x2AD7B1, U, 1000000, {}}, {0x4489, F, {}, {}},
     // tracks
     {0xAE, M, {}, {}}, {0xD7, U, {}, {}}, {0x73C5, U, {}, {}}, {0x83, U, {}, {}}, {0xB9, U, 1, {}}, {0x88, U, 1, {}},
     {0x55AA, U, 0, {}}, {0x55AB, U, {}, {}}, {0x55AC, U, {}, {}}, {0x55AD, U, {}, {}}, {0x55AE, U, {}, {}}, {0x55AF, U, {}, {}},
     {0x9C, U, 1, {}}, {0x6DE7, U, 0, {}}, {0x6DF8, U, {}, {}}, {0x23E383, U, {}, {}}, {0x234E7A, U, {}, {}},
     {0x23314F, F, 1, {}}, {0x55EE, U, 0, {}}, {0x41E4, M, {}, {}}, {0x22B59C, T, {}, "eng"}, {0xAA, U, 1, {}},
-    {0x56AA, U, 0, {}}, {0x56BB, U, 0, {}}, {0x6624, M, {}, {}},
+    {0x56AA, U, 0, {}}, {0x56BB, U, 0, {}}, {0x6624, M, {}, {}}, {0x66FC, U, {}, {}}, {0x66BF, U, {}, {}}, {0x41F0, U, {}, {}},
+    {0x41E7, U, 0, {}}, {0x7446, U, {}, {}}, {0x6FAB, U, {}, {}}, {0xC6, U, 0, {}},
     {0xE0, M, {}, {}}, {0x9A, U, 0, {}}, {0x9D, U, 2, {}}, {0x53B8, U, 0, {}}, {0x53C0, U, 0, {}}, {0xB0, U, {}, {}}, {0xBA, U, {}, {}},
     {0x54AA, U, 0, {}}, {0x54BB, U, 0, {}}, {0x54CC, U, 0, {}}, {0x54DD, U, 0, {}}, {0x54B0, U, {}, {}}, {0x54BA, U, {}, {}},
-    {0x54B2, U, 0, {}}, {0x55B0, M, {}, {}}, {0x55B1, U, 2, {}}, {0x55B2, U, 0, {}}, {0x55B3, U, {}, {}}, {0x55B4, U, {}, {}},
+    {0x54B2, U, 0, {}}, {0x54B3, U, 0, {}}, {0x2383E3, F, {}, {}}, {0x55B0, M, {}, {}}, {0x55B1, U, 2, {}}, {0x55B2, U, 0, {}}, {0x55B3, U, {}, {}}, {0x55B4, U, {}, {}},
     {0x55B5, U, {}, {}}, {0x55B6, U, {}, {}}, {0x55B7, U, 0, {}}, {0x55B8, U, 0, {}}, {0x55B9, U, 0, {}}, {0x55BA, U, 2, {}},
     {0x55BB, U, 2, {}}, {0x55BC, U, {}, {}}, {0x55BD, U, {}, {}}, {0x55D0, M, {}, {}}, {0x55D1, F, {}, {}}, {0x55D2, F, {}, {}},
     {0x55D3, F, {}, {}}, {0x55D4, F, {}, {}}, {0x55D5, F, {}, {}}, {0x55D6, F, {}, {}}, {0x55D7, F, {}, {}}, {0x55D8, F, {}, {}},
@@ -80,11 +93,15 @@ constexpr Shape kShapes[] = {
     {0x45B9, M, {}, {}}, {0x45BC, U, {}, {}}, {0x45BD, U, 0, {}}, {0x45DB, U, 0, {}}, {0x45DD, U, 0, {}}, {0xB6, M, {}, {}},
     {0x73C4, U, {}, {}}, {0x91, U, {}, {}}, {0x92, U, {}, {}}, {0x98, U, 0, {}}, {0x4598, U, 1, {}}, {0x63C3, U, {}, {}},
     {0x8F, M, {}, {}}, {0x89, U, {}, {}}, {0x80, M, {}, {}}, {0x437C, T, {}, "eng"}, {0x6944, M, {}, {}}, {0x6911, M, {}, {}},
+    {0x6955, U, 0, {}}, {0x6922, U, {}, {}}, {0x6EBC, U, {}, {}},
     // attachments
     {0x61A7, M, {}, {}}, {0x46AE, U, {}, {}},
     // tags
     {kTag, M, {}, {}}, {kTargets, M, {}, {}}, {0x68CA, U, 50, {}}, {kTagTrackUid, U, 0, {}}, {0x63C9, U, 0, {}}, {0x63C4, U, 0, {}},
     {0x63C6, U, 0, {}}, {kSimpleTag, M, {}, {}}, {0x447A, T, {}, "und"}, {0x4484, U, 1, {}},
+    // block groups
+    {0x75A1, M, {}, {}}, {0xA6, M, {}, {}}, {0xEE, U, 1, {}}, {0x8E, M, {}, {}}, {0xE8, M, {}, {}},
+    {0xCC, U, 0, {}}, {0xCD, U, 0, {}}, {0xCB, U, 0, {}}, {0xCE, U, 0, {}}, {0xCF, U, 0, {}},
 };
 
 const Shape* shape_of(const std::uint32_t id) {
@@ -158,6 +175,51 @@ void put_int(Bytes& out, const std::uint32_t id, const std::int64_t v) {
     put_uint(out, id, static_cast<std::uint64_t>(v), n);
 }
 
+double float_value(const std::uint8_t* d, const std::size_t n) {
+    const std::uint64_t bits = unsigned_value(d, n);
+    return n == 8 ? std::bit_cast<double>(bits) : std::bit_cast<float>(static_cast<std::uint32_t>(bits));
+}
+
+/**
+ * @brief What a track's display size and output rate are when nothing says it: the size and rate it's stored at.
+ */
+struct Implied {
+    std::optional<std::uint64_t> width;
+    std::optional<std::uint64_t> height;
+    double rate = 8000;
+
+    void read_video(const std::uint8_t* p, const std::size_t len) {
+        bool plain = true;
+        std::optional<std::uint64_t> display_width;
+        std::optional<std::uint64_t> display_height;
+        for_children(p, len, [&](const std::uint32_t id, const std::uint8_t* d, const std::size_t n) {
+            if (id == kPixelWidth) width = unsigned_value(d, n);
+            else if (id == kPixelHeight) height = unsigned_value(d, n);
+            else if (id == kDisplayWidth) display_width = unsigned_value(d, n);
+            else if (id == kDisplayHeight) display_height = unsigned_value(d, n);
+            // not every reader takes the crop into account
+            else if (id == kDisplayUnit || std::ranges::find(kPixelCrops, id) != std::end(kPixelCrops)) plain = plain && unsigned_value(d, n) == 0;
+            return true;
+        });
+        // nor one display dimension without the other
+        plain = plain && display_width.value_or(width.value_or(0)) == width && display_height.value_or(height.value_or(0)) == height;
+        if (!plain) width.reset(), height.reset();
+    }
+
+    void read_audio(const std::uint8_t* p, const std::size_t len) {
+        for_children(p, len, [&](const std::uint32_t id, const std::uint8_t* d, const std::size_t n) {
+            if (id == kSamplingFrequency && (n == 4 || n == 8)) rate = float_value(d, n);
+            return true;
+        });
+    }
+
+    [[nodiscard]] bool covers(const std::uint32_t id, const std::uint8_t* d, const std::size_t n) const {
+        if (id == kDisplayWidth) return width && n > 0 && n <= 8 && unsigned_value(d, n) == *width;
+        if (id == kDisplayHeight) return height && n > 0 && n <= 8 && unsigned_value(d, n) == *height;
+        return id == kOutputSamplingFrequency && (n == 4 || n == 8) && float_value(d, n) == rate;
+    }
+};
+
 /**
  * @brief Writes the children of a master element again, each in its shortest form.
  * @param replace Called first with (id, data, size): true when it dealt with the child itself.
@@ -189,12 +251,12 @@ bool put_children(Bytes& out, const std::uint8_t* p, const std::size_t len, Repl
                 return true;
             }
             case Kind::Float: {
-                const std::uint64_t bits = unsigned_value(d, n);
                 if (n != 8 && n != 4) {
                     put_element(out, id, d, n);
                     return true;
                 }
-                const double v = n == 8 ? std::bit_cast<double>(bits) : std::bit_cast<float>(static_cast<std::uint32_t>(bits));
+                const std::uint64_t bits = unsigned_value(d, n);
+                const double v = float_value(d, n);
                 if (shape->number && v == *shape->number) return true;
                 const auto narrow = static_cast<float>(v);
                 if (n == 8 && std::bit_cast<std::uint64_t>(static_cast<double>(narrow)) == bits) {
@@ -679,18 +741,21 @@ bool MkvRewriter::Impl::put_tracks(Bytes& out, const Level1& element) {
             return true;
         }
         std::uint64_t number = 0;
+        Implied implied;
         for_children(d, n, [&](const std::uint32_t cid, const std::uint8_t* c, const std::size_t cn) {
             if (cid == kTrackNumber) number = unsigned_value(c, cn);
+            else if (cid == kVideo) implied.read_video(c, cn);
+            else if (cid == kAudio) implied.read_audio(c, cn);
             return true;
         });
         const TrackState& t = tracks.at(number);
         Bytes entry;
-        const bool read = put_children(entry, d, n, [&](const std::uint32_t cid, const std::uint8_t*, std::size_t) {
+        const bool read = put_children(entry, d, n, [&](const std::uint32_t cid, const std::uint8_t* c, const std::size_t cn) {
             if (cid == kCodecPrivate && t.replacement) {
                 put_element(entry, kCodecPrivate, t.replacement->codec_private);
                 return true;
             }
-            return cid == kContentEncodings;
+            return cid == kContentEncodings || (cid == kCodecPrivate && cn == 0) || implied.covers(cid, c, cn);
         });
         const Bytes encodings = t.new_zlib ? zlib_encoding() : t.new_header.empty() ? Bytes{} : header_removal(t.new_header);
         put_bytes(entry, encodings.data(), encodings.size());
@@ -903,7 +968,8 @@ bool MkvRewriter::Impl::put_cluster(Bytes& out, const Bytes& data, const std::ui
     Bytes scratch;
     return for_children(data.data(), data.size(), [&](const std::uint32_t id, const std::uint8_t* d, const std::size_t n) {
         // where the cues say this block is
-        if (const auto wanted = blocks.find({position, static_cast<std::uint64_t>(start - data.data())}); wanted != blocks.end()) {
+        if (const auto wanted = blocks.find({position, static_cast<std::uint64_t>(start - data.data())});
+            wanted != blocks.end() && (id == kSimpleBlock || id == kBlockGroup)) {
             wanted->second = out.size();
         }
         start = d + n;
@@ -925,6 +991,13 @@ bool MkvRewriter::Impl::put_cluster(Bytes& out, const Bytes& data, const std::ui
                     put_uint(group, gid, unsigned_value(g, gn));
                 } else if ((gid == kReferenceBlock || gid == kDiscardPadding) && gn > 0 && gn <= 8) {
                     put_int(group, gid, signed_value(g, gn));
+                } else if (gid == kReferencePriority && gn <= 8 && unsigned_value(g, gn) == 0) {
+                    return true;
+                } else if (gid == kSlices || (gid == kBlockAdditions && !webm)) {
+                    // browsers may want the id of a WebM's alpha spelled out
+                    Bytes inner;
+                    if (!put_children(inner, g, gn)) return false;
+                    put_element(group, gid, inner);
                 } else {
                     put_element(group, gid, g, gn);
                 }
