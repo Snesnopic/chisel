@@ -8,6 +8,17 @@ set_source_files_properties(${KANZI_APP_SOURCES} PROPERTIES
         COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>"
         SKIP_UNITY_BUILD_INCLUSION ON)
 
+# with /EHsc a longjmp out of libjpeg or libpng destroys some C++ objects twice, the logger's lock included
+if(MSVC)
+    set_source_files_properties(
+            src/processors/png_processor.cpp
+            src/processors/zopflipng_processor.cpp
+            src/utils/audio_metadata_util.cpp
+            src/utils/jpeg_transcode.cpp
+            src/utils/png_structure.cpp
+            PROPERTIES COMPILE_OPTIONS "/EHs;/EHc-" SKIP_UNITY_BUILD_INCLUSION ON)
+endif()
+
 set(LIBCHISEL_SOURCES
         include/ape_processor.hpp
         include/archive_processor.hpp
