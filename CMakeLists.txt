@@ -691,6 +691,16 @@ set(BUILD_THIRDPARTY OFF CACHE BOOL "" FORCE)
 set(BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(BUILD_LUTS_GENERATOR OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/openjpeg EXCLUDE_FROM_ALL)
+# openjpeg_threads.cpp takes the place of its thread.c: code blocks and wavelets share chisel's workers
+get_target_property(OPJ_SOURCES openjp2 SOURCES)
+list(FILTER OPJ_SOURCES EXCLUDE REGEX "/thread\\.c$")
+set_target_properties(openjp2 PROPERTIES CXX_STANDARD 20
+        SOURCES "${OPJ_SOURCES};${CMAKE_SOURCE_DIR}/libchisel/src/utils/openjpeg_threads.cpp")
+target_include_directories(openjp2 PRIVATE "${CMAKE_SOURCE_DIR}/third_party/openjpeg/src/lib/openjp2")
+set_source_files_properties(
+        "${CMAKE_SOURCE_DIR}/third_party/openjpeg/src/lib/openjp2/t1.c"
+        TARGET_DIRECTORY openjp2
+        PROPERTIES COMPILE_DEFINITIONS opj_thread_pool_submit_job=chisel_opj_submit_block)
 
 # common libraries for all platforms (exposed to libchisel/chisel_cli)
 set(CHISEL_LIBS

@@ -11,6 +11,7 @@
 #include <vector>
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
 #include <openjpeg.h>
 #include <iterator>
 #include <string_view>
@@ -226,6 +227,7 @@ void Jp2Processor::recompress(const std::filesystem::path& input_path,
         if (image) opj_image_destroy(image);
         opj_stream_destroy(in_stream);
         opj_destroy_codec(decoder);
+        check_stop();
         return leave_as_is("Damaged JPEG 2000 data (" + (decode_error.empty() ? "unreadable" : decode_error) + ")",
                            LogLevel::Warning);
     }
@@ -233,6 +235,11 @@ void Jp2Processor::recompress(const std::filesystem::path& input_path,
     opj_end_decompress(decoder, in_stream);
     opj_stream_destroy(in_stream);
     opj_destroy_codec(decoder);
+    // a stop leaves code blocks out without an error, here and in the encoder
+    if (stop_requested()) {
+        opj_image_destroy(image);
+        throw Interrupted{};
+    }
 
     // --- ENCODER SETUP ---
     opj_cparameters_t cparam;
@@ -276,6 +283,7 @@ void Jp2Processor::recompress(const std::filesystem::path& input_path,
     opj_stream_destroy(out_stream);
     opj_destroy_codec(encoder);
     opj_image_destroy(image);
+    check_stop();
 
     if (!success) {
         throw std::runtime_error("Jp2Processor: compression pipeline failed");
@@ -347,6 +355,7 @@ static std::optional<RawImage> decode_raw(const std::filesystem::path& path) {
         if (image) opj_image_destroy(image);
         opj_stream_destroy(stream);
         opj_destroy_codec(decoder);
+        check_stop();
         return std::nullopt;
     }
 
@@ -365,6 +374,7 @@ static std::optional<RawImage> decode_raw(const std::filesystem::path& path) {
     opj_image_destroy(image);
     opj_stream_destroy(stream);
     opj_destroy_codec(decoder);
+    check_stop();
     return raw;
 }
 
