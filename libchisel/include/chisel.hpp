@@ -89,6 +89,8 @@ struct ChiselObserver {
  * @brief Blocking facade that configures and runs the three-phase lossless recompression pipeline.
  *
  * @details Wraps ProcessorRegistry, EventBus, and ProcessorExecutor behind a PIMPL interface.
+ * On Windows the process must use UTF-8 as its code page (activeCodePage in its manifest, as chsl does): many of the
+ * libraries underneath take narrow paths, and a file name outside the ANSI code page fails otherwise.
  */
 class Chisel {
 public:
