@@ -5,6 +5,7 @@
 #include "../../include/gz_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
 #include "../../include/zopfli_compressor.hpp"
 #include <libdeflate.h>
 #include <fstream>
@@ -229,6 +230,16 @@ size_t decompress_member(const Reader& r, std::vector<uint8_t>& raw,
     return actual_in + 8; // consumed: deflate stream + trailer
 }
 
+// what libdeflate's fastest level makes of raw: an upper bound for its best one
+std::size_t fast_deflate_size(const std::vector<uint8_t>& raw) {
+    libdeflate_compressor* fast = libdeflate_alloc_compressor(1);
+    if (!fast) throw std::runtime_error("GzProcessor: libdeflate_alloc_compressor failed");
+    std::vector<uint8_t> out(libdeflate_deflate_compress_bound(fast, raw.size()));
+    const std::size_t size = libdeflate_deflate_compress(fast, raw.data(), raw.size(), out.data(), out.size());
+    libdeflate_free_compressor(fast);
+    return size;
+}
+
 // ─── Process a single gz member ──────────────────────────────────────────────
 
 /**
@@ -290,22 +301,29 @@ bool process_member(Reader& r, Writer& w, const ProcessingOptions& options,
     const std::size_t consumed = decompress_member(r, raw, orig_crc32, orig_isize);
     r.skip(consumed);
 
-    // ── recompress with libdeflate ────────────────────────────────────────────
-    const std::size_t bound = libdeflate_deflate_compress_bound(comp, raw.size());
-    std::vector<uint8_t> compressed(bound);
-    const std::size_t new_compressed_len = libdeflate_deflate_compress(
-        comp, raw.data(), raw.size(), compressed.data(), bound);
-    if (new_compressed_len == 0)
-        throw std::runtime_error("GzProcessor: libdeflate_deflate_compress failed");
-    compressed.resize(new_compressed_len);
-
+    // ── recompress with libdeflate and zopfli ─────────────────────────────────
+    std::vector<uint8_t> compressed;
+    const auto run_libdeflate = [&] {
+        compressed.resize(libdeflate_deflate_compress_bound(comp, raw.size()));
+        compressed.resize(libdeflate_deflate_compress(comp, raw.data(), raw.size(), compressed.data(), compressed.size()));
+        if (compressed.empty()) throw std::runtime_error("GzProcessor: libdeflate_deflate_compress failed");
+    };
+    std::vector<uint8_t> zopfli;
+    const auto run_zopfli = [&] {
+        zopfli = ZopfliCompressor::compress(raw, options.zopfli_iterations(raw.size()), ZopfliFormat::DEFLATE);
+    };
     // data libdeflate barely shrinks gains little from zopfli at many times the cost, as in zip entries
-    if (static_cast<uint64_t>(compressed.size()) * 100 <= static_cast<uint64_t>(raw.size()) * 90) {
-        const auto iterations = options.zopfli_iterations(raw.size());
-        if (auto z = ZopfliCompressor::compress(raw, iterations, ZopfliFormat::DEFLATE);
-            !z.empty() && z.size() < compressed.size()) {
-            compressed = std::move(z);
-        }
+    const auto worth_zopfli = [&](const std::size_t size) {
+        return static_cast<uint64_t>(size) * 100 <= static_cast<uint64_t>(raw.size()) * 90;
+    };
+    if (worth_zopfli(fast_deflate_size(raw))) {
+        run_parallel(2, [&](const std::size_t i) { i == 0 ? run_libdeflate() : run_zopfli(); });
+    } else {
+        run_libdeflate();
+        if (worth_zopfli(compressed.size())) run_zopfli();
+    }
+    if (worth_zopfli(compressed.size()) && !zopfli.empty() && zopfli.size() < compressed.size()) {
+        compressed = std::move(zopfli);
     }
 
     // ── emit optimised member ─────────────────────────────────────────────────
