@@ -1001,9 +1001,11 @@ bool MkvRewriter::Impl::write(const fs::path& output, const ProcessingOptions* o
                 const std::uint64_t cluster = moved.at(p.cluster);
                 put_uint(position, kCueClusterPosition, cluster, fixed ? position_length : uint_length(cluster));
                 if (p.block) {
-                    std::uint64_t block = blocks.at({p.cluster, *p.block});
-                    if (fixed) {
-                        if (block == kUnknownSize) block = 0;
+                    const std::uint64_t block = blocks.at({p.cluster, *p.block});
+                    if (fixed && block == kUnknownSize) {
+                        // as long as the position would be
+                        put_element(position, kVoid, Bytes(block_length));
+                    } else if (fixed) {
                         if (uint_length(block) > block_length) return fail("a cue doesn't fit");
                         put_uint(position, kCueRelativePosition, block, block_length);
                     } else if (block != kUnknownSize) {
