@@ -6,6 +6,7 @@
 #include "../../include/cfbf_structure.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include <algorithm>
 #include <stdexcept>
 #include <filesystem>
 
@@ -183,6 +184,38 @@ namespace {
         return identical && S_FALSE == next;
     }
 
+    IStorage* openStorage(const std::filesystem::path& file) {
+        IStorage* storage = nullptr;
+        if (SUCCEEDED(StgOpenStorage(file.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &storage))) {
+            return storage;
+        }
+        // it refuses paths of 260 characters or more, whatever their prefix: those are read from memory
+        const auto data = chisel::read_file(file);
+        const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, data.size());
+        if (!memory) return nullptr;
+        void* bytes = GlobalLock(memory);
+        if (!bytes) {
+            GlobalFree(memory);
+            return nullptr;
+        }
+        std::copy(data.begin(), data.end(), static_cast<uint8_t*>(bytes));
+        GlobalUnlock(memory);
+        ILockBytes* lockBytes = nullptr;
+        if (FAILED(CreateILockBytesOnHGlobal(memory, TRUE, &lockBytes))) {
+            GlobalFree(memory);
+            return nullptr;
+        }
+        // the block may be larger than what was asked for
+        ULARGE_INTEGER size;
+        size.QuadPart = data.size();
+        if (FAILED(lockBytes->SetSize(size)) ||
+            FAILED(StgOpenStorageOnILockBytes(lockBytes, nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_EXCLUSIVE, nullptr, 0, &storage))) {
+            storage = nullptr;
+        }
+        lockBytes->Release();
+        return storage;
+    }
+
     // reads source and result through the Windows storage API, a reader independent of chisel's own
     bool sameThroughStorageApi(const std::filesystem::path& source, const std::filesystem::path& result) {
         const HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -191,10 +224,9 @@ namespace {
         IStorage* l = nullptr;
         IStorage* r = nullptr;
         try {
-            const std::wstring sourcePath = chisel::long_path(source);
-            const std::wstring resultPath = chisel::long_path(result);
-            if (SUCCEEDED(StgOpenStorage(sourcePath.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &l)) &&
-                SUCCEEDED(StgOpenStorage(resultPath.c_str(), nullptr, STGM_DIRECT | STGM_READ | STGM_SHARE_DENY_WRITE, nullptr, 0, &r))) {
+            l = openStorage(source);
+            r = openStorage(result);
+            if (l && r) {
                 // the root's times come from the file system, not its entry (which same_content compares), so only its class id is checked
                 STATSTG lStat, rStat;
                 same = SUCCEEDED(l->Stat(&lStat, STATFLAG_NONAME)) &&
