@@ -93,7 +93,7 @@ static std::atomic<bool> g_stop_requested{false};
 // async-signal-safe: only sets a flag, a watcher thread does the real work
 void signal_handler(int sig) {
     if (sig == SIGINT || sig == SIGTERM) {
-        g_stop_requested.store(true, std::memory_order_relaxed);
+        g_stop_requested.store(true);
     }
 }
 
@@ -107,7 +107,7 @@ void stop_watcher_loop() {
     std::cerr << color::cyan()
               << "\n[INTERRUPT] Stop detected. Waiting for threads to finish..."
               << color::reset() << std::endl;
-    auto* executor_ptr = g_executor.load(std::memory_order_relaxed);
+    auto* executor_ptr = g_executor.load();
     if (executor_ptr != nullptr) {
         executor_ptr->request_stop();
     }
@@ -545,6 +545,8 @@ int main(int argc, char* argv[]) {
                                bus,
                                settings.num_threads);
     g_executor.store(&executor);
+    // a stop that came while the files were being collected found no executor
+    if (g_stop_requested.load()) executor.request_stop();
 
     if (!settings.quiet) {
         std::cerr << "\nCollecting files...\n\n" << std::flush;
