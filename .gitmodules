@@ -112,3 +112,6 @@
 [submodule "third_party/alacout"]
 	path = third_party/alacout
 	url = https://github.com/Snesnopic/alacout
+[submodule "third_party/aacpacker"]
+	path = third_party/aacpacker
+	url = https://github.com/Snesnopic/aacpacker

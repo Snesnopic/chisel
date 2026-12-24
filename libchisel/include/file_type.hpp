@@ -461,6 +461,7 @@ static const std::unordered_map<std::string, std::string> ext_to_mime = {
     {".wvp",    "audio/x-wavpack"},
     {".wvc",    "audio/x-wavpack"},
     {".mp3",    "audio/mpeg"},
+    {".aac",    "audio/aac"},
     {".wav",    "audio/wav"},
     {".ape",    "audio/x-ape"},
 

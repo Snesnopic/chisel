@@ -7,6 +7,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/audio_metadata_util.hpp"
 #include "../../include/sparse_rewrite_util.hpp"
+#include "../utils/aac_config.hpp"
 #include "../utils/alac_config.hpp"
 #include "file_utils.hpp"
 #include <algorithm>
@@ -473,24 +474,33 @@ void clean_container(const fs::path& input, const fs::path& output, const bool p
 }
 
 /**
- * @brief Whether both files hold the same, once their ALAC packets are decoded.
+ * @brief Whether both files hold the same, whatever the bits of their AAC and ALAC packets.
  */
-bool alac_equal(const fs::path& a, const fs::path& b, const std::string_view tag) {
-    const alacout::Config cfg = alac_config(tag);
-    if (alacout::verify_equal(a, b, cfg)) return true;
+bool audio_equal(const fs::path& a, const fs::path& b, const std::string_view tag) {
+    const aacpacker::Config aac = aac_config(tag);
+    const alacout::Config alac = alac_config(tag);
+    const auto one_codec = [&](const fs::path& x) { return aacpacker::verify_equal(x, b, aac.on_message) || alacout::verify_equal(x, b, alac); };
+    if (one_codec(a)) return true;
 
-    // the new file may have lost its metadata too: take it away from the old one and look again
     struct TempDir {
         fs::path path;
         std::string_view tag;
         ~TempDir() { cleanup_temp_dir(path, tag); }
     } const dir{.path = make_temp_dir_for(a, "mp4-verify"), .tag = tag};
+    // each verifier takes the other's packets for changed data: go through a file that has only the aac repacked
+    const auto both_codecs = [&](const fs::path& x) {
+        const fs::path halfway = dir.path / "halfway.mp4";
+        aacpacker::Stats stats;
+        return aacpacker::pack_file(x, halfway, aac, &stats) && stats.frames_shrunk > 0 &&
+               aacpacker::verify_equal(x, halfway, aac.on_message) && alacout::verify_equal(halfway, b, alac);
+    };
+    // the new file may have lost its metadata too: take it away from the old one and look again
     const fs::path plain = dir.path / "plain.mp4";
     clean_container(a, plain, false, tag);
     const auto sa = summarize(a);
     const auto sp = summarize(plain);
-    return sa.track_count == sp.track_count && sa.sample_counts == sp.sample_counts && mdat_bytes_equal(a, plain, sa, sp) &&
-           alacout::verify_equal(plain, b, cfg);
+    const bool same_media = sa.track_count == sp.track_count && sa.sample_counts == sp.sample_counts && mdat_bytes_equal(a, plain, sa, sp);
+    return (same_media && one_codec(plain)) || both_codecs(a) || (same_media && both_codecs(plain));
 }
 
 } // namespace
@@ -500,7 +510,12 @@ void Mp4Processor::recompress(const fs::path& input,
     Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
 
     clean_container(input, output, options.preserve_metadata, get_name());
-    // files it can't do, and those without ALAC, stay as they are
+    // files they can't do, and those without AAC or ALAC, stay as they are
+    aacpacker::Stats aac;
+    if (aacpacker::pack_file(output, output, aac_config(get_name()), &aac) && aac.frames_total > 0) {
+        Logger::log(LogLevel::Info, "AAC: " + std::to_string(aac.input_bytes) + " -> " + std::to_string(aac.output_bytes) + " bytes, " +
+                    std::to_string(aac.frames_skipped) + " of " + std::to_string(aac.frames_total) + " frames not read: " + input.string(), get_name());
+    }
     alacout::Stats stats;
     if (alacout::pack_file(output, output, alac_config(get_name()), &stats) && stats.packets_total > 0) {
         Logger::log(LogLevel::Info, "ALAC: " + std::to_string(stats.packet_bytes_in) + " -> " + std::to_string(stats.packet_bytes_out) + " bytes, " +
@@ -524,7 +539,7 @@ bool Mp4Processor::raw_equal(const fs::path& a, const fs::path& b) const {
         const auto sb = summarize(b);
         if (sa.track_count != sb.track_count) return false;
         if (sa.sample_counts != sb.sample_counts) return false;
-        return mdat_bytes_equal(a, b, sa, sb) || alac_equal(a, b, get_name());
+        return mdat_bytes_equal(a, b, sa, sb) || audio_equal(a, b, get_name());
     } catch (const std::exception& e) {
         Logger::log(LogLevel::Warning, std::string("raw_equal: ") + e.what(), get_name());
         return false;

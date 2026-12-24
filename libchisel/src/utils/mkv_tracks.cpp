@@ -3,16 +3,21 @@
 //
 
 #include "../../include/mkv_tracks.hpp"
+#include "../../include/file_utils.hpp"
+#include "../../include/thread_pool.hpp"
+#include "aac_config.hpp"
 #include "audio_frames.hpp"
 #include "mkv_elements.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace chisel {
@@ -20,6 +25,39 @@ namespace chisel {
 using namespace mkv;
 
 namespace {
+
+/**
+ * @brief The frames of an AAC track, kept in a file: what they hold can only be compared one by one.
+ */
+struct KeptFrames {
+    fs::path path;
+    std::ofstream out;
+    std::vector<std::uint32_t> sizes;
+    int rate_index = 0;
+};
+
+/**
+ * @brief A folder for them, made when it's first needed.
+ */
+class KeptFolder {
+public:
+    explicit KeptFolder(fs::path source) : source_(std::move(source)) {}
+    ~KeptFolder() {
+        if (!path_.empty()) cleanup_temp_dir(path_, "MkvTracks");
+    }
+    KeptFolder(const KeptFolder&) = delete;
+    KeptFolder& operator=(const KeptFolder&) = delete;
+
+    fs::path next_file() {
+        if (path_.empty()) path_ = make_temp_dir_for(source_, "mkv-verify");
+        return path_ / std::to_string(files_++);
+    }
+
+private:
+    fs::path source_;
+    fs::path path_;
+    int files_ = 0;
+};
 
 /**
  * @brief A track as declared, and a digest of every frame it holds, in order.
@@ -36,6 +74,7 @@ struct Track {
     Digest side;                       ///< block additions and discard padding, in block order
     std::unique_ptr<AudioFrames> audio; ///< what the frames of a codec chisel recompresses decode to
     bool decodes = true;               ///< every one of them did
+    std::unique_ptr<KeptFrames> kept;  ///< of an AAC track
     Digest timing;                     ///< when every block plays, its flags, frame count, duration and references
 };
 
@@ -54,6 +93,7 @@ struct Tracks {
     std::vector<IndexEntry> index;
     std::int64_t cluster_time = 0;  ///< timestamp of the cluster being read
     std::string error;
+    KeptFolder* folder = nullptr;
 };
 
 bool parse_track_entry(const std::uint8_t* p, const std::size_t len, Tracks& tracks) {
@@ -126,6 +166,14 @@ bool parse_track_entry(const std::uint8_t* p, const std::size_t len, Tracks& tra
         return false;
     }
     track.audio = AudioFrames::for_track(track.codec, track.codec_private);
+    if (track.codec == "A_AAC") {
+        if (const auto rate = aac_rate_index(track.codec_private)) {
+            track.kept = std::make_unique<KeptFrames>();
+            track.kept->path = tracks.folder->next_file();
+            track.kept->out.open(track.kept->path, std::ios::binary | std::ios::trunc);
+            track.kept->rate_index = *rate;
+        }
+    }
     tracks.by_number[number] = std::move(track);
     return true;
 }
@@ -170,6 +218,12 @@ bool add_block(const std::uint8_t* p, const std::size_t len, Tracks& tracks, std
             }
             const std::size_t whole_size = track.header.size() + data_size;
             track.decodes = track.audio->decode(whole.empty() ? data : whole.data(), whole_size) == whole_size;
+        }
+        if (track.kept) {
+            for (const auto& [part, n] : {std::pair{std::as_const(track.header).data(), track.header.size()}, std::pair{data, data_size}}) {
+                track.kept->out.write(reinterpret_cast<const char*>(part), static_cast<std::streamsize>(n));
+            }
+            track.kept->sizes.push_back(static_cast<std::uint32_t>(track.header.size() + data_size));
         }
         track.bytes += track.header.size() + data_size;
         ++track.frames;
@@ -301,8 +355,9 @@ std::string check_index(FileReader& file, const Tracks& tracks, const std::uint6
  * @brief Reads every track of a Matroska file; with verify_index, also requires the SeekHead and the cues
  * to point at what they claim and the segment to end within the file.
  */
-Tracks read_tracks(const fs::path& path, const bool verify_index) {
+Tracks read_tracks(const fs::path& path, const bool verify_index, KeptFolder& folder) {
     Tracks tracks;
+    tracks.folder = &folder;
     FileReader file(path);
     std::uint32_t id = 0;
     std::uint64_t size = 0, head = 0;
@@ -408,7 +463,43 @@ std::string name_of(const std::uint64_t number, const Track& t) {
     return "track " + std::to_string(number) + " (" + t.codec + ")";
 }
 
-/// @brief Whether two FLAC or MP3 tracks declare the same stream, up to the size of its frames.
+/// @brief Whether every frame of an AAC track holds what the same one of the other does.
+bool same_kept_frames(KeptFrames& a, KeptFrames& b) {
+    a.out.close();
+    b.out.close();
+    if (!a.out || !b.out || a.rate_index != b.rate_index || a.sizes.size() != b.sizes.size()) return false;
+    struct Batch {
+        std::ifstream in;
+        std::vector<std::uint8_t> data;
+        std::vector<std::size_t> starts;
+
+        bool read(const std::vector<std::uint32_t>& sizes, const std::size_t first, const std::size_t last) {
+            starts.assign(1, 0);
+            for (std::size_t i = first; i < last; ++i) starts.push_back(starts.back() + sizes[i]);
+            data.resize(starts.back());
+            in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
+            return static_cast<bool>(in);
+        }
+    };
+    Batch x{.in = std::ifstream(a.path, std::ios::binary), .data = {}, .starts = {}};
+    Batch y{.in = std::ifstream(b.path, std::ios::binary), .data = {}, .starts = {}};
+    constexpr std::size_t kFrames = 4096;
+    for (std::size_t first = 0; first < a.sizes.size(); first += kFrames) {
+        const std::size_t last = std::min(first + kFrames, a.sizes.size());
+        if (!x.read(a.sizes, first, last) || !y.read(b.sizes, first, last)) return false;
+        std::atomic<bool> same = true;
+        run_parallel(last - first, [&](const std::size_t i) {
+            if (same && !aacpacker::verify_frame_equal(x.data.data() + x.starts[i], x.starts[i + 1] - x.starts[i],
+                                                       y.data.data() + y.starts[i], y.starts[i + 1] - y.starts[i], a.rate_index)) {
+                same = false;
+            }
+        });
+        if (!same) return false;
+    }
+    return true;
+}
+
+/// @brief Whether two tracks chisel recompresses declare the same stream, up to the size of its frames.
 bool same_stream(const Track& t, const Track& u) {
     std::vector<std::uint8_t> a = t.codec_private;
     std::vector<std::uint8_t> b = u.codec_private;
@@ -446,6 +537,9 @@ std::string compare(const Tracks& ta, const Tracks& tb) {
             same_stream(t, u) && t.timing == u.timing && t.side == u.side) {
             continue;
         }
+        if (t.kept && u.kept && t.data != u.data && same_stream(t, u) && t.timing == u.timing && t.side == u.side && same_kept_frames(*t.kept, *u.kept)) {
+            continue;
+        }
         if (t.codec_private != u.codec_private) return name_of(number, t) + ": different codec private data";
         if (t.frames != u.frames || t.bytes != u.bytes) {
             return name_of(number, t) + ": " + std::to_string(t.frames) + " frames, " + std::to_string(t.bytes) +
@@ -464,9 +558,10 @@ std::string compare(const Tracks& ta, const Tracks& tb) {
 } // namespace
 
 MkvTrackComparison compare_mkv_tracks(const fs::path& source, const fs::path& result) {
-    const Tracks ta = read_tracks(source, false);
+    KeptFolder folder(source);
+    const Tracks ta = read_tracks(source, false, folder);
     if (!ta.error.empty()) return {.source_read = false, .difference = ta.error};
-    return {.source_read = true, .difference = compare(ta, read_tracks(result, true))};
+    return {.source_read = true, .difference = compare(ta, read_tracks(result, true, folder))};
 }
 
 } // namespace chisel

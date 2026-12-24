@@ -4,7 +4,7 @@
 
 /**
  * @file mkv_audio.hpp
- * @brief Recompresses the FLAC, ALAC and MP3 tracks of a Matroska file while it's read.
+ * @brief Recompresses the FLAC, ALAC, AAC and MP3 tracks of a Matroska file while it's read.
  */
 #ifndef CHISEL_MKV_AUDIO_HPP
 #define CHISEL_MKV_AUDIO_HPP

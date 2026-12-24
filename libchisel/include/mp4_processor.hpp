@@ -18,7 +18,7 @@
 namespace chisel {
 
 /**
- * @brief Recompresses ALAC tracks, strips ISOBMFF padding and optional metadata boxes, patches stco/co64 offsets, and extracts cover art.
+ * @brief Recompresses AAC and ALAC tracks, strips ISOBMFF padding and optional metadata boxes, patches stco/co64 offsets, and extracts cover art.
  * @see https://github.com/Snesnopic/chisel/wiki/Mp4Processor
  */
 class Mp4Processor final : public IProcessor {
@@ -58,7 +58,7 @@ public:
     // --- operations ---
 
     /**
-     * @brief Drops free/skip/wide (and udta/meta if !preserve_metadata) and recompresses ALAC packets, patching stco/co64; skips moof files.
+     * @brief Drops free/skip/wide (and udta/meta if !preserve_metadata) and recompresses AAC and ALAC packets, patching stco/co64; skips moof files.
      * @param input Path to the source file.
      * @param output Path to write the smaller file.
      * @param options Processing options.

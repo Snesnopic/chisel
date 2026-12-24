@@ -4,12 +4,14 @@
 
 #include "../../include/mime_detector.hpp"
 #include "../../include/logger.hpp"
+#include <aacpacker.hpp>
 #include <qadmimes.hpp>
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
 
 namespace chisel {
 
@@ -37,13 +39,23 @@ bool is_zarchive(const std::filesystem::path& path)
     return zstd || footer;
 }
 
+// adts has no signature but its frames, and an id3 tag in front makes it look like mp3
+bool is_adts(const std::filesystem::path& path, const std::string_view mime)
+{
+    std::string ext = path.extension().string();
+    std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (mime != "audio/mpeg" && ext != ".aac" && ext != ".adts") return false;
+    return aacpacker::detect_format(path) == aacpacker::ContainerFormat::adts;
+}
+
 } // namespace
 
 std::string MimeDetector::detect(const std::filesystem::path& path)
 {
     try {
         if (is_zarchive(path)) return "application/x-zarchive";
-        return std::string(qadmimes::MimeDetector::detect(path));
+        std::string mime(qadmimes::MimeDetector::detect(path));
+        return is_adts(path, mime) ? "audio/aac" : mime;
     } catch (const std::exception& e) {
         Logger::log(LogLevel::Error, "Detection error: " + std::string(e.what()), "MimeDetector");
         return "application/octet-stream";
