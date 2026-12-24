@@ -19,7 +19,7 @@ namespace chisel {
 
     /**
      * @brief Recompresses CHD v5 hunks with LZMA1, libdeflate/zopfli, and FLAC across header-listed codecs.
-     * @details Retries lzma, zlib, huff, flac, cdlz, cdzl, cdfl, and raw hunks in 64 MiB batches, keeping header, metadata, and SHA-1s intact.
+     * @details Retries lzma, zlib, huff, flac, cdlz, cdzl, cdfl, avhu, and raw hunks in 64 MiB batches, keeping header, metadata, and SHA-1s intact.
      * @see https://github.com/Snesnopic/chisel/wiki/ChdProcessor
      */
     class ChdProcessor final : public IProcessor {

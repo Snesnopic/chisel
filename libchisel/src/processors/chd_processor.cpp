@@ -27,7 +27,7 @@
  *
  * A CHD v5 is a 124-byte header, metadata, the compressed hunks back to back, then a huffman-coded map giving
  * each hunk's codec slot, compressed length and crc16. The map, the huffman trees, the CD sector ECC and the
- * codec framing follow MAME's chd.cpp, huffman.cpp, cdrom.cpp, chdcodec.cpp and flac.cpp
+ * codec framing follow MAME's chd.cpp, huffman.cpp, cdrom.cpp, chdcodec.cpp, avhuff.cpp and flac.cpp
  * (license: BSD-3-Clause, copyright holders: Aaron Giles, R. Belmont). libchdr decodes the same streams with
  * dr_flac and miniz.
  */
@@ -51,8 +51,8 @@ constexpr uint8_t kTypeNone = 4;
 constexpr uint8_t kTypeSelf = 5;
 constexpr uint8_t kTypeParent = 6;
 
-enum Kind : int { kLzma, kZlib, kHuff, kFlac, kCdlz, kCdzl, kCdfl, kNone, kOther };
-constexpr std::array<std::string_view, 7> kTags = {"lzma", "zlib", "huff", "flac", "cdlz", "cdzl", "cdfl"};
+enum Kind : int { kLzma, kZlib, kHuff, kFlac, kCdlz, kCdzl, kCdfl, kAvhu, kNone, kOther };
+constexpr std::array<std::string_view, 8> kTags = {"lzma", "zlib", "huff", "flac", "cdlz", "cdzl", "cdfl", "avhu"};
 
 struct Damaged : std::runtime_error {
     using std::runtime_error::runtime_error;
@@ -60,11 +60,17 @@ struct Damaged : std::runtime_error {
 
 
 uint16_t crc16(const uint8_t* p, const size_t n) {
+    static const auto table = [] {
+        std::array<uint16_t, 256> t{};
+        for (size_t i = 0; i < t.size(); ++i) {
+            auto crc = static_cast<uint16_t>(i << 8);
+            for (int k = 0; k < 8; ++k) crc = (crc & 0x8000) ? static_cast<uint16_t>(crc << 1 ^ 0x1021) : static_cast<uint16_t>(crc << 1);
+            t[i] = crc;
+        }
+        return t;
+    }();
     uint16_t crc = 0xffff;
-    for (size_t i = 0; i < n; ++i) {
-        crc ^= static_cast<uint16_t>(p[i] << 8);
-        for (int k = 0; k < 8; ++k) crc = (crc & 0x8000) ? static_cast<uint16_t>(crc << 1 ^ 0x1021) : static_cast<uint16_t>(crc << 1);
-    }
+    for (size_t i = 0; i < n; ++i) crc = static_cast<uint16_t>(crc << 8 ^ table[static_cast<size_t>(crc >> 8 ^ p[i])]);
     return crc;
 }
 
@@ -570,6 +576,7 @@ struct FlacInput {
     size_t len = 0, pos = 0, want = 0;
     bytes out;
     bool big = false, error = false;
+    unsigned channels = 2;
 };
 
 FLAC__StreamDecoderReadStatus flac_read(const FLAC__StreamDecoder*, FLAC__byte buf[], size_t* n, void* ctx) {
@@ -591,9 +598,9 @@ FLAC__StreamDecoderTellStatus flac_tell(const FLAC__StreamDecoder*, FLAC__uint64
 
 FLAC__StreamDecoderWriteStatus flac_write(const FLAC__StreamDecoder*, const FLAC__Frame* frame, const FLAC__int32* const channel[], void* ctx) {
     auto* s = static_cast<FlacInput*>(ctx);
-    if (frame->header.channels != 2) { s->error = true; return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT; }
+    if (frame->header.channels != s->channels) { s->error = true; return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT; }
     for (unsigned i = 0; i < frame->header.blocksize && s->out.size() < s->want; ++i) {
-        for (int c = 0; c < 2; ++c) {
+        for (unsigned c = 0; c < s->channels; ++c) {
             const auto v = static_cast<uint16_t>(static_cast<int16_t>(channel[c][i]));
             if (s->big) { s->out.push_back(static_cast<uint8_t>(v >> 8)); s->out.push_back(static_cast<uint8_t>(v)); }
             else { s->out.push_back(static_cast<uint8_t>(v)); s->out.push_back(static_cast<uint8_t>(v >> 8)); }
@@ -607,13 +614,19 @@ void flac_error(const FLAC__StreamDecoder*, FLAC__StreamDecoderErrorStatus, void
 }
 
 // mame's flac_decoder behind the streaminfo it makes up; consumed gets the bytes of the frames used
-bool flac_decode(const uint8_t* src, const size_t len, bytes& out, const size_t outlen, const uint32_t blocksize, const bool big, size_t* consumed) {
+bool flac_decode(const uint8_t* src, const size_t len, bytes& out, const size_t outlen, const uint32_t blocksize, const bool big, size_t* consumed,
+                 const bool mono = false) {
     static constexpr uint8_t kTemplate[0x2a] = {0x66, 0x4C, 0x61, 0x43, 0x80, 0x00, 0x00, 0x22, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                                                 0x0A, 0xC4, 0x42, 0xF0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     FlacInput s;
     std::memcpy(s.header, kTemplate, sizeof kTemplate);
     write_be(&s.header[8], blocksize, 2);
     write_be(&s.header[10], blocksize, 2);
+    if (mono) {
+        // 48 kHz, one channel
+        write_be(&s.header[18], 0x0bb800f0, 4);
+        s.channels = 1;
+    }
     s.data = src; s.len = len; s.want = outlen; s.big = big;
     s.out.reserve(outlen);
     FLAC__StreamDecoder* d = FLAC__stream_decoder_new();
@@ -642,7 +655,7 @@ FLAC__StreamEncoderWriteStatus flac_collect(const FLAC__StreamEncoder*, const FL
 }
 
 // deep: level 8 with exhaustive model and precision search and partition orders up to 8, still within the subset
-bytes flac_encode(const bytes& pcm, const uint32_t blocksize, const bool big, const bool deep) {
+bytes flac_encode(const bytes& pcm, const uint32_t blocksize, const bool big, const bool deep, const bool mono = false) {
     const size_t n = pcm.size() / 2;
     std::vector<FLAC__int32> s(n);
     for (size_t i = 0; i < n; ++i)
@@ -652,9 +665,9 @@ bytes flac_encode(const bytes& pcm, const uint32_t blocksize, const bool big, co
     std::unique_ptr<FLAC__StreamEncoder, void (*)(FLAC__StreamEncoder*)> guard(e, FLAC__stream_encoder_delete);
     FLAC__stream_encoder_set_verify(e, false);
     FLAC__stream_encoder_set_compression_level(e, deep ? 8 : 5);
-    FLAC__stream_encoder_set_channels(e, 2);
+    FLAC__stream_encoder_set_channels(e, mono ? 1 : 2);
     FLAC__stream_encoder_set_bits_per_sample(e, 16);
-    FLAC__stream_encoder_set_sample_rate(e, 44100);
+    FLAC__stream_encoder_set_sample_rate(e, mono ? 48000 : 44100);
     FLAC__stream_encoder_set_total_samples_estimate(e, 0);
     FLAC__stream_encoder_set_streamable_subset(e, false);
     FLAC__stream_encoder_set_blocksize(e, blocksize);
@@ -670,10 +683,454 @@ bytes flac_encode(const bytes& pcm, const uint32_t blocksize, const bool big, co
     bytes out;
     if (FLAC__stream_encoder_init_stream(e, flac_collect, nullptr, nullptr, nullptr, &out) != FLAC__STREAM_ENCODER_INIT_STATUS_OK)
         throw std::runtime_error("flac encoder init failed");
-    if (!FLAC__stream_encoder_process_interleaved(e, s.data(), static_cast<uint32_t>(n / 2)) || !FLAC__stream_encoder_finish(e))
+    if (!FLAC__stream_encoder_process_interleaved(e, s.data(), static_cast<uint32_t>(mono ? n : n / 2)) || !FLAC__stream_encoder_finish(e))
         throw std::runtime_error("flac encoding failed");
     return out;
 }
+
+// the avhu codec: a laserdisc field's metadata, audio channels and 4:2:2 pixels. each plane of the pixels is huffman-coded
+// differences between neighbours, a run of zeros taking either one zero each or codes for 8 to 15 and 16 to 2048 of them,
+// the last of which may go past the end of its row
+namespace avhu {
+
+constexpr int kSymbols = 272;
+constexpr int kMaxBits = 16;
+constexpr std::array<size_t, 4> kPlanes = {0, 1, 0, 2};
+
+using Lengths = std::array<uint8_t, kSymbols>;
+using Histogram = std::array<uint32_t, kSymbols>;
+
+uint32_t run_of(const int symbol) {
+    const int c = symbol - 256;
+    return c < 8 ? 8 + static_cast<uint32_t>(c) : 16u << (c - 8);
+}
+
+struct Frame {
+    size_t meta = 0, channels = 0, samples = 0, width = 0, height = 0;
+    size_t audio = 0, video = 0;
+    bool flac = false;
+    [[nodiscard]] size_t raw_size() const { return 12 + meta + 2 * channels * samples + 2 * width * height; }
+};
+
+bool open_frame(const uint8_t* src, const size_t len, const size_t hunkbytes, Frame& f) {
+    if (len < 10) return false;
+    f.meta = src[0];
+    f.channels = src[1];
+    f.samples = read_be16(src + 2);
+    f.width = read_be16(src + 4);
+    f.height = read_be16(src + 6);
+    f.audio = 10 + 2 * f.channels + f.meta;
+    if (f.audio >= len || f.raw_size() > hunkbytes || f.width % 2 != 0) return false;
+    f.flac = read_be16(src + 8) == 0xffff;
+    if (f.channels != 0 && f.samples != 0 && !f.flac) return false;
+    f.video = f.audio + (f.flac ? 0 : read_be16(src + 8));
+    for (size_t c = 0; c < f.channels; ++c) f.video += read_be16(src + 10 + 2 * c);
+    return f.video < len;
+}
+
+// audio in huffman trees, from old versions of chdman: those hunks stay as they are
+bool huffman_audio(const uint8_t* src, const size_t len) {
+    return len >= 10 && src[1] != 0 && read_be16(src + 2) != 0 && read_be16(src + 8) != 0xffff;
+}
+
+class Bits {
+public:
+    Bits(const uint8_t* p, const size_t len) : p_(p), len_(len) {}
+    // the next n bits, at most 16, zeros past the end
+    [[nodiscard]] uint32_t peek(const int n) {
+        while (have_ < n) {
+            acc_ = acc_ << 8 | (at_ < len_ ? p_[at_] : 0u);
+            ++at_;
+            have_ += 8;
+        }
+        return static_cast<uint32_t>(acc_ >> (have_ - n)) & ((1u << n) - 1);
+    }
+    void skip(const int n) { have_ -= n; }
+    uint32_t read(const int n) {
+        const uint32_t v = peek(n);
+        skip(n);
+        return v;
+    }
+    void align() { have_ -= have_ % 8; }
+    // bytes used, a partial one counting whole
+    [[nodiscard]] size_t used() const { return at_ - static_cast<size_t>(have_ / 8); }
+
+private:
+    const uint8_t* p_;
+    size_t len_, at_ = 0;
+    uint64_t acc_ = 0;
+    int have_ = 0;
+};
+
+class BitSink {
+public:
+    void put(const uint32_t v, const int n) {
+        acc_ = acc_ << n | v;
+        have_ += n;
+        while (have_ >= 8) {
+            have_ -= 8;
+            out.push_back(static_cast<uint8_t>(acc_ >> have_));
+        }
+    }
+    void flush() {
+        if (have_ != 0) put(0, 8 - have_);
+    }
+    bytes out;
+
+private:
+    uint64_t acc_ = 0;
+    int have_ = 0;
+};
+
+// code lengths in 5 bits, 1 announcing either a length of one or a run
+bool read_tree(Bits& b, Lengths& len) {
+    size_t at = 0;
+    while (at < len.size()) {
+        uint32_t v = b.read(5), n = 1;
+        if (v == 1) {
+            v = b.read(5);
+            if (v != 1) n = b.read(5) + 3;
+        }
+        if (v > kMaxBits || n > len.size() - at) return false;
+        for (; n != 0; --n) len[at++] = static_cast<uint8_t>(v);
+    }
+    b.align();
+    return true;
+}
+
+template <typename Put>
+void each_tree_field(const Lengths& len, Put&& put) {
+    for (size_t at = 0; at < len.size();) {
+        const uint32_t v = len[at];
+        size_t n = 1;
+        while (at + n < len.size() && len[at + n] == v) ++n;
+        at += n;
+        while (n != 0) {
+            if (v == 1 || n <= 2) {
+                put(v);
+                if (v == 1) put(v);
+                --n;
+            } else {
+                const auto more = static_cast<uint32_t>(std::min<size_t>(n - 3, 31));
+                put(1u);
+                put(v);
+                put(more);
+                n -= more + 3;
+            }
+        }
+    }
+}
+
+uint64_t tree_bits(const Lengths& len) {
+    uint64_t bits = 0;
+    each_tree_field(len, [&](uint32_t) { bits += 5; });
+    return bits;
+}
+
+struct Table {
+    std::vector<uint16_t> entry;
+    bool init(const Lengths& len) {
+        std::array<uint32_t, kSymbols> code{};
+        if (!huffman_codes(len.data(), kSymbols, kMaxBits, code.data())) return false;
+        // symbol and length; zero where no code leads
+        entry.assign(size_t{1} << kMaxBits, 0);
+        for (size_t i = 0; i < len.size(); ++i) {
+            if (len[i] == 0) continue;
+            const int shift = kMaxBits - len[i];
+            if ((uint64_t{code[i]} + 1) << shift > entry.size()) return false;
+            std::fill_n(entry.begin() + static_cast<std::ptrdiff_t>(code[i] << shift), size_t{1} << shift, static_cast<uint16_t>(i << 5 | len[i]));
+        }
+        return true;
+    }
+};
+
+bool decode_video(const uint8_t* src, const size_t len, const Frame& f, uint8_t* out) {
+    if (f.width == 0 || f.height == 0) return true;
+    // the only video coding there is
+    if ((src[0] & 0x80) == 0) return false;
+    Bits b(src + 1, len - 1);
+    std::array<Table, 3> tables;
+    for (Table& t : tables) {
+        Lengths l;
+        if (!read_tree(b, l) || !t.init(l)) return false;
+    }
+    std::array<uint8_t, 3> last{};
+    for (size_t y = 0; y < f.height; ++y) {
+        std::array<uint32_t, 3> run{};
+        for (size_t x = 0; x < 2 * f.width; ++x) {
+            const size_t c = kPlanes[x % 4];
+            if (run[c] != 0) {
+                --run[c];
+            } else {
+                const uint32_t e = tables[c].entry[b.peek(kMaxBits)];
+                if (e == 0) return false;
+                b.skip(static_cast<int>(e & 31));
+                const int symbol = static_cast<int>(e >> 5);
+                if (symbol < 256) last[c] = static_cast<uint8_t>(last[c] + symbol);
+                else run[c] = run_of(symbol) - 1;
+            }
+            *out++ = last[c];
+        }
+    }
+    return b.used() == len - 1;
+}
+
+bool decode(const uint8_t* src, const size_t len, const size_t hunkbytes, bytes& out) {
+    Frame f;
+    if (!open_frame(src, len, hunkbytes, f)) return false;
+    out.assign(hunkbytes, 0);
+    std::memcpy(out.data(), "chav", 4);
+    std::memcpy(out.data() + 4, src, 8);
+    std::memcpy(out.data() + 12, src + 10 + 2 * f.channels, f.meta);
+    size_t to = 12 + f.meta, from = f.audio;
+    for (size_t c = 0; c < f.channels && f.samples != 0; ++c) {
+        const size_t n = read_be16(src + 10 + 2 * c);
+        bytes pcm;
+        if (!flac_decode(src + from, n, pcm, 2 * f.samples, static_cast<uint32_t>(f.samples), true, nullptr, true)) return false;
+        std::copy(pcm.begin(), pcm.end(), out.begin() + static_cast<std::ptrdiff_t>(to));
+        to += pcm.size();
+        from += n;
+    }
+    return decode_video(src + f.video, len - f.video, f, out.data() + to);
+}
+
+// a plane's differences: how often each comes, and how many runs of zeros there are of each length, those that end a row apart
+struct Plane {
+    Histogram plain{};
+    std::array<std::vector<uint32_t>, 2> runs;
+};
+
+// the cheapest way to write runs of every length with given code lengths
+struct Runs {
+    std::array<std::vector<uint16_t>, 2> pick;
+    Runs(const Lengths& len, const size_t longest) {
+        for (size_t end = 0; end < 2; ++end) {
+            std::vector<uint32_t> cost(longest + 1, 0);
+            pick[end].assign(longest + 1, 0);
+            for (size_t r = 1; r <= longest; ++r) {
+                // a code that isn't in use yet counts as a long one
+                const auto price = [&](const int symbol) { return len[static_cast<size_t>(symbol)] != 0 ? len[static_cast<size_t>(symbol)] : kMaxBits + 1u; };
+                cost[r] = cost[r - 1] + price(0);
+                for (int symbol = 256; symbol < kSymbols; ++symbol) {
+                    const size_t n = run_of(symbol);
+                    if (n > r && end == 0) break;
+                    const uint32_t c = cost[r > n ? r - n : 0] + price(symbol);
+                    if (c < cost[r]) {
+                        cost[r] = c;
+                        pick[end][r] = static_cast<uint16_t>(symbol);
+                    }
+                }
+            }
+        }
+    }
+    template <typename Put>
+    void write(size_t r, const size_t end, Put&& put) const {
+        while (r != 0) {
+            const int symbol = pick[end][r];
+            put(symbol);
+            const size_t n = symbol != 0 ? run_of(symbol) : 1;
+            r = r > n ? r - n : 0;
+        }
+    }
+};
+
+struct Code {
+    Lengths len{};
+    Lengths parse{};
+    uint64_t bits = UINT64_MAX;
+};
+
+// the best code lengths of at most 16 bits, by package-merge
+Lengths code_lengths(const Histogram& h) {
+    std::vector<std::pair<uint32_t, uint16_t>> leaves;
+    for (size_t i = 0; i < h.size(); ++i)
+        if (h[i] != 0) leaves.emplace_back(h[i], static_cast<uint16_t>(i));
+    std::sort(leaves.begin(), leaves.end());
+    const size_t n = leaves.size();
+    Lengths len{};
+    if (n <= 2) {
+        for (const auto& [weight, symbol] : leaves) len[symbol] = 1;
+        return len;
+    }
+    std::vector<uint64_t> last, next;
+    std::array<std::vector<uint8_t>, kMaxBits> is_leaf;
+    for (auto& marks : is_leaf) {
+        next.clear();
+        size_t a = 0, b = 0;
+        while (a < n || b + 1 < last.size()) {
+            const uint64_t pair = b + 1 < last.size() ? last[b] + last[b + 1] : UINT64_MAX;
+            const bool leaf = a < n && leaves[a].first <= pair;
+            next.push_back(leaf ? leaves[a].first : pair);
+            marks.push_back(leaf ? 1 : 0);
+            if (leaf) ++a;
+            else b += 2;
+        }
+        last.swap(next);
+    }
+    size_t take = 2 * n - 2;
+    for (size_t level = kMaxBits; level-- > 0 && take != 0;) {
+        const auto k = static_cast<size_t>(std::count(is_leaf[level].begin(), is_leaf[level].begin() + static_cast<std::ptrdiff_t>(take), uint8_t{1}));
+        for (size_t i = 0; i < k; ++i) ++len[leaves[i].second];
+        take = 2 * (take - k);
+    }
+    return len;
+}
+
+// trades lengths between symbols one bit apart where the tree saves more than the data loses
+void smooth(const Histogram& h, Lengths& len) {
+    uint64_t tree = tree_bits(len);
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t i = 0; i < len.size(); ++i) {
+            for (size_t j = 0; j < len.size(); ++j) {
+                if (len[i] == 0 || len[j] != len[i] + 1 || h[i] < h[j] || h[i] - h[j] > 15) continue;
+                std::swap(len[i], len[j]);
+                const uint64_t t = tree_bits(len);
+                if (t + (h[i] - h[j]) < tree) {
+                    tree = t;
+                    again = true;
+                } else {
+                    std::swap(len[i], len[j]);
+                }
+            }
+        }
+    }
+}
+
+Code price(const Plane& p, const Lengths& parse) {
+    const Runs runs(parse, p.runs[0].size() - 1);
+    Histogram h = p.plain;
+    for (size_t end = 0; end < 2; ++end) {
+        for (size_t r = 1; r < p.runs[end].size(); ++r) {
+            const uint32_t n = p.runs[end][r];
+            if (n != 0) runs.write(r, end, [&](const int symbol) { h[static_cast<size_t>(symbol)] += n; });
+        }
+    }
+    Code c;
+    c.parse = parse;
+    c.len = code_lengths(h);
+    smooth(h, c.len);
+    c.bits = (tree_bits(c.len) + 7) / 8 * 8;
+    for (size_t i = 0; i < h.size(); ++i) c.bits += uint64_t{h[i]} * c.len[i];
+    return c;
+}
+
+// code lengths and runs chosen for each other in turns, then again without each of the run codes
+Code best_code(const Plane& p, const Lengths& start) {
+    const auto settle = [&](Lengths parse) {
+        Code best;
+        while (true) {
+            Code c = price(p, parse);
+            if (c.bits >= best.bits) return best;
+            parse = c.len;
+            best = c;
+        }
+    };
+    Code best = settle(start);
+    for (size_t symbol = 256; symbol < kSymbols; ++symbol) {
+        if (best.len[symbol] == 0) continue;
+        Lengths without = best.len;
+        without[symbol] = 60;
+        if (const Code c = settle(without); c.bits < best.bits) best = c;
+    }
+    return best;
+}
+
+bytes encode_video(const uint8_t* src, const size_t len, const Frame& f, const uint8_t* pixels) {
+    Bits b(src + 1, len - 1);
+    std::array<Plane, 3> planes;
+    std::array<Code, 3> codes;
+    std::vector<uint8_t> diff(2 * f.width * f.height);
+    std::array<uint8_t, 3> last{};
+    for (size_t c = 0; c < 3; ++c)
+        for (auto& r : planes[c].runs) r.assign(f.width + 1, 0);
+    for (size_t y = 0; y < f.height; ++y) {
+        std::array<size_t, 3> run{};
+        for (size_t x = 0; x < 2 * f.width; ++x) {
+            const size_t c = kPlanes[x % 4], i = y * 2 * f.width + x;
+            const auto d = static_cast<uint8_t>(pixels[i] - last[c]);
+            last[c] = pixels[i];
+            diff[i] = d;
+            if (d == 0) { ++run[c]; continue; }
+            ++planes[c].plain[d];
+            ++planes[c].runs[0][run[c]];
+            run[c] = 0;
+        }
+        for (size_t c = 0; c < 3; ++c) ++planes[c].runs[1][run[c]];
+    }
+    for (size_t c = 0; c < 3; ++c) {
+        Lengths start{};
+        if (!read_tree(b, start)) return {};
+        codes[c] = best_code(planes[c], start);
+    }
+    BitSink out;
+    out.put(0x80, 8);
+    std::array<std::array<uint32_t, kSymbols>, 3> code{};
+    std::vector<Runs> runs;
+    for (size_t c = 0; c < 3; ++c) {
+        if (!huffman_codes(codes[c].len.data(), kSymbols, kMaxBits, code[c].data())) return {};
+        each_tree_field(codes[c].len, [&](const uint32_t v) { out.put(v, 5); });
+        out.flush();
+        runs.emplace_back(codes[c].parse, f.width);
+    }
+    const auto put = [&](const size_t c, const int symbol) { out.put(code[c][static_cast<size_t>(symbol)], codes[c].len[static_cast<size_t>(symbol)]); };
+    // what is left of each plane's run, and the codes it takes, come out where the decoder asks for them
+    for (size_t y = 0; y < f.height; ++y) {
+        const uint8_t* row = &diff[y * 2 * f.width];
+        std::array<size_t, 3> left{}, covered{};
+        std::array<size_t, 3> end{};
+        for (size_t x = 0; x < 2 * f.width; ++x) {
+            const size_t c = kPlanes[x % 4];
+            if (covered[c] != 0) { --covered[c]; continue; }
+            if (row[x] != 0) { put(c, row[x]); continue; }
+            if (left[c] == 0) {
+                const size_t step = c == 0 ? 2 : 4;
+                size_t at = x;
+                while (at < 2 * f.width && row[at] == 0) { ++left[c]; at += step; }
+                end[c] = at >= 2 * f.width ? 1 : 0;
+            }
+            const int symbol = runs[c].pick[end[c]][left[c]];
+            put(c, symbol);
+            const size_t n = std::min<size_t>(symbol != 0 ? run_of(symbol) : 1, left[c]);
+            left[c] -= n;
+            covered[c] = n - 1;
+        }
+    }
+    out.flush();
+    return std::move(out.out);
+}
+
+// the hunk again with each part no larger than it was
+bytes recompress(const uint8_t* src, const size_t len, const bytes& raw) {
+    Frame f;
+    if (!open_frame(src, len, raw.size(), f)) return {};
+    bytes out(src, src + f.audio);
+    size_t from = f.audio, pcm = 12 + f.meta;
+    for (size_t c = 0; c < f.channels; ++c) {
+        size_t n = read_be16(src + 10 + 2 * c);
+        const uint8_t* p = src + from;
+        from += n;
+        bytes best;
+        if (f.samples >= 16) {
+            const auto at = raw.begin() + static_cast<std::ptrdiff_t>(pcm);
+            best = flac_encode(bytes(at, at + static_cast<std::ptrdiff_t>(2 * f.samples)), static_cast<uint32_t>(f.samples), true, true, true);
+        }
+        pcm += 2 * f.samples;
+        if (!best.empty() && best.size() < n) {
+            p = best.data();
+            n = best.size();
+        }
+        write_be16(&out[10 + 2 * c], static_cast<uint16_t>(n));
+        out.insert(out.end(), p, p + n);
+    }
+    bytes video;
+    if (f.width != 0 && f.height != 0) video = encode_video(src + f.video, len - f.video, f, raw.data() + pcm);
+    if (video.empty() || video.size() >= len - f.video) video.assign(src + f.video, src + len);
+    out.insert(out.end(), video.begin(), video.end());
+    return out;
+}
+
+} // namespace avhu
 
 // cd-rom p and q parity as mame's cdrom_file::ecc_generate computes it, tables built from their formulas
 struct Ecc {
@@ -729,7 +1186,7 @@ struct Layout {
     uint32_t cd_dict = 0, plain_dict = 0, fbs = 0, cbs = 0;
     bool cd = false;
     std::array<int, 4> kind{};
-    std::array<int, 7> slot{};
+    std::array<int, 8> slot{};
 
     explicit Layout(const uint8_t* h) {
         hunkbytes = static_cast<uint32_t>(read_be(h + 56, 4));
@@ -743,7 +1200,7 @@ struct Layout {
         for (size_t k = 0; k < 4; ++k) {
             kind[k] = kOther;
             const std::string_view tag(reinterpret_cast<const char*>(h + 16 + 4 * k), 4);
-            for (size_t j = 0; j < 7; ++j)
+            for (size_t j = 0; j < kTags.size(); ++j)
                 if (tag == kTags[j]) { kind[k] = static_cast<int>(j); slot[j] = static_cast<int>(k); }
         }
         cd = slot[kCdlz] >= 0 || slot[kCdzl] >= 0 || slot[kCdfl] >= 0;
@@ -808,6 +1265,7 @@ bool decode_parts(const Layout& l, const int kind, const uint8_t* src, const uin
             p.old_sub_len = len - used;
             return inflate_exact(p.old_sub, p.old_sub_len, p.sub, l.sub_len);
         }
+        case kAvhu: return avhu::decode(src, len, l.hunkbytes, p.raw);
         case kNone:
             if (l.cd) split_frames(l, src, p);
             else p.raw.assign(src, src + l.hunkbytes);
@@ -873,7 +1331,13 @@ HunkResult recompress_hunk(const Layout& l, const int sk, const uint8_t* src, co
         if (o.size() < best) { best = o.size(); r.kind = k; r.data = std::move(o); }
     };
     bytes chk;
-    if (!l.cd) {
+    if (sk == kAvhu) {
+        bytes av = avhu::recompress(src, len, p.raw);
+        if (av.size() < best) {
+            if (!avhu::decode(av.data(), av.size(), l.hunkbytes, chk) || chk != p.raw) ++count.failures;
+            else take(kAvhu, std::move(av));
+        }
+    } else if (!l.cd) {
         if (l.slot[kLzma] >= 0) {
             bytes lz = lzma_best(p.raw, l.plain_dict);
             if (!lzma_decode(lz.data(), lz.size(), chk, p.raw.size(), l.plain_dict) || chk != p.raw) ++count.failures;
@@ -1066,7 +1530,7 @@ void ChdProcessor::recompress(const fs::path& input_path, const fs::path& output
                     const uint32_t i = first + static_cast<uint32_t>(k);
                     if (map.type[i] > kTypeNone) return;
                     const int sk = l.kind_of(map.type[i]);
-                    if (sk == kOther) return;
+                    if (sk == kOther || (sk == kAvhu && avhu::huffman_audio(stored[k].data(), stored[k].size()))) return;
                     results[k] = recompress_hunk(l, sk, stored[k].data(), map.length[i], map.crc[i], iterations, count);
                 });
                 for (uint32_t k = 0; k < n; ++k) {
@@ -1147,9 +1611,10 @@ bool ChdProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
             run_parallel(n, [&](const size_t k) {
                 const uint32_t i = first + static_cast<uint32_t>(k);
                 if (ia.map.type[i] > kTypeNone || !equal) return;
+                if (ia.map.type[i] == ib.map.type[i] && sa[k] == sb[k]) return;
                 const int ka = la.kind_of(ia.map.type[i]), kb = lb.kind_of(ib.map.type[i]);
                 if (ka == kOther || kb == kOther) {
-                    if (sa[k] != sb[k]) equal = false;
+                    equal = false;
                     return;
                 }
                 bytes da, db;
