@@ -59,6 +59,7 @@
 #include "optigif_processor.hpp"
 #include "chd_processor.hpp"
 #include "cso_processor.hpp"
+#include "gcz_processor.hpp"
 #include "zarchive_processor.hpp"
 #include <algorithm>
 #include <cctype>
@@ -123,6 +124,7 @@ ProcessorRegistry::ProcessorRegistry() {
     processors_.push_back(std::make_unique<OptigifProcessor>());
     processors_.push_back(std::make_unique<ChdProcessor>());
     processors_.push_back(std::make_unique<CsoProcessor>());
+    processors_.push_back(std::make_unique<GczProcessor>());
     processors_.push_back(std::make_unique<ZarchiveProcessor>());
 }
 

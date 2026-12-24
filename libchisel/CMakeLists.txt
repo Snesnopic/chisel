@@ -171,6 +171,8 @@ set(LIBCHISEL_SOURCES
         src/processors/chd_processor.cpp
         include/cso_processor.hpp
         src/processors/cso_processor.cpp
+        include/gcz_processor.hpp
+        src/processors/gcz_processor.cpp
         include/zarchive_processor.hpp
         src/processors/zarchive_processor.cpp
 
