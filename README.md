@@ -296,7 +296,6 @@ The program is `bin/Release/chsl` (`chsl.exe` on Windows). If you have Ninja, yo
 #### Opting out of specific encoders
 
 You can also opt out of OptiVorbis and lastpng (which require Rust) with `-DENABLE_OPTIVORBIS=OFF`.
-You can do the same for MKV optimizations (libmkclean specifically) with `-DENABLE_MATROSKA=OFF`.
 
 
 ## Adding a new Processor
@@ -454,7 +453,6 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[rehuff_theora](https://github.com/Snesnopic/rehuff_theora)**: OGG theora compression utility, originally a C++ port of [rehuff_theora](https://wiki.xiph.org/Rehuff).
 - **[mp3packercpp](https://github.com/Snesnopic/mp3packercpp)**: mp3 compression utility, originally a C++ port of [mp3packer](https://github.com/Snesnopic/mp3packer/tree/main).
 - **[jpegultrascancpp](https://github.com/Snesnopic/jpegultrascancpp)**: jpeg compression utility, originally a C++ port of [jpegultrascan](https://github.com/MegaByte/jpegultrascan).
-- **[mkclean](https://github.com/Snesnopic/libmkclean)**: Matroska/WebM optimization tool.
 - **[optigif](https://github.com/Snesnopic/optigif)**: Lossless GIF optimization.
 - **[mseedout](https://github.com/Snesnopic/mseedout)**: mseed file compression utility, finds the optimal packing of samples.
 - **[qadmimes](https://github.com/Snesnopic/qadmimes)**: File sniffing utility.

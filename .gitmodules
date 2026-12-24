@@ -46,10 +46,6 @@
 [submodule "third_party/MACLib"]
 	path = third_party/MACLib
 	url = https://github.com/Snesnopic/MACLib
-[submodule "third_party/libmkclean"]
-	path = third_party/libmkclean
-	url = https://github.com/Snesnopic/libmkclean.git
-	branch = main
 [submodule "third_party/stb"]
 	path = third_party/stb
 	url = https://github.com/Snesnopic/stb

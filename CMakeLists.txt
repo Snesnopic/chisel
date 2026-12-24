@@ -23,7 +23,6 @@ endmacro()
 
 option(CHISEL_BUILD_CLI "Build the chisel command-line executable" ON)
 option(ENABLE_OPTIVORBIS "Enable the Rust bridge (OptiVorbis and lastpng)" ON)
-option(ENABLE_MATROSKA "Enable MKV/MKA/WebM support through libmkclean" ON)
 option(CHISEL_TSAN "Build with ThreadSanitizer instead of the Debug build's ASan/UBSan (not MSVC)" OFF)
 if(WIN32)
     set(CHISEL_BUILD_GUI_DEFAULT ON)
@@ -143,11 +142,6 @@ if(EXISTS "${BZIP2_DIR}/bzlib.c")
 
     set(BZIP2_LIBRARY_RELEASE bz2_static CACHE STRING "" FORCE)
     set(BZIP2_LIBRARY bz2_static CACHE STRING "" FORCE)
-endif()
-
-# libmkclean
-if(ENABLE_MATROSKA)
-    add_subdirectory("third_party/libmkclean" EXCLUDE_FROM_ALL)
 endif()
 
 # liblzma
@@ -747,11 +741,6 @@ set(CHISEL_LIBS
         qadmimes-core
 )
 
-if(ENABLE_MATROSKA)
-    list(APPEND CHISEL_LIBS mkclean_lib)
-    add_compile_definitions(HAVE_MATROSKA=1)
-endif()
-
 if(WIN32)
     list(APPEND CHISEL_LIBS
             Rpcrt4
@@ -815,13 +804,6 @@ set(NON_UNITY_TARGETS
         libdeflate_static zlibstatic tag liblzma lz4_static libkanzi
         openjp2 flacout_lib
 )
-
-if(ENABLE_MATROSKA)
-    list(APPEND NON_UNITY_TARGETS
-            matroska2 corec ebml2 mkclean_lib file_test node_test
-            ebmltree mkvtree mkcleanreg
-    )
-endif()
 
 foreach(tgt IN LISTS NON_UNITY_TARGETS)
     if(TARGET ${tgt})

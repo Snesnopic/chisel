@@ -68,38 +68,38 @@ jobs:
           mkdir -p "${WORK_DIR}"
 
 
-          # matrix of targets to build: platform|sdk|arch|enableoptivorbis|enablematroska
+          # matrix of targets to build: platform|sdk|arch|enableoptivorbis
           TARGETS=(
             # macos
-            "macos|macosx|x86_64|ON|ON"
-            "macos|macosx|arm64|ON|ON"
+            "macos|macosx|x86_64|ON"
+            "macos|macosx|arm64|ON"
           
             # ios / ipados
-            "ios|iphoneos|arm64|ON|ON"
-            "ios_simulator|iphonesimulator|x86_64|ON|ON"
-            "ios_simulator|iphonesimulator|arm64|ON|ON"
+            "ios|iphoneos|arm64|ON"
+            "ios_simulator|iphonesimulator|x86_64|ON"
+            "ios_simulator|iphonesimulator|arm64|ON"
           
             # visionos
-            "visionos|xros|arm64|OFF|ON"
-            "visionos_simulator|xrsimulator|arm64|OFF|ON"
+            "visionos|xros|arm64|OFF"
+            "visionos_simulator|xrsimulator|arm64|OFF"
           
             # tvos
-            "tvos|appletvos|arm64|OFF|ON"
-            "tvos_simulator|appletvsimulator|x86_64|OFF|ON"
-            "tvos_simulator|appletvsimulator|arm64|OFF|ON"
+            "tvos|appletvos|arm64|OFF"
+            "tvos_simulator|appletvsimulator|x86_64|OFF"
+            "tvos_simulator|appletvsimulator|arm64|OFF"
           
             # watchos
-            "watchos|watchos|arm64_32|OFF|ON"
-            "watchos_simulator|watchsimulator|x86_64|OFF|ON"
-            "watchos_simulator|watchsimulator|arm64|OFF|ON"
+            "watchos|watchos|arm64_32|OFF"
+            "watchos_simulator|watchsimulator|x86_64|OFF"
+            "watchos_simulator|watchsimulator|arm64|OFF"
           )
 
           # 1. build each architecture separately
           for TARGET_INFO in "${TARGETS[@]}"; do
-            IFS='|' read -r PLATFORM SDK ARCH OPTIVORBIS_ENABLED MATROSKA_ENABLED <<< "${TARGET_INFO}"    
+            IFS='|' read -r PLATFORM SDK ARCH OPTIVORBIS_ENABLED <<< "${TARGET_INFO}"    
           
             echo "===================================================="
-            echo "BUILDING FOR ${PLATFORM} - ${ARCH} (OPTIVORBIS: ${OPTIVORBIS_ENABLED} MATROSKA: ${MATROSKA_ENABLED})"
+            echo "BUILDING FOR ${PLATFORM} - ${ARCH} (OPTIVORBIS: ${OPTIVORBIS_ENABLED})"
             echo "===================================================="
           
             BUILD_DIR="${WORK_DIR}/build_${PLATFORM}_${ARCH}"
@@ -166,7 +166,6 @@ jobs:
             cmake -DCMAKE_BUILD_TYPE="Release" \
                   -DCHISEL_BUILD_CLI=OFF \
                   -DENABLE_OPTIVORBIS="${OPTIVORBIS_ENABLED}" \
-                  -DENABLE_MATROSKA="${MATROSKA_ENABLED}" \
                   -DCMAKE_SYSTEM_NAME="${SYS_NAME}" \
                   -DCMAKE_OSX_SYSROOT="$(xcrun --sdk ${SDK} --show-sdk-path)" \
                   -DCMAKE_OSX_ARCHITECTURES="${ARCH}" \
