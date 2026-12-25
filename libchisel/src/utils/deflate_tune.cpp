@@ -502,7 +502,8 @@ struct Collect {
         block.tokens.push_back({static_cast<uint16_t>(n), static_cast<uint16_t>(back - 1)});
         content.resize(at + n);
         uint8_t* p = content.data() + at;
-        for (size_t i = 0; i < n; ++i) p[i] = p[i - back];
+        const uint8_t* from = p - back;
+        for (size_t i = 0; i < n; ++i) p[i] = from[i];
         return true;
     }
 };
