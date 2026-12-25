@@ -6,6 +6,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
 #include "../../include/thread_pool.hpp"
+#include "../utils/stream_search.hpp"
 #include <qpdf/QPDFCryptoImpl.hh>
 #include <qpdf/QPDFCryptoProvider.hh>
 #include <zstd.h>
@@ -159,13 +160,9 @@ std::string open_archive(const fs::path& path, Archive& a) {
 }
 
 struct Coders {
-    ZSTD_CCtx* c = ZSTD_createCCtx();
     ZSTD_DCtx* d = ZSTD_createDCtx();
-    Coders() { if (!c || !d) throw std::bad_alloc(); }
-    ~Coders() {
-        ZSTD_freeCCtx(c);
-        ZSTD_freeDCtx(d);
-    }
+    Coders() { if (!d) throw std::bad_alloc(); }
+    ~Coders() { ZSTD_freeDCtx(d); }
     Coders(const Coders&) = delete;
     Coders& operator=(const Coders&) = delete;
 };
@@ -186,40 +183,22 @@ bool decode_block(const uint8_t* src, const size_t len, bytes& out) {
     return !ZSTD_isError(n) && n == kBlock;
 }
 
-// without the content size the frame carries a one-byte window descriptor instead of two bytes of size
-bytes encode_block(const bytes& raw, const int level) {
-    ZSTD_CCtx* c = coders().c;
-    ZSTD_CCtx_reset(c, ZSTD_reset_session_and_parameters);
-    ZSTD_CCtx_setParameter(c, ZSTD_c_compressionLevel, level);
-    ZSTD_CCtx_setParameter(c, ZSTD_c_contentSizeFlag, 0);
-    bytes out(ZSTD_compressBound(raw.size()));
-    const size_t n = ZSTD_compress2(c, out.data(), out.size(), raw.data(), raw.size());
-    if (ZSTD_isError(n)) return {};
-    out.resize(n);
-    return out;
-}
-
 struct Counters {
     std::atomic<uint64_t> rewritten{0}, saved{0}, failures{0};
 };
 
-// the smaller of zstd 19 and 22, or nothing when neither beats the stored block
+// the smallest zstd frame, or nothing when it doesn't beat the stored block
 bytes recompress_block(const uint8_t* src, const size_t len, Counters& count) {
-    bytes raw, best, chk;
+    bytes raw, chk;
     if (!decode_block(src, len, raw)) throw Damaged("a block doesn't decode");
-    for (const int level : {19, 22}) {
-        bytes e = encode_block(raw, level);
-        if (e.empty() || e.size() >= (best.empty() ? len : best.size())) continue;
-        if (!decode_block(e.data(), e.size(), chk) || chk != raw) {
-            ++count.failures;
-            continue;
-        }
-        best.swap(e);
+    bytes best = smallest_zstd(raw);
+    if (best.empty() || best.size() >= len) return {};
+    if (!decode_block(best.data(), best.size(), chk) || chk != raw) {
+        ++count.failures;
+        return {};
     }
-    if (!best.empty()) {
-        ++count.rewritten;
-        count.saved += len - best.size();
-    }
+    ++count.rewritten;
+    count.saved += len - best.size();
     return best;
 }
 
