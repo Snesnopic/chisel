@@ -18,7 +18,7 @@
 namespace chisel {
 
 /**
- * @brief Cleans H.264, HEVC and AV1 framing, recodes CAVLC video with CABAC, recompresses AAC and ALAC tracks, strips padding and optional metadata boxes, and extracts cover art.
+ * @brief Cleans H.264, HEVC and AV1 framing, recodes CAVLC video with CABAC, recompresses AAC, ALAC, MP3 and FLAC tracks, strips padding and optional metadata boxes, and extracts cover art.
  * @see https://github.com/Snesnopic/chisel/wiki/Mp4Processor
  */
 class Mp4Processor final : public IProcessor {

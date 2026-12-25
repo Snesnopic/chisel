@@ -10,6 +10,7 @@
 #include "../utils/aac_config.hpp"
 #include "../utils/alac_config.hpp"
 #include "../utils/lossless_steps.hpp"
+#include "../utils/mp4_audio.hpp"
 #include "../utils/mp4_boxes.hpp"
 #include "../utils/video_config.hpp"
 #include "file_utils.hpp"
@@ -423,6 +424,8 @@ std::vector<LosslessStep> mp4_steps(const ProcessingOptions& options, const std:
                          return true;
                      },
                      .same = [tag](const fs::path& a, const fs::path& b) { return alacout::verify_equal(a, b, alac_config(tag)); }});
+    // last, so that checking a file doesn't encode its FLAC tracks again
+    steps.push_back(mp4_audio_step(options, tag));
     return steps;
 }
 

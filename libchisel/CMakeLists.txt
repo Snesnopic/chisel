@@ -111,6 +111,8 @@ set(LIBCHISEL_SOURCES
         src/utils/mkv_tracks.cpp
         src/utils/mkv_writer.cpp
         src/utils/mkv_audio.cpp
+        src/utils/mp4_audio.hpp
+        src/utils/mp4_audio.cpp
         src/utils/mp4_boxes.hpp
         src/utils/mp4_boxes.cpp
         src/utils/audio_frames.cpp
