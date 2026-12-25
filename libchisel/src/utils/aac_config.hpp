@@ -34,8 +34,8 @@ inline aacpacker::Config aac_config(const std::string_view tag) {
     cfg.on_message = [tag = std::string(tag)](const aacpacker::MessageLevel level, const std::string_view text) {
         Logger::log(level == aacpacker::MessageLevel::error ? LogLevel::Warning : LogLevel::Debug, std::string(text), tag);
     };
-    // aacpacker takes every fill element out, those holding an encoder's name too: some decoders look for it
-    cfg.strip_fil_padding = false;
+    // only padding goes: what else a fill element holds, like an encoder's name, stays
+    cfg.strip_fil_padding = true;
     // the containers are cleaned by chisel
     cfg.strip_mp4_padding = false;
     return cfg;
