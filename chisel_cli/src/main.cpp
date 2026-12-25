@@ -463,6 +463,16 @@ int main(int argc, char* argv[]) {
     });
 
     bus.subscribe<FileAnalyzeErrorEvent>([&](const FileAnalyzeErrorEvent& e) {
+        Result r;
+        r.path = e.path;
+        r.container_origin = e.parent_container;
+        r.mime = MimeDetector::detect(e.path);
+        r.success = false;
+        r.error_msg = e.error_message;
+        {
+            std::scoped_lock lock(g_results_mtx);
+            results.push_back(std::move(r));
+        }
         on_analysis_end(e.path, e.parent_container);
     });
 
