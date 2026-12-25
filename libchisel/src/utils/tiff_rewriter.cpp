@@ -444,31 +444,32 @@ std::optional<Encoded> encode(TIFF* tif, const Ifd& ifd, const Order& order, con
         return out;
     };
 
-    // pick the predictor with a fast pass, then spend zopfli's time on the winner
+    // both predictors with libdeflate, side by side, then zopfli's time on the winner
     const std::size_t n = decoded->size();
-    std::vector<std::size_t> plain_size(n), predicted_size(n);
-    run_parallel(n, [&](const std::size_t b) {
-        plain_size[b] = zlib(prepare((*decoded)[b], false)).size();
-        predicted_size[b] = can_predict ? zlib(prepare((*decoded)[b], true)).size() : SIZE_MAX;
+    const std::size_t kinds = can_predict ? 2 : 1;
+    std::vector<std::vector<uint8_t>> tried(n * kinds);
+    run_parallel(tried.size(), [&](const std::size_t i) {
+        tried[i] = zlib(prepare((*decoded)[i / kinds], i % kinds == 1));
     });
-    uint64_t plain_total = 0, predicted_total = 0;
-    for (std::size_t b = 0; b < n; ++b) {
-        if (plain_size[b] == 0 || predicted_size[b] == 0) return std::nullopt;
-        plain_total += plain_size[b];
-        if (can_predict) predicted_total += predicted_size[b];
+    uint64_t totals[2] = {};
+    for (std::size_t i = 0; i < tried.size(); ++i) {
+        if (tried[i].empty()) return std::nullopt;
+        totals[i % kinds] += tried[i].size();
     }
     Encoded encoded;
-    encoded.predictor = can_predict && predicted_total < plain_total ? 2 : 1;
+    encoded.predictor = can_predict && totals[1] < totals[0] ? 2 : 1;
     encoded.blocks.resize(n);
+    for (std::size_t i = 0; i < tried.size(); ++i) {
+        if (i % kinds == encoded.predictor - 1u) encoded.blocks[i / kinds] = std::move(tried[i]);
+    }
+    tried.clear();
     run_parallel(n, [&](const std::size_t b) {
         const auto data = prepare((*decoded)[b], encoded.predictor == 2);
-        auto best = zlib(data);
         const unsigned iterations = options.zopfli_iterations(data.size());
         if (auto zopfli = ZopfliCompressor::compress(data, iterations, ZopfliFormat::ZLIB);
-            !zopfli.empty() && zopfli.size() < best.size()) {
-            best = std::move(zopfli);
+            !zopfli.empty() && zopfli.size() < encoded.blocks[b].size()) {
+            encoded.blocks[b] = std::move(zopfli);
         }
-        encoded.blocks[b] = std::move(best);
     });
     uint64_t total = 0;
     for (const auto& b : encoded.blocks) {
