@@ -101,6 +101,7 @@ set(LIBCHISEL_SOURCES
         src/utils/vorbis_reader.hpp
         src/utils/opus_pages.cpp
         src/utils/vorbis_reader.cpp
+        src/utils/deflate_tune.cpp
         src/utils/thread_pool.cpp
         include/tga_processor.hpp
         src/processors/tga_processor.cpp

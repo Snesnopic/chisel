@@ -8,6 +8,7 @@
 #include "../../include/gpu.hpp"
 #include "../../include/thread_pool.hpp"
 #include "../utils/apng_frames.hpp"
+#include "../utils/deflate_tune.hpp"
 #include "zopflipng_lib.h"
 #include "lodepng/lodepng.h"
 #include "zlib_container.h"
@@ -342,6 +343,39 @@ namespace {
     }
 #endif
 
+    /**
+     * @brief Takes a last look at the compressed pixels of a finished PNG; its IDAT chunks become one.
+     */
+    void tune_pixels(std::vector<unsigned char>& png) {
+        std::vector<unsigned char> data;
+        std::size_t first = 0, end = 0;
+        for (std::size_t at = 8; at + 12 <= png.size();) {
+            const std::size_t n = lodepng_chunk_length(&png[at]);
+            if (n > png.size() - at - 12) return;
+            if (lodepng_chunk_type_equals(&png[at], "IDAT")) {
+                if (!first) first = at;
+                data.insert(data.end(), png.begin() + static_cast<std::ptrdiff_t>(at + 8), png.begin() + static_cast<std::ptrdiff_t>(at + 8 + n));
+                end = at + 12 + n;
+            } else if (first) {
+                break;
+            }
+            at += 12 + n;
+        }
+        // around the stream are two bytes of zlib header and the checksum
+        if (data.size() <= 6 || data.size() > INT_MAX) return;
+        const auto stream = tune_deflate(std::span<const unsigned char>(data).subspan(2, data.size() - 6));
+        if (stream.empty()) return;
+        data.erase(std::ranges::copy(stream, data.begin() + 2).out, data.end() - 4);
+
+        unsigned char* chunk = nullptr;
+        std::size_t size = 0;
+        if (lodepng_chunk_create(&chunk, &size, static_cast<unsigned>(data.size()), "IDAT", data.data()) == 0 && size < end - first) {
+            const auto after = std::copy_n(chunk, size, png.begin() + static_cast<std::ptrdiff_t>(first));
+            png.erase(after, png.begin() + static_cast<std::ptrdiff_t>(end));
+        }
+        std::free(chunk);
+    }
+
 } // namespace
 
 void ZopfliPngProcessor::recompress(const fs::path& input,
@@ -403,6 +437,7 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
                 std::vector<unsigned char> small;
                 if (ZopfliPNGOptimize(frame, opts, false, &small) != 0) return std::vector<unsigned char>{};
                 check_stop();
+                tune_pixels(small);
                 return small;
             });
             check_stop();
@@ -487,6 +522,7 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
                 if (candidate.size() < resultpng.size()) resultpng.swap(candidate);
             }
         }
+        if (!animated) tune_pixels(resultpng);
         resultpng.insert(resultpng.end(), tail.begin(), tail.end());
         if (!write_file(output, resultpng)) {
             throw std::runtime_error("ZopflipngProcessor: cannot write " + output.string());

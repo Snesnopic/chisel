@@ -5,6 +5,7 @@
 #include "../../include/zopfli_compressor.hpp"
 #include "../../include/gpu.hpp"
 #include "../../include/thread_pool.hpp"
+#include "deflate_tune.hpp"
 #include "zopfli.h"
 #include <algorithm>
 #include <climits>
@@ -80,6 +81,18 @@ namespace chisel {
                 throw;
             }
             free(out_data);
+        }
+
+        // the header and the checksums around the stream stay as they are
+        const std::size_t head = format == ZopfliFormat::ZLIB ? 2 : format == ZopfliFormat::GZIP ? 10 : 0;
+        const std::size_t foot = format == ZopfliFormat::ZLIB ? 4 : format == ZopfliFormat::GZIP ? 8 : 0;
+        if (result.size() > head + foot) {
+            const auto stream = std::span<const unsigned char>(result).subspan(head, result.size() - head - foot);
+            if (const auto tuned = tune_deflate(stream, input.first(format == ZopfliFormat::DEFLATE ? history : 0)); !tuned.empty()) {
+                const auto at = result.begin() + static_cast<std::ptrdiff_t>(head);
+                const auto end = result.end() - static_cast<std::ptrdiff_t>(foot);
+                result.erase(std::ranges::copy(tuned, at).out, end);
+            }
         }
 
         return result;
