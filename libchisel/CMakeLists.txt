@@ -203,6 +203,8 @@ set(LIBCHISEL_SOURCES
         src/processors/cso_processor.cpp
         include/gcz_processor.hpp
         src/processors/gcz_processor.cpp
+        include/rvz_processor.hpp
+        src/processors/rvz_processor.cpp
         include/caf_processor.hpp
         src/processors/caf_processor.cpp
         include/aac_processor.hpp
