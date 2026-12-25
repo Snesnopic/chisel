@@ -96,6 +96,10 @@ set(LIBCHISEL_SOURCES
         src/utils/random_utils.cpp
         src/utils/sparse_rewrite_util.cpp
         src/utils/stb_image_impl.cpp
+        src/utils/vorbis_stream.hpp
+        src/utils/vorbis_stream.cpp
+        src/utils/vorbis_reader.hpp
+        src/utils/vorbis_reader.cpp
         src/utils/thread_pool.cpp
         include/tga_processor.hpp
         src/processors/tga_processor.cpp

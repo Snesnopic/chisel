@@ -4,7 +4,7 @@
 
 /**
  * @file audio_frames.hpp
- * @brief Decodes the FLAC and MP3 frames a container holds, one at a time.
+ * @brief Decodes the FLAC, MP3, ALAC and Vorbis frames a container holds, one at a time.
  */
 #ifndef CHISEL_AUDIO_FRAMES_HPP
 #define CHISEL_AUDIO_FRAMES_HPP

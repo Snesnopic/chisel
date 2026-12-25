@@ -8,6 +8,7 @@
 #include "aac_config.hpp"
 #include "audio_frames.hpp"
 #include "mkv_elements.hpp"
+#include "vorbis_stream.hpp"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -508,6 +509,11 @@ bool same_stream(const Track& t, const Track& u) {
         std::fill(a.begin() + 12, a.begin() + 18, std::uint8_t{0});
         std::fill(b.begin() + 12, b.begin() + 18, std::uint8_t{0});
     }
+    if (t.codec == "A_VORBIS") {
+        // the setup header has the codebooks, and the frames were decoded with it
+        const auto x = vorbis::split_headers(a), y = vorbis::split_headers(b);
+        return x && y && x->identification == y->identification && x->comment == y->comment;
+    }
     return a == b;
 }
 
@@ -533,7 +539,7 @@ std::string compare(const Tracks& ta, const Tracks& tb) {
         if (t.uid != 0 && t.uid != u.uid) return name_of(number, t) + ": different track uid";
         if (t.codec != u.codec) return name_of(number, t) + " became " + u.codec;
         // new frames for the same audio
-        if (t.audio && t.data != u.data && t.decodes && u.decodes && t.frames == u.frames && t.audio->audio() == u.audio->audio() &&
+        if (t.audio && (t.data != u.data || t.codec_private != u.codec_private) && t.decodes && u.decodes && t.frames == u.frames && t.audio->audio() == u.audio->audio() &&
             same_stream(t, u) && t.timing == u.timing && t.side == u.side) {
             continue;
         }

@@ -3,6 +3,7 @@
 //
 
 #include "audio_frames.hpp"
+#include "vorbis_reader.hpp"
 #include "../../../third_party/alacout/src/alac_codec.hpp"
 #include <FLAC/stream_decoder.h>
 #include <minimp3.h>
@@ -122,12 +123,25 @@ private:
     bool ready_;
 };
 
+class VorbisFrames final : public AudioFrames {
+public:
+    explicit VorbisFrames(const vorbis::Headers& headers) : reader_(headers) {}
+
+    std::size_t decode(const std::uint8_t* p, const std::size_t n) override { return reader_.add(p, n, audio_) ? n : 0; }
+
+private:
+    vorbis::Reader reader_;
+};
+
 } // namespace
 
 std::unique_ptr<AudioFrames> AudioFrames::for_track(const std::string_view codec, const std::vector<std::uint8_t>& codec_private) {
     if (codec == "A_FLAC") return std::make_unique<FlacFrames>(codec_private);
     if (codec == "A_MPEG/L3") return std::make_unique<Mp3Frames>();
     if (codec == "A_ALAC") return std::make_unique<AlacFrames>(codec_private);
+    if (codec == "A_VORBIS") {
+        if (const auto headers = vorbis::split_headers(codec_private)) return std::make_unique<VorbisFrames>(*headers);
+    }
     return nullptr;
 }
 

@@ -14,7 +14,9 @@
 #include <fstream>
 #include <algorithm>
 #include <FLAC/all.h>
+#include <ogg/ogg.h>
 #include <rehuff_theora.hpp>
+#include "../utils/vorbis_reader.hpp"
 #include <map>
 #include <optional>
 #include <utility>
@@ -338,9 +340,13 @@ namespace {
     /// The packets of a single-stream Ogg file, and the granule position at the end of each page.
     struct OggPackets {
         bool ok = false;
+        bool whole_pages = false;   ///< ok, except for a packet without an end
         std::vector<std::vector<unsigned char>> packets;
         /// packets completed so far, and the page's granule position
         std::vector<std::pair<std::size_t, long long>> granules;
+        std::size_t last_page = 0;  ///< where it begins
+        bool ends = false;          ///< the last page says it's the last
+        bool holes = false;         ///< pages are missing
     };
 
     OggPackets read_packets(const fs::path& p) {
@@ -348,6 +354,7 @@ namespace {
         const std::vector<unsigned char> data = read_file(p);
         std::size_t pos = 0;
         std::optional<unsigned long> serial;
+        unsigned long page_number = 0;
         std::vector<unsigned char> partial;
         while (pos + 27 <= data.size()) {
             if (std::memcmp(&data[pos], "OggS", 4) != 0) return result;
@@ -357,6 +364,12 @@ namespace {
             // another logical stream or a chained link: not a single stream
             if (serial && *serial != page_serial) return result;
             serial = page_serial;
+            const unsigned long number = static_cast<unsigned long>(data[pos + 18]) | static_cast<unsigned long>(data[pos + 19]) << 8 |
+                static_cast<unsigned long>(data[pos + 20]) << 16 | static_cast<unsigned long>(data[pos + 21]) << 24;
+            if (!result.granules.empty() && number != page_number + 1) result.holes = true;
+            page_number = number;
+            result.last_page = pos;
+            result.ends = (data[pos + 5] & 4) != 0;
             long long granule = 0;
             for (int i = 7; i >= 0; --i) granule = granule << 8 | data[pos + 6 + static_cast<std::size_t>(i)];
             const std::size_t segments = data[pos + 26];
@@ -373,7 +386,8 @@ namespace {
             result.granules.emplace_back(result.packets.size(), granule);
             pos = body;
         }
-        result.ok = pos == data.size() && partial.empty();
+        result.whole_pages = pos == data.size();
+        result.ok = result.whole_pages && partial.empty();
         return result;
     }
 
@@ -394,6 +408,66 @@ namespace {
             return pages;
         };
         return audio(pa) == audio(pb);
+    }
+
+    /// What a single-stream Vorbis file plays.
+    struct VorbisSound {
+        std::vector<unsigned char> identification;
+        mkv::Digest audio;
+        long long start = 0;     ///< when its first sample plays, below zero for those that are left out
+        long long left_out = 0;  ///< samples at the end
+        bool operator==(const VorbisSound&) const = default;
+    };
+
+    struct VorbisFile {
+        VorbisSound sound;
+        std::size_t last_page = 0;
+        long long end = 0;       ///< the last page's position, if nothing were left out
+    };
+
+    std::optional<VorbisFile> read_vorbis(const fs::path& path) {
+        OggPackets p = read_packets(path);
+        if (!p.whole_pages || p.holes || p.packets.size() < 4) return std::nullopt;
+        vorbis::Reader reader({.identification = p.packets[0], .comment = p.packets[1], .setup = p.packets[2]});
+        VorbisFile file;
+        file.sound.identification = std::move(p.packets[0]);
+        file.last_page = p.last_page;
+        std::size_t at = 3;
+        long long samples = 0;
+        std::optional<long long> clock;
+        for (const auto& [packets, granule] : p.granules) {
+            for (; at < packets; ++at) {
+                const auto& packet = p.packets[at];
+                if (!vorbis::Reader::skips(packet.data(), packet.size()) && !reader.add(packet.data(), packet.size(), file.sound.audio)) return std::nullopt;
+            }
+            if (packets <= 3 || granule == -1) continue;
+            // decoders set their clock by every page, and only the last one can shorten what it plays
+            const bool last = p.ends && packets == p.packets.size();
+            const long long total = static_cast<long long>(reader.samples());
+            file.end = clock.value_or(0) + total - std::exchange(samples, total);
+            if (last) file.sound.left_out = std::max(0ll, file.end - granule);
+            if (!clock && (!last || granule > file.end)) {
+                file.sound.start = granule - file.end;
+                file.end = granule;
+            }
+            clock = granule;
+        }
+        return file;
+    }
+
+    /// Moves the end of a file, which decoders stop playing at.
+    void set_last_position(const fs::path& path, const std::size_t last_page, const long long position) {
+        std::vector<unsigned char> page = read_file(path);
+        page.erase(page.begin(), page.begin() + static_cast<std::ptrdiff_t>(last_page));
+        for (unsigned i = 0; i < 8; ++i) page[6 + i] = static_cast<unsigned char>(static_cast<unsigned long long>(position) >> 8 * i);
+        const long header = 27 + page[26];
+        ogg_page og{.header = page.data(), .header_len = header, .body = page.data() + header, .body_len = static_cast<long>(page.size()) - header};
+        ogg_page_checksum_set(&og);
+        std::fstream out(path, std::ios::binary | std::ios::in | std::ios::out);
+        out.seekp(static_cast<std::streamoff>(last_page));
+        out.write(reinterpret_cast<const char*>(page.data()), static_cast<std::streamsize>(page.size()));
+        out.close();
+        if (!out) throw std::runtime_error("OggProcessor: can't write " + path.string());
     }
 
     bool files_byte_equal(const fs::path& a, const fs::path& b) {
@@ -557,6 +631,12 @@ void OggProcessor::recompress(const fs::path& input,
         }
 
 #ifdef HAVE_OPTIVORBIS
+        const auto original = read_vorbis(input);
+        if (!original) {
+            Logger::log(LogLevel::Warning, "Damaged Ogg Vorbis, left as is: " + input.string(), get_name());
+            copy_as_is(input, output);
+            return;
+        }
         const std::string input_str = input.string();
         const std::string output_str = output.string();
 
@@ -573,6 +653,17 @@ void OggProcessor::recompress(const fs::path& input,
             const std::string msg = "Optivorbis failed with error code: " + std::to_string(result);
             Logger::log(LogLevel::Error, msg, get_name());
             throw std::runtime_error(msg);
+        }
+        const auto done = read_vorbis(output);
+        if (done && done->sound.start != original->sound.start) {
+            // a file of one page can't say that its beginning is left out
+            Logger::log(LogLevel::Info, "Short Vorbis stream that doesn't start at zero, left as is: " + input.string(), get_name());
+            copy_as_is(input, output);
+            return;
+        }
+        // OptiVorbis sets the pages' clocks right, but the last page counts from the clock before it
+        if (done && done->sound.left_out != original->sound.left_out) {
+            set_last_position(output, done->last_page, done->end - original->sound.left_out);
         }
 #endif
         Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
@@ -805,9 +896,10 @@ bool OggProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
 
     if (codecs_a.vorbis && codecs_b.vorbis) {
         if (codecs_a.streams == 1 && codecs_b.streams == 1) {
-            // OptiVorbis is documented to losslessly preserve the audio stream; no vorbis decoder
-            // is vendored here to verify that independently, so this trusts that guarantee
-            return true;
+            if (files_byte_equal(a, b)) return true;
+            const auto file = read_vorbis(a);
+            const auto other = file ? read_vorbis(b) : std::nullopt;
+            return other && file->sound == other->sound;
         }
         // a multiplexed file was copied rather than optimised, so it has to be
         // untouched. trusting OptiVorbis here would be trusting it about streams

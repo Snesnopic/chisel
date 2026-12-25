@@ -2,12 +2,15 @@ use std::ffi::CStr;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::raw::{c_char, c_int, c_void};
+use std::borrow::Cow;
 use std::panic;
+use std::sync::OnceLock;
 
 use ogg::OggReadError;
 use optivorbis::remuxer::ogg_to_ogg::{RemuxError, Settings};
 use optivorbis::{
-    OggToOgg, Remuxer, VorbisCommentFieldsAction, VorbisOptimizerError, VorbisOptimizerSettings, VorbisVendorStringAction
+    OggToOgg, Remuxer, VorbisCommentFieldsAction, VorbisOptimizer, VorbisOptimizerError, VorbisOptimizerSettings,
+    VorbisVendorStringAction
 };
 
 // -5: I/O error; -6: the input's Ogg pages or Vorbis stream are damaged; -7: a valid Vorbis feature OptiVorbis can't rewrite
@@ -90,6 +93,85 @@ pub extern "C" fn chisel_optimize_vorbis(
         Ok(code) => code,
         Err(_) => -99, // fatal rust panic
     }
+}
+
+/// A Vorbis stream handed over packet by packet, for containers other than Ogg.
+pub struct VorbisStream {
+    optimizer: VorbisOptimizer<'static>,
+    packet: Vec<u8>,
+}
+
+fn packet_settings() -> &'static VorbisOptimizerSettings {
+    static SETTINGS: OnceLock<VorbisOptimizerSettings> = OnceLock::new();
+    SETTINGS.get_or_init(|| {
+        let mut settings = VorbisOptimizerSettings::default();
+        settings.vendor_string_action = VorbisVendorStringAction::Copy;
+        settings.comment_fields_action = VorbisCommentFieldsAction::Copy;
+        settings
+    })
+}
+
+unsafe fn packet_bytes<'a>(data: *const u8, len: usize) -> &'a [u8] {
+    if data.is_null() || len == 0 { &[] } else { std::slice::from_raw_parts(data, len) }
+}
+
+// null when it isn't a Vorbis identification header
+#[no_mangle]
+pub extern "C" fn chisel_vorbis_open(identification: *const u8, len: usize) -> *mut VorbisStream {
+    let header = unsafe { packet_bytes(identification, len) };
+    match panic::catch_unwind(|| VorbisOptimizer::new(packet_settings(), header)) {
+        Ok(Ok(optimizer)) => Box::into_raw(Box::new(VorbisStream { optimizer, packet: Vec::new() })),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn chisel_vorbis_close(stream: *mut VorbisStream) {
+    if !stream.is_null() { drop(unsafe { Box::from_raw(stream) }); }
+}
+
+// first pass, from the comment header on: 1 audio, 0 a header or a packet decoders skip, -1 not valid
+#[no_mangle]
+pub extern "C" fn chisel_vorbis_analyze(stream: *mut VorbisStream, data: *const u8, len: usize) -> c_int {
+    if stream.is_null() { return -1; }
+    let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let stream = unsafe { &mut *stream };
+        stream.optimizer.analyze_packet(unsafe { packet_bytes(data, len) })
+    }));
+    match result {
+        Ok(Ok(block)) => block.is_some() as c_int,
+        _ => -1,
+    }
+}
+
+// second pass, the same packets from the identification header on: 1 and the new packet, good until the next call,
+// 0 a packet decoders skip, -1 it can't be done
+#[no_mangle]
+pub extern "C" fn chisel_vorbis_optimize(
+    stream: *mut VorbisStream,
+    data: *const u8,
+    len: usize,
+    out: *mut *const u8,
+    out_len: *mut usize
+) -> c_int {
+    if stream.is_null() || out.is_null() || out_len.is_null() { return -1; }
+    let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+        let stream = unsafe { &mut *stream };
+        let packet = Cow::Borrowed(unsafe { packet_bytes(data, len) });
+        match stream.optimizer.optimize_packet(packet) {
+            Ok(Some((packet, _))) => {
+                stream.packet = packet.into_owned();
+                unsafe {
+                    *out = stream.packet.as_ptr();
+                    *out_len = stream.packet.len();
+                }
+                1
+            }
+            Ok(None) => 0,
+            Err(_) => -1,
+        }
+    }));
+    result.unwrap_or(-1)
 }
 
 type StopRequested = extern "C" fn(*mut c_void) -> c_int;

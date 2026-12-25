@@ -8,6 +8,7 @@
 #include "audio_frames.hpp"
 #include "flac_config.hpp"
 #include "flac_frames.hpp"
+#include "vorbis_stream.hpp"
 #include "../../include/file_utils.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/thread_pool.hpp"
@@ -48,6 +49,11 @@ struct AudioTrack {
     std::vector<flac::FrameHeader> headers;
     std::uint64_t chunk_blocks = 0;
     std::unique_ptr<AudioFrames> chunk_audio;
+
+    // a Vorbis track is read twice: all of it decides its codebooks
+    vorbis::Headers headers_in;
+    std::unique_ptr<vorbis::Optimizer> vorbis;
+    std::unique_ptr<AudioFrames> vorbis_audio;
 
     void put(const std::uint8_t* p, const std::size_t n) {
         out.write(reinterpret_cast<const char*>(p), static_cast<std::streamsize>(n));
@@ -125,6 +131,7 @@ struct MkvAudio::Impl {
             if (!t.out) throw std::runtime_error("can't write " + t.file.string());
             if (info.codec == "A_FLAC" && !is_flac_header(info.codec_private)) give_up(t, "no STREAMINFO");
             if (info.codec == "A_AAC" && !aac_rate_index(info.codec_private)) give_up(t, "it isn't plain AAC LC");
+            if (info.codec == "A_VORBIS") open_vorbis(t);
         }
         return t;
     }
@@ -136,9 +143,69 @@ struct MkvAudio::Impl {
         t.chunk_sizes = {};
         t.headers = {};
         t.chunk_audio.reset();
+        t.vorbis.reset();
+        t.vorbis_audio.reset();
         t.out.close();
         std::error_code ec;
         fs::remove(t.file, ec);
+    }
+
+    void open_vorbis(AudioTrack& t) {
+        const auto headers = vorbis::split_headers(t.info.codec_private);
+        if (headers) t.vorbis = std::make_unique<vorbis::Optimizer>(*headers);
+        if (!t.vorbis || !t.vorbis->ready()) return give_up(t, "OptiVorbis can't read its headers");
+        t.headers_in = *headers;
+        t.vorbis_audio = AudioFrames::for_track(t.info.codec, t.info.codec_private);
+    }
+
+    void add_vorbis(AudioTrack& t, const std::uint8_t* packet, const std::size_t size) {
+        if (t.vorbis->analyze(packet, size) == vorbis::Optimizer::Kind::Invalid || t.vorbis_audio->decode(packet, size) != size) {
+            return give_up(t, "it has a damaged packet");
+        }
+        t.put(packet, size);
+    }
+
+    /**
+     * @brief Rewrites a whole Vorbis track, whose packets have all been analysed.
+     * @return False when it can't be done.
+     */
+    bool pack_vorbis(AudioTrack& t) {
+        t.out.close();
+        if (!t.out) throw std::runtime_error("can't write " + t.file.string());
+        const auto headers = t.vorbis->new_headers(t.headers_in);
+        const Bytes codec_private = headers ? vorbis::join_headers(*headers) : Bytes{};
+        const auto audio = headers ? AudioFrames::for_track(t.info.codec, codec_private) : nullptr;
+        const std::vector<std::uint32_t> sizes = std::move(t.sizes);
+        const fs::path source = t.file;
+        t.sizes.clear();
+        t.after = 0;
+        t.file = folder / ("track_" + std::to_string(t.info.number) + "_new.frames");
+        t.out.open(t.file, std::ios::binary | std::ios::trunc);
+        bool same = audio != nullptr;
+        {
+            std::ifstream in(source, std::ios::binary);
+            Bytes packet;
+            for (std::size_t i = 0; i < sizes.size() && same; ++i) {
+                check_stop();
+                packet.resize(sizes[i]);
+                if (!in.read(reinterpret_cast<char*>(packet.data()), static_cast<std::streamsize>(packet.size()))) throw std::runtime_error("can't read " + source.string());
+                const auto fresh = t.vorbis->optimize(packet.data(), packet.size());
+                same = fresh && audio->decode(fresh->data(), fresh->size()) == fresh->size();
+                if (same) t.put(fresh->data(), fresh->size());
+            }
+        }
+        std::error_code ec;
+        fs::remove(source, ec);
+        if (!same || audio->audio() != t.vorbis_audio->audio()) {
+            give_up(t, "its audio wouldn't stay the same");
+            return false;
+        }
+        t.out.close();
+        if (!t.out) throw std::runtime_error("can't write " + t.file.string());
+        t.before += t.info.codec_private.size();
+        t.after += codec_private.size();
+        t.info.codec_private = codec_private;
+        return true;
     }
 
     void add_flac(AudioTrack& t, const std::uint8_t* frame, const std::size_t size) {
@@ -357,7 +424,8 @@ MkvAudio::MkvAudio(fs::path input, const ProcessingOptions& options, const std::
 MkvAudio::~MkvAudio() = default;
 
 bool MkvAudio::wants(const MkvTrackInfo& track) {
-    return track.codec == "A_FLAC" || track.codec == "A_ALAC" || track.codec == "A_AAC" || track.codec == "A_MPEG/L3";
+    return track.codec == "A_FLAC" || track.codec == "A_ALAC" || track.codec == "A_AAC" || track.codec == "A_MPEG/L3" ||
+           track.codec == "A_VORBIS";
 }
 
 void MkvAudio::add(const MkvTrackInfo& track, const std::uint8_t* frame, const std::size_t size) {
@@ -366,6 +434,7 @@ void MkvAudio::add(const MkvTrackInfo& track, const std::uint8_t* frame, const s
     t.before += size;
     if (track.codec == "A_FLAC") impl_->add_flac(t, frame, size);
     else if (track.codec == "A_ALAC" || track.codec == "A_AAC") impl_->add_packet(t, frame, size);
+    else if (track.codec == "A_VORBIS") impl_->add_vorbis(t, frame, size);
     else t.put(frame, size);
 }
 
@@ -380,7 +449,7 @@ std::vector<MkvTrackFrames> MkvAudio::finish() {
             if (t.given_up) continue;
             t.out.close();
             if (!t.out) throw std::runtime_error("can't write " + t.file.string());
-        } else if (!impl_->pack_mp3(t)) {
+        } else if (!(t.info.codec == "A_VORBIS" ? impl_->pack_vorbis(t) : impl_->pack_mp3(t))) {
             continue;
         }
         Logger::log(LogLevel::Info, "Track " + std::to_string(number) + " (" + t.info.codec + "): " + std::to_string(t.before) + " -> " +
