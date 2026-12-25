@@ -456,6 +456,7 @@ namespace {
         return file;
     }
 
+#ifdef HAVE_OPTIVORBIS
     /// Moves the end of a file, which decoders stop playing at.
     void set_last_position(const fs::path& path, const std::size_t last_page, const long long position) {
         std::vector<unsigned char> page = read_file(path);
@@ -470,6 +471,7 @@ namespace {
         out.close();
         if (!out) throw std::runtime_error("OggProcessor: can't write " + path.string());
     }
+#endif
 
     bool files_byte_equal(const fs::path& a, const fs::path& b) {
         std::error_code ec_a, ec_b;

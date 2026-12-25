@@ -420,7 +420,7 @@ public:
         if (type == 0) {
             const size_t at = in_.align();
             if (at > stream_.size() || stream_.size() - at < 4) return false;
-            const size_t n = stream_[at] | stream_[at + 1] << 8;
+            const auto n = static_cast<size_t>(stream_[at] | stream_[at + 1] << 8);
             if ((stream_[at + 2] | stream_[at + 3] << 8) != (~n & 0xffff) || stream_.size() - at - 4 < n) return false;
             in_.jump(at + 4 + n);
             return sink.stored(stream_.subspan(at + 4, n));

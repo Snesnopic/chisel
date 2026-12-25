@@ -508,7 +508,7 @@ struct Reader::Setup {
             audio.add_number(heard[c]);
         }
         for (const auto& [magnitude, angle] : mapping.coupling) {
-            audio.add_number(magnitude << 8 | angle);
+            audio.add_number(static_cast<std::uint64_t>(magnitude << 8 | angle));
             if (heard[magnitude] | heard[angle]) heard[magnitude] = heard[angle] = 1;
         }
         for (std::vector<float>& s : spectra) s.assign(size, 0.0f);

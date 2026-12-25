@@ -89,7 +89,6 @@ constexpr uint8_t  kMscfSig[4]    = { 'M', 'S', 'C', 'F' };
 constexpr uint16_t kFlagReserve   = 0x0004; ///< RESERVE_PRESENT
 constexpr uint16_t kFlagPrevCab   = 0x0001; ///< PREV_CABINET
 constexpr uint16_t kFlagNextCab   = 0x0002; ///< NEXT_CABINET
-constexpr uint16_t kCompNone      = 0x0000;
 constexpr uint16_t kCompMszip     = 0x0001;
 constexpr uint8_t  kMszipMagic[2] = { 'C', 'K' };
 constexpr std::size_t kMszipWindow = 32768; ///< how far back a block may reach

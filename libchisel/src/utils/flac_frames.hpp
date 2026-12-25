@@ -48,7 +48,7 @@ inline std::optional<FrameHeader> parse_frame_header(const std::uint8_t* p, cons
     if (size_code == 1) h.block_size = 192;
     else if (size_code <= 5) h.block_size = 576u << (size_code - 2);
     else if (size_code == 6) h.block_size = extra[0] + 1u;
-    else if (size_code == 7) h.block_size = (extra[0] << 8 | extra[1]) + 1u;
+    else if (size_code == 7) h.block_size = static_cast<unsigned>(extra[0] << 8 | extra[1]) + 1u;
     else h.block_size = 256u << (size_code - 8);
     return h;
 }
