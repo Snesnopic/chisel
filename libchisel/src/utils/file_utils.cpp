@@ -9,6 +9,7 @@
 
 #include "../../include/logger.hpp"
 #include "../../include/random_utils.hpp"
+#include "../../include/thread_pool.hpp"
 #include <algorithm>
 #include <cstring>
 #include <system_error>
@@ -19,8 +20,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <io.h>
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -141,6 +144,23 @@ namespace chisel {
 #endif
     }
 
+    unique_FILE create_new_file(const std::filesystem::path &path) {
+#ifdef _WIN32
+        // not long_path: behind its prefix "NUL" is a file like any other, that readers without it then can't open
+        unique_FILE file(_wfopen(path.c_str(), L"wbx"));
+        // a device, like NUL, keeps nothing
+        if (file && GetFileType(reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(file.get())))) != FILE_TYPE_DISK) return nullptr;
+        return file;
+#else
+        // not every fopen knows "x"
+        const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+        if (fd < 0) return nullptr;
+        unique_FILE file(::fdopen(fd, "wb"));
+        if (!file) ::close(fd);
+        return file;
+#endif
+    }
+
     namespace {
         // at most max bytes of text, not splitting a utf-8 sequence
         std::u8string utf8_prefix(std::u8string text, const std::size_t max) {
@@ -202,6 +222,23 @@ namespace chisel {
 
     void cleanup_temp_dir(const std::filesystem::path &dir, const std::string_view tag) {
         std::error_code ec;
+        // thousands of files take a while one by one: idle threads help with them, not with the folders
+        constexpr std::size_t kRun = 64;
+        std::vector<fs::path> files;
+        for (fs::recursive_directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code type_ec;
+            if (it->is_regular_file(type_ec)) files.push_back(it->path());
+        }
+        if (files.size() > kRun) {
+            try {
+                run_parallel((files.size() + kRun - 1) / kRun, [&files](const std::size_t run) {
+                    std::error_code remove_ec;
+                    for (std::size_t i = run * kRun; i < std::min(files.size(), (run + 1) * kRun); ++i) fs::remove(files[i], remove_ec);
+                });
+            } catch (const Interrupted&) {
+                // the rest goes below
+            }
+        }
         std::filesystem::remove_all(dir, ec);
         if (ec) {
             Logger::log(LogLevel::Warning, "Can't remove temp dir: " + dir.string() + " (" + ec.message() + ")", tag);

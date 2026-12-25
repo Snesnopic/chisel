@@ -82,6 +82,9 @@ namespace chisel {
      */
     FILE *open_file(const std::filesystem::path &path, const char *mode);
 
+    /// @brief Creates path for binary writing, returning nullptr if anything by that name is already there.
+    unique_FILE create_new_file(const std::filesystem::path &path);
+
 #ifdef _WIN32
     /// @brief Absolute path with the prefix that lifts the 260-character limit (\\?\ or, for a network share, \\?\UNC\).
     std::wstring long_path(const std::filesystem::path &path);

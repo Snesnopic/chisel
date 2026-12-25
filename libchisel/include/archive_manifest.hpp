@@ -10,11 +10,14 @@
 #ifndef CHISEL_ARCHIVE_MANIFEST_HPP
 #define CHISEL_ARCHIVE_MANIFEST_HPP
 
+#include "file_utils.hpp"
 #include <filesystem>
 #include <string>
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 struct archive;
@@ -60,6 +63,41 @@ std::string archive_error(archive* a);
  */
 std::filesystem::path entry_extraction_path(std::string name, const std::filesystem::path& dest_dir,
                                             std::size_t index);
+
+/**
+ * @brief Gives each entry of an archive a path of its own under a folder without touching the disk, so that
+ * the files can then be created in any order and on several threads.
+ */
+class ExtractionPaths {
+public:
+    explicit ExtractionPaths(std::filesystem::path dest_dir) : dest_dir_(std::move(dest_dir)) {}
+
+    /**
+     * @brief Returns the path for the next entry, or an empty one if its name is unsafe or already taken.
+     */
+    std::filesystem::path next(std::string name);
+
+    /**
+     * @brief Creates the folders of the paths given so far, on several threads.
+     */
+    void create_folders() const;
+
+private:
+    std::filesystem::path dest_dir_;
+    std::unordered_map<std::string, bool> taken_;             ///< Names under dest_dir_, and whether each is a folder
+    std::vector<std::vector<std::filesystem::path>> folders_; ///< Folders to create, by depth
+};
+
+/**
+ * @brief Creates the file an entry is extracted to.
+ *
+ * Two names ExtractionPaths tells apart can be one to the file system (accents, short names): the entry that
+ * comes second, like one without a path, goes to a new `.chisel-<n>/entry<ext>`.
+ * @param path Its path from ExtractionPaths, replaced if the entry goes elsewhere.
+ * @return nullptr if no file can be created.
+ */
+unique_FILE create_entry_file(std::filesystem::path& path, const std::string& name,
+                              const std::filesystem::path& dest_dir, std::size_t index);
 
 /// @brief Returns paths of all regular entries extracted to disk in manifest order.
 std::vector<std::filesystem::path> manifest_files(const ArchiveManifest& manifest);

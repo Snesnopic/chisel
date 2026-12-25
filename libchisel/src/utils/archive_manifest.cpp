@@ -29,6 +29,26 @@ bool fits_path_limits(const fs::path& path) {
     return std::ranges::all_of(path, [](const fs::path& part) { return part.native().size() <= 255; });
 }
 
+/**
+ * @brief A path in a new folder under @p dest_dir, named after the first free number from @p index on.
+ */
+fs::path separate_extraction_path(const std::string& name, const fs::path& dest_dir, const std::size_t index) {
+    // keep the extension, processors may fall back on it; the name may hold bytes that no path can
+    const auto dot = name.find_last_of("./");
+    std::string leaf = "entry";
+    if (dot != std::string::npos && name[dot] == '.' && dot > 0 && name[dot - 1] != '/' && name.size() - dot <= 16 &&
+        std::all_of(name.begin() + static_cast<std::ptrdiff_t>(dot) + 1, name.end(), [](const unsigned char c) { return c < 0x80 && std::isalnum(c); })) {
+        leaf += name.substr(dot);
+    }
+    for (std::size_t n = index;; ++n) {
+        const auto dir = dest_dir / (".chisel-" + std::to_string(n));
+        std::error_code ec;
+        // false without an error for a folder that was there: another entry's, on any thread
+        if (fs::create_directory(dir, ec)) return dir / leaf;
+        if (ec && !fs::exists(fs::symlink_status(dir, ec))) return {};
+    }
+}
+
 bool valid_utf8(const std::string_view text) {
     for (std::size_t i = 0; i < text.size();) {
         const auto lead = static_cast<unsigned char>(text[i]);
@@ -198,15 +218,55 @@ fs::path entry_extraction_path(std::string name, const fs::path& dest_dir, const
         if (!ec && fs::is_directory(out.parent_path(), ec)) return out;
     }
 
-    // keep the extension, processors may fall back on it
-    const auto extension = fs::path(name).extension().string();
-    const auto leaf = "entry" + (extension.size() <= 16 ? extension : std::string{});
-    for (std::size_t n = index;; ++n) {
-        const auto dir = dest_dir / (".chisel-" + std::to_string(n));
-        if (fs::exists(fs::symlink_status(dir, ec))) continue;
-        fs::create_directories(dir, ec);
-        return ec ? fs::path{} : dir / leaf;
+    return separate_extraction_path(name, dest_dir, index);
+}
+
+fs::path ExtractionPaths::next(std::string name) {
+    std::ranges::replace(name, '\\', '/');
+    fs::path out;
+    // apfs refuses a name that isn't utf-8
+    if (!valid_utf8(name) || !sanitize_archive_entry_path(name, dest_dir_, out) || !out.has_filename() || !fits_path_limits(out)) {
+        return {};
     }
+    const fs::path relative = out.lexically_relative(dest_dir_.lexically_normal());
+    std::string key = relative.generic_string();
+#if defined(_WIN32) || defined(__APPLE__)
+    std::ranges::transform(key, key.begin(), [](const char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; });
+#endif
+    if (key.empty() || key == "." || taken_.contains(key)) return {};
+    for (auto at = key.find('/'); at != std::string::npos; at = key.find('/', at + 1)) {
+        if (const auto it = taken_.find(key.substr(0, at)); it != taken_.end() && !it->second) return {};
+    }
+    fs::path folder = dest_dir_;
+    std::size_t depth = 0;
+    auto part = relative.begin();
+    for (auto at = key.find('/'); at != std::string::npos; at = key.find('/', at + 1), ++depth, ++part) {
+        folder /= *part;
+        if (!taken_.try_emplace(key.substr(0, at), true).second) continue;
+        if (folders_.size() <= depth) folders_.resize(depth + 1);
+        folders_[depth].push_back(folder);
+    }
+    taken_.emplace(std::move(key), false);
+    return out;
+}
+
+void ExtractionPaths::create_folders() const {
+    constexpr std::size_t kRun = 16;
+    for (const auto& level : folders_) {
+        run_parallel((level.size() + kRun - 1) / kRun, [&level](const std::size_t run) {
+            // one that can't be created shows with the files that go into it
+            std::error_code ec;
+            for (std::size_t i = run * kRun; i < std::min(level.size(), (run + 1) * kRun); ++i) fs::create_directory(level[i], ec);
+        });
+    }
+}
+
+unique_FILE create_entry_file(fs::path& path, const std::string& name, const fs::path& dest_dir, const std::size_t index) {
+    if (!path.empty()) {
+        if (auto file = create_new_file(path)) return file;
+    }
+    path = separate_extraction_path(name, dest_dir, index);
+    return path.empty() ? nullptr : create_new_file(path);
 }
 
 std::optional<ArchiveManifest> read_archive_manifest(const fs::path& input, const fs::path& dest_dir,

@@ -212,11 +212,28 @@ std::optional<Zip64Slots> central_zip64_slots(const std::vector<std::uint8_t>& r
 }
 
 /**
+ * @brief Buffers a thread keeps from one entry to the next, each as large as the largest entry needed so far.
+ */
+struct Buffers {
+    std::vector<std::uint8_t> input;
+    std::vector<std::uint8_t> output;
+    std::vector<std::uint8_t> other;
+
+    /// @brief The part of @p buffer to use for @p size bytes gone through a chunk at a time.
+    static std::span<std::uint8_t> fit(std::vector<std::uint8_t>& buffer, const std::uint64_t size) {
+        const auto n = static_cast<std::size_t>(std::clamp<std::uint64_t>(size, 1, kChunk));
+        if (buffer.size() < n) buffer.resize(n);
+        return {buffer.data(), n};
+    }
+};
+
+/**
  * @brief Streams an entry's content out of its archive: stored bytes as they are, deflate inflated.
  * @return False when the data is damaged or doesn't come to the entry's size.
  */
-bool stream_entry(std::ifstream& in, const ZipEntry& e, const std::function<bool(const std::uint8_t*, std::size_t)>& sink) {
-    std::vector<std::uint8_t> input(std::min<std::uint64_t>(kChunk, std::max<std::uint64_t>(e.compressed, 1)));
+bool stream_entry(std::ifstream& in, const ZipEntry& e, Buffers& buffers,
+                  const std::function<bool(const std::uint8_t*, std::size_t)>& sink) {
+    const auto input = Buffers::fit(buffers.input, e.compressed);
     in.clear();
     in.seekg(static_cast<std::streamoff>(e.data_at));
     std::uint64_t left = e.compressed;
@@ -236,7 +253,7 @@ bool stream_entry(std::ifstream& in, const ZipEntry& e, const std::function<bool
         z_stream& z;
         ~End() { inflateEnd(&z); }
     } end{z};
-    std::vector<std::uint8_t> output(kChunk);
+    const auto output = Buffers::fit(buffers.output, e.size);
     int r = Z_OK;
     while (r != Z_STREAM_END) {
         if (z.avail_in == 0) {
@@ -552,8 +569,9 @@ std::vector<std::uint8_t> deflate_zlib(const std::vector<std::uint8_t>& content)
 
 bool same_as_source(const ZipManifest& m, const ZipEntry& e, const std::vector<std::uint8_t>& content) {
     std::ifstream in(m.source, std::ios::binary);
+    Buffers buffers;
     std::size_t at = 0;
-    return in && stream_entry(in, e, [&](const std::uint8_t* data, const std::size_t n) {
+    return in && stream_entry(in, e, buffers, [&](const std::uint8_t* data, const std::size_t n) {
         if (at + n > content.size() || std::memcmp(content.data() + at, data, n) != 0) return false;
         at += n;
         return true;
@@ -672,6 +690,35 @@ bool patch_central(const ZipEntry& e, const Written& w, std::vector<std::uint8_t
     return put(24, slots->size, w.size) && put(20, slots->compressed, w.compressed);
 }
 
+/**
+ * @brief Cuts entries into runs of neighbours that are each worth a thread's while, the heaviest first.
+ *
+ * A thread opens its files once per run.
+ */
+std::vector<std::span<const std::size_t>> entry_runs(const ZipManifest& m, const std::span<const std::size_t> entries) {
+    constexpr std::size_t kRunEntries = 16;
+    std::vector<std::span<const std::size_t>> runs;
+    std::vector<std::uint64_t> weights;
+    for (std::size_t from = 0; from < entries.size();) {
+        std::size_t to = from;
+        std::uint64_t bytes = 0;
+        while (to < entries.size() && to - from < kRunEntries && bytes < kChunk) {
+            const ZipEntry& e = m.entries[entries[to++]];
+            bytes += e.compressed + e.size;
+        }
+        runs.push_back(entries.subspan(from, to - from));
+        weights.push_back(bytes);
+        from = to;
+    }
+    std::vector<std::size_t> heaviest(runs.size());
+    std::iota(heaviest.begin(), heaviest.end(), std::size_t{0});
+    std::ranges::stable_sort(heaviest, std::ranges::greater{}, [&weights](const std::size_t i) { return weights[i]; });
+    std::vector<std::span<const std::size_t>> sorted;
+    sorted.reserve(runs.size());
+    for (const std::size_t i : heaviest) sorted.push_back(runs[i]);
+    return sorted;
+}
+
 bool copy_range(std::ifstream& in, std::ofstream& out, const std::uint64_t from, const std::uint64_t to,
                 std::vector<char>& buffer) {
     in.clear();
@@ -685,10 +732,11 @@ bool copy_range(std::ifstream& in, std::ofstream& out, const std::uint64_t from,
     return static_cast<bool>(out);
 }
 
-bool same_range(std::ifstream& a, const std::uint64_t a_at, std::ifstream& b, const std::uint64_t b_at, std::uint64_t n) {
-    std::vector<std::uint8_t> x(kChunk), y(kChunk);
+bool same_range(std::ifstream& a, const std::uint64_t a_at, std::ifstream& b, const std::uint64_t b_at, const std::uint64_t n,
+                Buffers& buffers) {
+    const auto x = Buffers::fit(buffers.input, n), y = Buffers::fit(buffers.other, n);
     for (std::uint64_t done = 0; done < n;) {
-        const auto step = static_cast<std::size_t>(std::min<std::uint64_t>(n - done, kChunk));
+        const auto step = static_cast<std::size_t>(std::min<std::uint64_t>(n - done, x.size()));
         if (!read_at(a, a_at + done, x.data(), step) || !read_at(b, b_at + done, y.data(), step) ||
             std::memcmp(x.data(), y.data(), step) != 0) {
             return false;
@@ -727,29 +775,40 @@ std::vector<std::uint8_t> masked(std::vector<std::uint8_t> header, const bool ce
 std::optional<ZipManifest> read_zip_manifest(const fs::path& input, const fs::path& dest_dir, const std::string_view tag) {
     auto m = read_layout(input);
     if (!m) return std::nullopt;
-    std::ifstream in(input, std::ios::binary);
-    if (!in) return std::nullopt;
+    ExtractionPaths paths(dest_dir);
+    std::vector<std::size_t> wanted;
     for (const std::size_t index : m->order) {
         ZipEntry& e = m->entries[index];
         if (!extractable(e)) continue;
-        const fs::path out = entry_extraction_path(display_name(e), dest_dir, index);
-        if (out.empty()) continue;
-        std::ofstream os(out, std::ios::binary);
-        std::uint32_t crc = 0;
-        const bool ok = os && stream_entry(in, e, [&](const std::uint8_t* data, const std::size_t n) {
+        e.data = paths.next(display_name(e));
+        wanted.push_back(index);
+    }
+    paths.create_folders();
+
+    const auto runs = entry_runs(*m, wanted);
+    run_parallel(runs.size(), [&](const std::size_t run) {
+        std::ifstream in(input, std::ios::binary);
+        Buffers buffers;
+        for (const std::size_t index : runs[run]) {
             check_stop();
-            crc = crc_of(data, n, crc);
-            os.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(n));
-            return static_cast<bool>(os);
-        });
-        os.close();
-        if (!ok || !os || crc != e.crc) {
+            ZipEntry& e = m->entries[index];
+            unique_FILE file = create_entry_file(e.data, display_name(e), dest_dir, index);
+            std::uint32_t crc = 0;
+            const bool ok = file && stream_entry(in, e, buffers, [&](const std::uint8_t* data, const std::size_t n) {
+                check_stop();
+                crc = crc_of(data, n, crc);
+                return std::fwrite(data, 1, n, file.get()) == n;
+            });
+            const bool closed = file && std::fclose(file.release()) == 0;
+            if (ok && closed && crc == e.crc) continue;
             std::error_code ec;
-            fs::remove(out, ec);
-            Logger::log(LogLevel::Warning, "Entry " + display_name(e) + " doesn't match its CRC, kept as it is", tag);
-            continue;
+            if (!e.data.empty()) fs::remove(e.data, ec);
+            e.data.clear();
         }
-        e.data = out;
+    });
+    for (const std::size_t index : wanted) {
+        const ZipEntry& e = m->entries[index];
+        if (e.data.empty()) Logger::log(LogLevel::Warning, "Entry " + display_name(e) + " doesn't match its CRC, kept as it is", tag);
     }
     return m;
 }
@@ -899,8 +958,9 @@ bool write_zip_manifest(const ZipManifest& m, const fs::path& output, const Proc
 
 namespace {
 
-// reads a zip with libarchive, entry data too unless plain is false: empty, or what went wrong
-std::string libarchive_read_error(const fs::path& zip, const ZipManifest& m, const bool plain) {
+// goes through a zip's entries with libarchive, reading the data of those numbered from first to last, in the
+// order it finds them: empty, or what went wrong
+std::string libarchive_read_part(const fs::path& zip, const ZipManifest& m, const std::size_t first, const std::size_t last) {
     const std::unique_ptr<archive, decltype(&archive_read_free)> a(archive_read_new(), archive_read_free);
     if (!a) return "no reader";
     archive_read_support_format_zip(a.get());
@@ -914,19 +974,45 @@ std::string libarchive_read_error(const fs::path& zip, const ZipManifest& m, con
     }
     archive_entry* entry = nullptr;
     std::size_t count = 0;
-    std::vector<char> sink(kChunk);
+    std::vector<char> sink(64 << 10);
     int status = ARCHIVE_OK;
     while ((status = archive_read_next_header(a.get(), &entry)) != ARCHIVE_EOF) {
         if (status < ARCHIVE_WARN) return "libarchive: " + archive_error(a.get());
-        ++count;
-        // other methods and encrypted entries were copied as they were, and libarchive may not read them
-        if (!plain) continue;
+        // the reader of the last part counts them all
+        if (count++ >= last && last < m.entries.size()) return {};
+        if (count <= first || count > last) continue;
         la_ssize_t n = 0;
-        while ((n = archive_read_data(a.get(), sink.data(), sink.size())) > 0) {}
+        while ((n = archive_read_data(a.get(), sink.data(), sink.size())) > 0) check_stop();
         if (n < 0) return "libarchive: " + archive_error(a.get());
     }
     if (count != m.entries.size()) return "libarchive sees " + std::to_string(count) + " entries";
     return {};
+}
+
+// reads a zip with libarchive, entry data too unless plain is false: empty, or what went wrong
+std::string libarchive_read_error(const fs::path& zip, const ZipManifest& m, const bool plain) {
+    // other methods and encrypted entries were copied as they were, and libarchive may not read them
+    if (!plain) return libarchive_read_part(zip, m, m.entries.size(), m.entries.size());
+    // every reader goes through the headers before its part again, so each needs enough data to be worth it
+    constexpr std::uint64_t kEntryBytes = 4 << 10;
+    std::uint64_t part = m.entries.size() * kEntryBytes;
+    for (const ZipEntry& e : m.entries) part += e.size;
+    const ThreadPool* pool = ThreadPool::current();
+    part = std::max<std::uint64_t>(part / (pool ? pool->size() : 1) + 1, 4 << 20);
+    std::vector<std::size_t> starts{0};
+    std::uint64_t bytes = 0;
+    for (std::size_t i = 0; i < m.order.size(); ++i) {
+        if (bytes >= part) {
+            starts.push_back(i);
+            bytes = 0;
+        }
+        bytes += m.entries[m.order[i]].size + kEntryBytes;
+    }
+    starts.push_back(m.order.size());
+    std::vector<std::string> errors(starts.size() - 1);
+    run_parallel(errors.size(), [&](const std::size_t i) { errors[i] = libarchive_read_part(zip, m, starts[i], starts[i + 1]); });
+    const auto error = std::ranges::find_if(errors, [](const std::string& e) { return !e.empty(); });
+    return error == errors.end() ? std::string{} : *error;
 }
 
 } // namespace
@@ -936,15 +1022,20 @@ std::string compare_zip_manifest(const fs::path& rebuilt, const ZipManifest& m) 
     if (!r) return "does not read back as a zip";
     if (r->entries.size() != m.entries.size()) return "different number of entries";
     if (r->archive_end - r->end_at != m.archive_end - m.end_at) return "different archive comment";
-    std::ifstream source(m.source, std::ios::binary);
-    std::ifstream copy(rebuilt, std::ios::binary);
-    if (!source || !copy) return "can't open";
-    if (!same_range(source, m.end_at + 20, copy, r->end_at + 20, m.archive_end - m.end_at - 20)) {
-        return "different archive comment";
+    {
+        std::ifstream source(m.source, std::ios::binary), copy(rebuilt, std::ios::binary);
+        if (!source || !copy) return "can't open";
+        Buffers buffers;
+        if (!same_range(source, m.end_at + 20, copy, r->end_at + 20, m.archive_end - m.end_at - 20, buffers)) {
+            return "different archive comment";
+        }
     }
-    bool plain = true;
+    const bool plain = std::ranges::all_of(m.entries, [](const ZipEntry& e) {
+        return (e.flags & 1) == 0 && (e.method == kStored || e.method == kDeflated);
+    });
     const Alignment alignment = stored_alignment(m);
-    for (std::size_t i = 0; i < m.entries.size(); ++i) {
+    // what is different about an entry, empty if nothing is
+    const auto entry_difference = [&](const std::size_t i, std::ifstream& source, std::ifstream& copy, Buffers& buffers) -> std::string {
         const ZipEntry& a = m.entries[i];
         const ZipEntry& b = r->entries[i];
         const std::string name = display_name(a);
@@ -956,18 +1047,17 @@ std::string compare_zip_manifest(const fs::path& rebuilt, const ZipManifest& m) 
             return name + ": data no longer aligned to " + std::to_string(bytes) + " bytes";
         }
         if (a.descriptor != b.descriptor || a.descriptor_signature != b.descriptor_signature) return name + ": different data descriptor";
-        plain = plain && (a.flags & 1) == 0 && (a.method == kStored || a.method == kDeflated);
         if (a.data.empty()) {
-            if (b.end() - b.data_at != a.end() - a.data_at || !same_range(source, a.data_at, copy, b.data_at, a.end() - a.data_at)) {
+            if (b.end() - b.data_at != a.end() - a.data_at || !same_range(source, a.data_at, copy, b.data_at, a.end() - a.data_at, buffers)) {
                 return name + ": changed although it was to be copied";
             }
-            continue;
+            return {};
         }
         std::ifstream file(a.data, std::ios::binary);
-        std::vector<std::uint8_t> want(kChunk);
+        const auto want = Buffers::fit(buffers.other, b.size);
         std::uint64_t seen = 0;
         std::uint32_t crc = 0;
-        const bool same = file && stream_entry(copy, b, [&](const std::uint8_t* data, const std::size_t n) {
+        const bool same = file && stream_entry(copy, b, buffers, [&](const std::uint8_t* data, const std::size_t n) {
             file.read(reinterpret_cast<char*>(want.data()), static_cast<std::streamsize>(n));
             crc = crc_of(data, n, crc);
             seen += n;
@@ -976,6 +1066,20 @@ std::string compare_zip_manifest(const fs::path& rebuilt, const ZipManifest& m) 
         if (!same || file.peek() != std::ifstream::traits_type::eof() || crc != b.crc || seen != b.size) {
             return name + ": different data";
         }
+        return {};
+    };
+    std::vector<std::string> differences(m.entries.size());
+    const auto runs = entry_runs(m, m.order);
+    run_parallel(runs.size(), [&](const std::size_t run) {
+        std::ifstream source(m.source, std::ios::binary), copy(rebuilt, std::ios::binary);
+        Buffers buffers;
+        for (const std::size_t i : runs[run]) {
+            check_stop();
+            differences[i] = source && copy ? entry_difference(i, source, copy, buffers) : "can't open";
+        }
+    });
+    if (const auto first = std::ranges::find_if(differences, [](const std::string& d) { return !d.empty(); }); first != differences.end()) {
+        return *first;
     }
     for (std::size_t i = 0; i < m.order.size(); ++i) {
         if (m.order[i] != r->order[i]) return "entries in a different order";
@@ -991,9 +1095,17 @@ void rewrite_zip(const ZipManifest& manifest, const fs::path& output, const Proc
         throw std::runtime_error(std::string(tag) + ": writing " + output.filename().string() + " failed");
     }
     const auto start = std::chrono::steady_clock::now();
+    std::error_code ec;
+    std::string diff;
+    try {
+        diff = compare_zip_manifest(output, manifest);
+    } catch (...) {
+        // a stop, most likely: nobody else knows of this file yet
+        fs::remove(output, ec);
+        throw;
+    }
     // only a zip that reads back as its manifest may replace the original
-    if (const std::string diff = compare_zip_manifest(output, manifest); !diff.empty()) {
-        std::error_code ec;
+    if (!diff.empty()) {
         fs::remove(output, ec);
         // a rebuilt zip that only libarchive refuses, from a source it refuses too, carries the source's damage
         if (diff.starts_with("libarchive")) {
