@@ -120,6 +120,7 @@ set(LIBCHISEL_SOURCES
         src/utils/mp4_audio.cpp
         src/utils/mp4_boxes.hpp
         src/utils/mp4_boxes.cpp
+        src/utils/apng_frames.cpp
         src/utils/audio_frames.cpp
         include/audio_metadata_util.hpp
         src/utils/audio_metadata_util.cpp

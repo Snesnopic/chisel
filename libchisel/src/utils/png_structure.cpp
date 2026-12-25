@@ -464,7 +464,8 @@ ImageCheck check_image(const std::span<const unsigned char> data) {
         png_uint_32 frames = 0, plays = 0;
         png_get_acTL(png, info, &frames, &plays);
         animated = true;
-        images = frames + (png_get_first_frame_is_hidden(png, info) ? 1 : 0);
+        // a hidden default image is already among them
+        images = frames;
     }
 #endif
     for (png_uint_32 i = 0; i < images; ++i) {

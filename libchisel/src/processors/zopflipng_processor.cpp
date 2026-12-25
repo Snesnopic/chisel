@@ -7,6 +7,7 @@
 #include "../../include/png_structure.hpp"
 #include "../../include/gpu.hpp"
 #include "../../include/thread_pool.hpp"
+#include "../utils/apng_frames.hpp"
 #include "zopflipng_lib.h"
 #include "lodepng/lodepng.h"
 #include "zlib_container.h"
@@ -371,8 +372,47 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
         const std::vector<unsigned char> tail(origpng.begin() + static_cast<std::ptrdiff_t>(*end), origpng.end());
         origpng.resize(*end);
 
-        // fdAT frames are only ever copied byte-for-byte, never re-encoded, so a new color type would desync them
+        ZopfliPNGOptions opts;
+        opts.lossy_transparent = false;
+        opts.lossy_8bit = false;
+        opts.use_zopfli = true;
+        opts.num_iterations = static_cast<int>(std::min<std::size_t>(options.iterations, INT_MAX));
+        opts.num_iterations_large = static_cast<int>(std::min<std::size_t>(options.iterations_large, INT_MAX));
+        apply_filter_strategy_search(options, opts);
+        // on a pool worker, the filter strategies and zopfli's master blocks share the pool; the output stays the same
+        ThreadPool* pool = ThreadPool::current();
+        if (pool && pool->size() > 1) {
+            opts.parallel_for = ThreadPool::parallel_for_c;
+            opts.parallel_ctx = pool;
+            opts.parallel_width = pool->size();
+        }
+        if (pool) {
+            opts.stop_requested = ThreadPool::stop_requested_c;
+            opts.stop_ctx = pool;
+        }
+        // one more filter strategy, rows filtered by what a streaming deflate of the rows before them prefers
+        opts.choose_filters = choose_incremental_filters;
+        // --gpu: the longest match searches of big blocks run on the GPU; the output stays the same
+        if (gpu::zopfli_enabled()) opts.fill_cache = gpu::zopfli_fill_cache;
+
+        // the frames share one color type and palette, so each of them keeps it
         const bool animated = has_actl_chunk(origpng);
+        if (animated) {
+            opts.keep_colortype = true;
+            auto frames = apng::rewrite(origpng, [&](const std::vector<unsigned char>& frame) {
+                std::vector<unsigned char> small;
+                if (ZopfliPNGOptimize(frame, opts, false, &small) != 0) return std::vector<unsigned char>{};
+                check_stop();
+                return small;
+            });
+            check_stop();
+            if (!frames) {
+                Logger::log(LogLevel::Debug, "Animation that can't be written again, left as is: " + input.filename().string(), get_name());
+                fs::copy_file(input, output, fs::copy_options::overwrite_existing);
+                return;
+            }
+            origpng = std::move(*frames);
+        }
         const auto carried = png::carried_chunks(origpng, options.preserve_metadata, animated);
         if (!carried) throw std::runtime_error("ZopflipngProcessor: malformed PNG");
         if (carried->blocked) {
@@ -386,38 +426,14 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
         const auto image = png::image_only(origpng);
         if (!image) throw std::runtime_error("ZopflipngProcessor: malformed PNG");
 
-        // configure options
-        ZopfliPNGOptions opts;
-        opts.lossy_transparent = false;
-        opts.lossy_8bit = false;
-        opts.use_zopfli = true;
-        opts.num_iterations = static_cast<int>(std::min<std::size_t>(options.iterations, INT_MAX));
-        opts.num_iterations_large = static_cast<int>(std::min<std::size_t>(options.iterations_large, INT_MAX));
-        apply_filter_strategy_search(options, opts);
-
         // hIST and pCAL are written in terms of the source's palette and samples, and a container may declare them
         const bool keep_colortype = animated || carried->color_bound || options.keep_pixel_format;
         opts.keep_colortype = keep_colortype;
-        // on a pool worker, the filter strategies and zopfli's master blocks share the pool; the output stays the same
-        ThreadPool* pool = ThreadPool::current();
-        if (pool && pool->size() > 1) {
-            opts.parallel_for = ThreadPool::parallel_for_c;
-            opts.parallel_ctx = pool;
-            opts.parallel_width = pool->size();
-        }
-        if (pool) {
-            opts.stop_requested = ThreadPool::stop_requested_c;
-            opts.stop_ctx = pool;
-        }
-        // one more filter strategy, rows filtered by what a streaming deflate of the rows before them prefers
-        if (!animated) opts.choose_filters = choose_incremental_filters;
-        // --gpu: the longest match searches of big blocks run on the GPU; the output stays the same
-        if (gpu::zopfli_enabled()) opts.fill_cache = gpu::zopfli_fill_cache;
-
-        // optimize
         std::vector<unsigned char> resultpng, candidate;
         int error = 0;
-        run_parallel(2, [&](const std::size_t i) {
+        // an animation's default image is ready, like its frames
+        if (animated) resultpng = *image;
+        else run_parallel(2, [&](const std::size_t i) {
             if (i == 0) error = ZopfliPNGOptimize(*image, opts, false, &resultpng);
 #ifdef HAVE_LASTPNG
             else if (!keep_colortype) {
@@ -510,6 +526,20 @@ bool ZopfliPngProcessor::raw_equal(const std::filesystem::path &a,
 
     if (imgA != imgB) {
         Logger::log(LogLevel::Debug, "Raw_equal: pixel data mismatch", get_name());
+        return false;
+    }
+
+    try {
+        const auto da = read_file(a), db = read_file(b);
+        if (const bool animated = has_actl_chunk(da); animated || has_actl_chunk(db)) {
+            const auto ea = png::image_end(da), eb = png::image_end(db);
+            if (!ea || !eb || !apng::same_animation(std::span(da).first(*ea), std::span(db).first(*eb))) {
+                Logger::log(LogLevel::Debug, "Raw_equal: the animations differ", get_name());
+                return false;
+            }
+        }
+    } catch (const std::exception& e) {
+        Logger::log(LogLevel::Warning, std::string("Raw_equal: Failed to read png: ") + e.what(), get_name());
         return false;
     }
 

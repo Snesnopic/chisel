@@ -4,6 +4,7 @@
 
 #include "../../include/png_processor.hpp"
 #include "../../include/logger.hpp"
+#include "../utils/apng_frames.hpp"
 #include "../../include/png_structure.hpp"
 #include <png.h>
 #include <zlib.h>
@@ -143,10 +144,8 @@ namespace chisel {
         }
 #endif
 
-        // a hidden default image is an extra frame beyond num_frames (no fcTL of its own)
-        const png_uint_32 total_images = result.is_animated
-            ? (result.num_frames + (result.first_frame_hidden ? 1 : 0))
-            : 1;
+        // libpng counts a hidden default image (no fcTL of its own) as one of the frames, here and when it writes
+        const png_uint_32 total_images = result.is_animated ? result.num_frames : 1;
 
         result.frames.reserve(total_images);
         for (png_uint_32 i = 0; i < total_images; ++i) {
@@ -222,6 +221,84 @@ namespace chisel {
         std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing, ec);
         if (ec) throw std::runtime_error("Cannot copy PNG: " + ec.message());
     }
+    struct StillFormat {
+        int color_type;
+        bool opaque;
+        const std::vector<png_color>& palette;
+        const std::vector<png_byte>& transparency;
+        const std::map<uint32_t, uint8_t>& indices;
+    };
+
+    // one image, or one frame, as a file of its own
+    std::vector<unsigned char> encode_still(const PngFrame& frame, const StillFormat& format, const int level) {
+        std::vector<unsigned char> encoded, row;
+        PngWrite wr;
+        wr.png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
+        if (!wr.png) throw std::runtime_error("png_create_write_struct failed (writer)");
+        wr.info = png_create_info_struct(wr.png);
+        if (!wr.info) throw std::runtime_error("png_create_info_struct failed (writer)");
+        if (setjmp(png_jmpbuf(wr.png))) throw std::runtime_error("libpng write error");
+
+        png_set_write_fn(wr.png, &encoded, append_to_vector, flush_nothing);
+        png_set_compression_level(wr.png, level);
+        png_set_compression_mem_level(wr.png, 9);
+        png_set_compression_strategy(wr.png, Z_DEFAULT_STRATEGY);
+        png_set_filter(wr.png, PNG_FILTER_TYPE_BASE, PNG_ALL_FILTERS);
+        png_set_IHDR(wr.png, wr.info, frame.width, frame.height, 8, format.color_type,
+                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+        if (format.color_type == PNG_COLOR_TYPE_PALETTE) {
+            png_set_PLTE(wr.png, wr.info, format.palette.data(), static_cast<int>(format.palette.size()));
+            // only write tRNS if there is actual transparency
+            if (!format.opaque) {
+                png_set_tRNS(wr.png, wr.info, format.transparency.data(), static_cast<int>(format.transparency.size()), nullptr);
+            }
+        }
+        png_write_info(wr.png, wr.info);
+
+        row.resize(static_cast<std::size_t>(frame.width) * png_get_channels(wr.png, wr.info));
+        const unsigned char* p = frame.rgba.data();
+        for (png_uint_32 y = 0; y < frame.height; ++y) {
+            const unsigned char* src = p;
+            unsigned char* dst = row.data();
+
+            if (format.color_type == PNG_COLOR_TYPE_PALETTE) {
+                for (png_uint_32 x = 0; x < frame.width; ++x) {
+                    uint32_t color = pack_rgba(src[0], src[1], src[2], src[3]);
+                    dst[0] = format.indices.at(color); // find index
+                    src += 4;
+                    dst += 1;
+                }
+            } else if (format.color_type == PNG_COLOR_TYPE_GRAY) {
+                for (png_uint_32 x = 0; x < frame.width; ++x) {
+                    dst[0] = src[0]; // r = g = b
+                    src += 4;
+                    dst += 1;
+                }
+            } else if (format.color_type == PNG_COLOR_TYPE_GA) {
+                for (png_uint_32 x = 0; x < frame.width; ++x) {
+                    dst[0] = src[0]; // r = g = b
+                    dst[1] = src[3]; // alpha
+                    src += 4;
+                    dst += 2;
+                }
+            } else if (format.color_type == PNG_COLOR_TYPE_RGB) {
+                for (png_uint_32 x = 0; x < frame.width; ++x) {
+                    dst[0] = src[0]; // r
+                    dst[1] = src[1]; // g
+                    dst[2] = src[2]; // b
+                    src += 4;
+                    dst += 3;
+                }
+            } else { // RGBA
+                memcpy(dst, src, static_cast<std::size_t>(frame.width) * 4);
+            }
+
+            png_write_row(wr.png, row.data());
+            p += static_cast<std::size_t>(frame.width) * 4; // advance in-memory buffer pointer
+        }
+        png_write_end(wr.png, wr.info);
+        return encoded;
+    }
     } // namespace png_rewrite
 
     // single pass recompress with optimization
@@ -296,8 +373,6 @@ namespace chisel {
             copy_unchanged(input, output, "16-bit samples", get_name());
             return;
         }
-        const png_uint_32 width = decoded.canvas_width;
-        const png_uint_32 height = decoded.canvas_height;
 
         // plte/color-type apply to the whole file, not per-frame, so the palette must fit all frames
         bool all_gray = true;
@@ -336,23 +411,6 @@ namespace chisel {
 
         // --- PASS 2: WRITE ---
 
-        std::vector<unsigned char> encoded;
-        PngWrite wr;
-        wr.png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-        if (!wr.png) throw std::runtime_error("png_create_write_struct failed (writer)");
-        wr.info = png_create_info_struct(wr.png);
-        if (!wr.info) throw std::runtime_error("png_create_info_struct failed (writer)");
-        if (setjmp(png_jmpbuf(wr.png))) throw std::runtime_error("libpng write error");
-
-        png_set_write_fn(wr.png, &encoded, append_to_vector, flush_nothing);
-
-        // zopflipng comes next and takes only the pixels, the color type and the filters from here, except
-        // for an animation's later frames, which it copies as they are
-        png_set_compression_level(wr.png, decoded.is_animated ? 9 : 1);
-        png_set_compression_mem_level(wr.png, 9);
-        png_set_compression_strategy(wr.png, Z_DEFAULT_STRATEGY);
-        png_set_filter(wr.png, PNG_FILTER_TYPE_BASE, PNG_ALL_FILTERS);
-
         // an icc profile is for gray or for color images, so the image stays on the source's side (read from IHDR
         // itself, since libpng's info reflects the expanding transforms)
         const png::IccSpace icc = png::icc_space(source);
@@ -366,11 +424,9 @@ namespace chisel {
 
         // determine optimal output format
         int out_color_type = 0;
-        int out_bit_depth = 8;
 
         if (can_use_palette) {
             out_color_type = PNG_COLOR_TYPE_PALETTE;
-            out_bit_depth = 8;
         } else if (all_gray && all_opaque) {
             out_color_type = PNG_COLOR_TYPE_GRAY;
         } else if (all_gray) {
@@ -381,94 +437,22 @@ namespace chisel {
             out_color_type = PNG_COLOR_TYPE_RGBA;
         }
 
-        png_set_IHDR(wr.png, wr.info, width, height, out_bit_depth, out_color_type,
-                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
-
-        // write palette if we chose that format
-        if (out_color_type == PNG_COLOR_TYPE_PALETTE) {
-            png_set_PLTE(wr.png, wr.info, palette.data(), static_cast<int>(palette.size()));
-            // only write tRNS if there is actual transparency
-            if (!all_opaque) {
-                png_set_tRNS(wr.png, wr.info, transparency.data(), static_cast<int>(transparency.size()), nullptr);
-            }
-        }
-
-#ifdef PNG_APNG_SUPPORTED
-        // animation structure is content, not metadata: always preserved regardless of preserve_metadata
+        const StillFormat format{out_color_type, all_opaque, palette, transparency, color_to_index_map};
+        std::vector<unsigned char> encoded;
         if (decoded.is_animated) {
-            png_set_acTL(wr.png, wr.info, decoded.num_frames, decoded.num_plays);
-            if (decoded.first_frame_hidden) {
-                png_set_first_frame_is_hidden(wr.png, wr.info, 1);
+            // libpng's own animations reuse the row buffers of a small frame for the bigger one after it
+            std::vector<std::vector<unsigned char>> images;
+            for (const auto& frame : decoded.frames) images.push_back(encode_still(frame, format, 9));
+            auto joined = apng::join(source, images);
+            if (!joined) {
+                copy_unchanged(input, output, "Animation out of order", get_name());
+                return;
             }
+            encoded = std::move(*joined);
+        } else {
+            // zopflipng comes next and takes only the pixels, the color type and the filters from here
+            encoded = encode_still(decoded.frames.front(), format, 1);
         }
-#endif
-
-        png_write_info(wr.png, wr.info);
-
-        // output row buffer sized for the canvas, the largest any frame region can be
-        const png_size_t out_channels = png_get_channels(wr.png, wr.info);
-        std::vector<unsigned char> out_rowbuf(static_cast<std::size_t>(width) * static_cast<std::size_t>(out_channels) * static_cast<std::size_t>(out_bit_depth / 8));
-        png_bytep out_row = out_rowbuf.data();
-
-        for (const auto& frame : decoded.frames) {
-#ifdef PNG_WRITE_APNG_SUPPORTED
-            if (decoded.is_animated) {
-                png_write_frame_head(wr.png, wr.info, nullptr, frame.width, frame.height,
-                                     frame.x_offset, frame.y_offset,
-                                     frame.delay_num, frame.delay_den,
-                                     frame.dispose_op, frame.blend_op);
-            }
-#endif
-
-            const unsigned char* p = frame.rgba.data();
-            for (png_uint_32 y = 0; y < frame.height; ++y) {
-                const unsigned char *src = p;
-                unsigned char *dst = out_row;
-
-                if (out_color_type == PNG_COLOR_TYPE_PALETTE) {
-                    for (png_uint_32 x = 0; x < frame.width; ++x) {
-                        uint32_t color = pack_rgba(src[0], src[1], src[2], src[3]);
-                        dst[0] = color_to_index_map.at(color); // find index
-                        src += 4;
-                        dst += 1;
-                    }
-                } else if (out_color_type == PNG_COLOR_TYPE_GRAY) {
-                    for (png_uint_32 x = 0; x < frame.width; ++x) {
-                        dst[0] = src[0]; // r = g = b
-                        src += 4;
-                        dst += 1;
-                    }
-                } else if (out_color_type == PNG_COLOR_TYPE_GA) {
-                    for (png_uint_32 x = 0; x < frame.width; ++x) {
-                        dst[0] = src[0]; // r = g = b
-                        dst[1] = src[3]; // alpha
-                        src += 4;
-                        dst += 2;
-                    }
-                } else if (out_color_type == PNG_COLOR_TYPE_RGB) {
-                    for (png_uint_32 x = 0; x < frame.width; ++x) {
-                        dst[0] = src[0]; // r
-                        dst[1] = src[1]; // g
-                        dst[2] = src[2]; // b
-                        src += 4;
-                        dst += 3;
-                    }
-                } else { // RGBA
-                    memcpy(dst, src, static_cast<std::size_t>(frame.width) * 4);
-                }
-
-                png_write_rows(wr.png, &out_row, 1);
-                p += static_cast<std::size_t>(frame.width) * 4; // advance in-memory buffer pointer
-            }
-
-#ifdef PNG_WRITE_APNG_SUPPORTED
-            if (decoded.is_animated) {
-                png_write_frame_tail(wr.png, wr.info);
-            }
-#endif
-        }
-
-        png_write_end(wr.png, wr.info);
 
         // bKGD and sBIT are written for the color type chosen here, the other ancillary chunks go back verbatim
         const auto chunks = png::retype_chunks(*carried, source, encoded);
@@ -525,20 +509,19 @@ namespace chisel {
         if (da.is_animated && (da.num_plays != db.num_plays || da.first_frame_hidden != db.first_frame_hidden)) {
             return false;
         }
-        if (da.frames.size() != db.frames.size()) return false;
+        if (da.frames.empty() || da.frames.size() != db.frames.size()) return false;
 
-        for (std::size_t i = 0; i < da.frames.size(); ++i) {
-            const auto& fa = da.frames[i];
-            const auto& fb = db.frames[i];
-            if (fa.width != fb.width || fa.height != fb.height) return false;
-            if (fa.has_fctl != fb.has_fctl) return false;
-            if (fa.has_fctl && (fa.x_offset != fb.x_offset || fa.y_offset != fb.y_offset ||
-                                fa.delay_num != fb.delay_num || fa.delay_den != fb.delay_den ||
-                                fa.dispose_op != fb.dispose_op || fa.blend_op != fb.blend_op)) {
-                return false;
-            }
-            if (fa.rgba != fb.rgba) return false;
+        // frames may cover less than they did, as long as the canvas looks the same
+        if (da.is_animated) {
+            da.frames.resize(1);
+            db.frames.resize(1);
+            const auto fa = chisel::read_file(a), fb = chisel::read_file(b);
+            const auto ea = png::image_end(fa), eb = png::image_end(fb);
+            if (!ea || !eb || !apng::same_animation(std::span(fa).first(*ea), std::span(fb).first(*eb))) return false;
         }
+        // the default image is always whole
+        const auto &fa = da.frames.front(), &fb = db.frames.front();
+        if (fa.width != fb.width || fa.height != fb.height || fa.rgba != fb.rgba) return false;
 
         const auto ta = png::trailing_data(a);
         const auto tb = png::trailing_data(b);
