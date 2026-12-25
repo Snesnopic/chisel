@@ -114,12 +114,9 @@ void stop_watcher_loop() {
     }
 }
 
+// only the encoding of text: numbers read from files or written to reports must not follow the system's separators
 inline void init_utf8_locale() {
-    std::setlocale(LC_ALL, "");
-    try {
-        std::locale::global(std::locale(""));
-    } catch (...) {}
-
+    std::setlocale(LC_CTYPE, "");
     const char *cur = std::setlocale(LC_CTYPE, nullptr);
     if (cur && std::string(cur).find("UTF-8") != std::string::npos) {
         Logger::log(LogLevel::Debug, std::string("Current locale: ") + cur, "LocaleInit");
@@ -128,11 +125,7 @@ inline void init_utf8_locale() {
 
     constexpr const char *fallbacks[] = {"C.UTF-8", "en_US.UTF-8", ".UTF-8" /* Windows */};
     for (const auto fb: fallbacks) {
-        if (std::setlocale(LC_ALL, fb)) {
-            try {
-                std::locale::global(std::locale(fb));
-            } catch(...) {}
-
+        if (std::setlocale(LC_CTYPE, fb)) {
             Logger::log(LogLevel::Info, std::string("Locale set to ") + fb, "LocaleInit");
             return;
         }
