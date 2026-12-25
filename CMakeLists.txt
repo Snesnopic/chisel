@@ -302,6 +302,12 @@ add_subdirectory(third_party/alacout EXCLUDE_FROM_ALL)
 # aacpacker
 add_subdirectory(third_party/aacpacker EXCLUDE_FROM_ALL)
 
+# vidclean
+add_subdirectory(third_party/vidclean EXCLUDE_FROM_ALL)
+
+# cavlc2cabac
+add_subdirectory(third_party/cavlc2cabac EXCLUDE_FROM_ALL)
+
 # optigif
 set(OPTIGIF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/optigif EXCLUDE_FROM_ALL)
@@ -708,6 +714,8 @@ set(CHISEL_LIBS
         flacout_lib
         alacout_lib
         aacpacker_lib
+        vidclean_lib
+        cavlc2cabac_lib
         MAC
         png_static
         archive_static
@@ -810,7 +818,7 @@ set(NON_UNITY_TARGETS
         FLAC sharpyuv hwy libzstd_static brotlienc libqpdf_object
         jxl_dec-obj jxl_enc-obj png_static archive_static wavpack
         libdeflate_static zlibstatic tag liblzma lz4_static libkanzi
-        openjp2 flacout_lib alacout_lib aacpacker_lib
+        openjp2 flacout_lib alacout_lib aacpacker_lib vidclean_lib cavlc2cabac_lib
 )
 
 foreach(tgt IN LISTS NON_UNITY_TARGETS)

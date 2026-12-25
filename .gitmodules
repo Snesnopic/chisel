@@ -115,3 +115,9 @@
 [submodule "third_party/aacpacker"]
 	path = third_party/aacpacker
 	url = https://github.com/Snesnopic/aacpacker
+[submodule "third_party/vidclean"]
+	path = third_party/vidclean
+	url = https://github.com/Snesnopic/vidclean
+[submodule "third_party/cavlc2cabac"]
+	path = third_party/cavlc2cabac
+	url = https://github.com/Snesnopic/cavlc2cabac

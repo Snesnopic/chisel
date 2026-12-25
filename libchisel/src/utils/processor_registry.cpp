@@ -62,6 +62,7 @@
 #include "gcz_processor.hpp"
 #include "caf_processor.hpp"
 #include "aac_processor.hpp"
+#include "video_processor.hpp"
 #include "zarchive_processor.hpp"
 #include <algorithm>
 #include <cctype>
@@ -129,6 +130,7 @@ ProcessorRegistry::ProcessorRegistry() {
     processors_.push_back(std::make_unique<GczProcessor>());
     processors_.push_back(std::make_unique<CafProcessor>());
     processors_.push_back(std::make_unique<AacProcessor>());
+    processors_.push_back(std::make_unique<VideoProcessor>());
     processors_.push_back(std::make_unique<ZarchiveProcessor>());
 }
 

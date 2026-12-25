@@ -9,6 +9,9 @@
 #include "../../include/sparse_rewrite_util.hpp"
 #include "../utils/aac_config.hpp"
 #include "../utils/alac_config.hpp"
+#include "../utils/lossless_steps.hpp"
+#include "../utils/mp4_boxes.hpp"
+#include "../utils/video_config.hpp"
 #include "file_utils.hpp"
 #include <algorithm>
 #include <array>
@@ -25,78 +28,16 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// ISOBMFF box: [4B size][4B fourcc][8B largesize if size==1][payload...].
-// size==0 means "extends to the end of the enclosing range" (only meaningful
-// for the last box in a range, e.g. a trailing mdat); such boxes carry no
-// size field to patch, so they're never added to size_decrements.
-struct Box {
-    std::string fourcc;
-    uint64_t start = 0;         // absolute offset of the box header
-    uint64_t header_size = 0;   // 8 (short) or 16 (size==1, largesize follows)
-    uint64_t total_size = 0;    // header + payload
-    bool explicit_size = true;  // false if the on-disk size field was 0
-
-    [[nodiscard]] uint64_t payload_start() const { return start + header_size; }
-    [[nodiscard]] uint64_t payload_size() const {
-        return total_size > header_size ? total_size - header_size : 0;
-    }
-};
-
-// a file whose boxes don't fit inside it: left as it is with a warning
-class DamagedMp4 final : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
-std::vector<Box> parse_boxes(std::ifstream& in, const uint64_t range_start, const uint64_t range_end) {
-    std::vector<Box> boxes;
-    uint64_t pos = range_start;
-
-    while (pos + 8 <= range_end) {
-        uint8_t hdr[16];
-        in.seekg(static_cast<std::streamoff>(pos));
-        in.read(reinterpret_cast<char*>(hdr), 8);
-        if (!in) throw DamagedMp4("truncated box header");
-
-        Box box;
-        box.start = pos;
-        const uint32_t size32 = read_be32(hdr);
-        box.fourcc.assign(reinterpret_cast<char*>(hdr + 4), 4);
-
-        if (size32 == 1) {
-            if (pos + 16 > range_end) throw DamagedMp4("truncated largesize box header");
-            in.read(reinterpret_cast<char*>(hdr + 8), 8);
-            if (!in) throw DamagedMp4("truncated largesize box header");
-            box.header_size = 16;
-            box.total_size = read_be64(hdr + 8);
-        } else if (size32 == 0) {
-            box.header_size = 8;
-            box.total_size = range_end - pos;
-            box.explicit_size = false;
-        } else {
-            box.header_size = 8;
-            box.total_size = size32;
-        }
-
-        // compared without adding: a 64-bit largesize could wrap pos around and loop forever
-        if (box.total_size < box.header_size || box.total_size > range_end - pos) {
-            throw DamagedMp4("box '" + box.fourcc + "' size out of range");
-        }
-
-        boxes.push_back(box);
-        pos += box.total_size;
-        if (!box.explicit_size) break; // consumed the rest of the range
-    }
-
-    return boxes;
-}
+using mp4::Box;
+using mp4::parse_boxes;
+using DamagedMp4 = mp4::Damaged;
 
 // Plans every byte-range removal and offset patch needed to strip padding
 // (and, unless preserving metadata, udta/meta) from an MP4/QuickTime file.
 class Mp4CleanupPlan {
 public:
     bool has_fragments = false;
-    // file offsets nothing here patches (camera gps index, encryption info, items, a compressed moov): no byte may move
+    // file offsets nothing here patches: no byte may move
     bool has_fixed_offsets = false;
     std::vector<std::pair<uint64_t, uint64_t>> removed_ranges; // (start, length), unsorted until finalize()
     std::vector<std::pair<uint64_t, uint64_t>> size_patches;   // (size-field pos, new value)
@@ -134,7 +75,9 @@ public:
 
         if (removed_ranges.empty()) return;
         std::sort(removed_ranges.begin(), removed_ranges.end());
-        find_unknown_offsets(in, top, file_size);
+        std::vector<uint64_t> tables;
+        for (const auto& stco : stco_list) tables.push_back(stco.entries_pos);
+        has_fixed_offsets = mp4::has_fixed_offsets(in, top, file_size, removed_ranges, std::move(tables));
         if (has_fixed_offsets) {
             removed_ranges.clear();
             return;
@@ -151,58 +94,6 @@ private:
     bool is_padding(std::ifstream& in, const Box& box) const {
         if (box.fourcc != "free" && box.fourcc != "skip" && box.fourcc != "wide") return false;
         return !preserve_metadata_ || SparseRewriteUtil::all_zero(in, box.payload_start(), box.payload_size());
-    }
-
-    // Players find offset tables wherever a damaged or unusual structure puts them, so every byte that stays
-    // and isn't media is searched, not just the places the standard names.
-    void find_unknown_offsets(std::ifstream& in, const std::vector<Box>& top, const uint64_t file_size) {
-        std::vector<uint64_t> known;
-        for (const auto& stco : stco_list) known.push_back(stco.entries_pos);
-        std::sort(known.begin(), known.end());
-
-        auto skipped = removed_ranges;
-        for (const auto& box : top) {
-            if (box.fourcc == "mdat") skipped.emplace_back(box.payload_start(), box.payload_size());
-        }
-        std::sort(skipped.begin(), skipped.end());
-
-        uint64_t pos = 0;
-        for (const auto& [start, length] : skipped) {
-            if (start > pos) search_offsets(in, pos, start, file_size, known);
-            pos = std::max(pos, start + length);
-        }
-        if (pos < file_size) search_offsets(in, pos, file_size, file_size, known);
-    }
-
-    void search_offsets(std::ifstream& in, uint64_t pos, const uint64_t end, const uint64_t file_size,
-                        const std::vector<uint64_t>& known) {
-        constexpr size_t kOverlap = 16; // size, fourcc, version and flags, entry count
-        std::vector<uint8_t> buf(1 << 20);
-        while (pos < end) {
-            // read past the end of the range: a table's header may be all that lies before it
-            const auto want = static_cast<size_t>(std::min<uint64_t>(buf.size(), file_size - pos));
-            in.clear();
-            in.seekg(static_cast<std::streamoff>(pos));
-            in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(want));
-            if (!in) throw std::runtime_error("mp4: read failed");
-            for (size_t i = 0; i + 8 <= want && pos + i < end; ++i) {
-                const uint8_t* const type = buf.data() + i + 4;
-                const auto is = [&](const char* fourcc) { return std::memcmp(type, fourcc, 4) == 0; };
-                if (is("stco") || is("co64")) {
-                    if (i + kOverlap > want) continue;
-                    // the entry count has to fit in the file, or it's just four bytes of something else
-                    const uint64_t entries = pos + i + kOverlap;
-                    const uint64_t width = is("co64") ? 8 : 4;
-                    if (read_be32(buf.data() + i + 12) > (file_size - entries) / width) continue;
-                    if (!std::binary_search(known.begin(), known.end(), entries)) throw DamagedMp4("chunk offsets outside a sample table");
-                } else if (is("iloc") || is("saio") || is("gps ") || is("cmov")) {
-                    const uint32_t size = read_be32(buf.data() + i);
-                    if (size <= 1 || (size >= 8 && size <= file_size - pos - i)) has_fixed_offsets = true;
-                }
-            }
-            if (want < buf.size() || pos + want >= end + kOverlap) break;
-            pos += want - kOverlap + 1;
-        }
     }
 
     void remove_box(const Box& box, const std::vector<Box>& ancestors) {
@@ -428,79 +319,111 @@ bool mdat_bytes_equal(const fs::path& a, const fs::path& b, const MdatSummary& s
 }
 
 /**
- * @brief Writes a copy of an MP4 file without the bytes that aren't needed.
+ * @brief Whether a fragmented file isn't laid out for streaming: players fetch the fragments of one that is by their
+ * place in the file, which a playlist or an index gives.
  */
-void clean_container(const fs::path& input, const fs::path& output, const bool preserve_metadata, const std::string_view tag) {
-    std::ifstream in(input, std::ios::binary);
-    if (!in) throw std::runtime_error("Mp4Processor: cannot open " + input.string());
+bool may_defragment(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
     in.seekg(0, std::ios::end);
     const auto file_size = static_cast<uint64_t>(in.tellg());
-    in.seekg(0);
-
-    Mp4CleanupPlan plan;
     try {
-        plan.scan(in, file_size, preserve_metadata);
-        uint64_t removed = 0;
-        for (const auto& [start, length] : plan.removed_ranges) removed += length;
-        if (removed >= file_size) throw DamagedMp4("nothing but padding or metadata");
-    } catch (const DamagedMp4& e) {
-        Logger::log(LogLevel::Warning, "Damaged MP4 (" + std::string(e.what()) + "), left as is: " + input.string(), tag);
-        fs::copy_file(input, output, fs::copy_options::overwrite_existing);
-        return;
+        for (const auto& box : parse_boxes(in, 0, file_size)) {
+            if (box.fourcc == "sidx" || box.fourcc == "styp") return false;
+            if (box.fourcc != "ftyp") continue;
+            std::vector<char> brands(static_cast<size_t>(std::min<uint64_t>(box.payload_size(), 1024)));
+            in.seekg(static_cast<std::streamoff>(box.payload_start()));
+            if (!in.read(brands.data(), static_cast<std::streamsize>(brands.size()))) return false;
+            for (size_t i = 0; i + 4 <= brands.size(); i += 4) {
+                const std::string_view brand(brands.data() + i, 4);
+                if (brand == "dash" || brand.starts_with("cmf") || brand == "msdh" || brand == "msix" || brand == "isml" || brand == "piff") return false;
+            }
+        }
+    } catch (const DamagedMp4&) {
+        return false;
     }
+    return true;
+}
 
-    if (plan.has_fragments) {
-        Logger::log(LogLevel::Warning, "Fragmented MP4, skipping container cleanup: " + input.string(), tag);
-        AudioMetadataUtil::placeholderCopyRecompress(input, output, tag);
-        return;
-    }
-
-    if (plan.has_fixed_offsets) {
-        Logger::log(LogLevel::Info, "MP4 with file offsets chisel can't update, container left as is: " + input.string(), tag);
-    }
-
-    if (plan.removed_ranges.empty()) {
-        AudioMetadataUtil::placeholderCopyRecompress(input, output, tag);
-        Logger::log(LogLevel::Debug, "Nothing to strip for " + input.string(), tag);
-        return;
-    }
-
-    {
-        std::ofstream out(output, std::ios::binary | std::ios::trunc);
-        if (!out) throw std::runtime_error("Mp4Processor: cannot open " + output.string() + " for writing");
-        SparseRewriteUtil::stream_copy_with_skips(in, out, file_size, plan.removed_ranges);
-    }
-    apply_patches(output, plan);
+/// @brief What clean_container() would take out of a file.
+Mp4CleanupPlan plan_cleanup(const fs::path& path, const bool preserve_metadata, uint64_t& file_size) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) throw std::runtime_error("Mp4Processor: cannot open " + path.string());
+    in.seekg(0, std::ios::end);
+    file_size = static_cast<uint64_t>(in.tellg());
+    in.seekg(0);
+    Mp4CleanupPlan plan;
+    plan.scan(in, file_size, preserve_metadata);
+    uint64_t removed = 0;
+    for (const auto& [start, length] : plan.removed_ranges) removed += length;
+    if (removed >= file_size) throw DamagedMp4("nothing but padding or metadata");
+    return plan;
 }
 
 /**
- * @brief Whether both files hold the same, whatever the bits of their AAC and ALAC packets.
+ * @brief Writes a copy of an MP4 file without the bytes that aren't needed; false when there are none.
  */
-bool audio_equal(const fs::path& a, const fs::path& b, const std::string_view tag) {
-    const aacpacker::Config aac = aac_config(tag);
-    const alacout::Config alac = alac_config(tag);
-    const auto one_codec = [&](const fs::path& x) { return aacpacker::verify_equal(x, b, aac.on_message) || alacout::verify_equal(x, b, alac); };
-    if (one_codec(a)) return true;
+bool clean_container(const fs::path& input, const fs::path& output, const bool preserve_metadata, const std::string_view tag) {
+    uint64_t file_size = 0;
+    Mp4CleanupPlan plan;
+    try {
+        plan = plan_cleanup(input, preserve_metadata, file_size);
+    } catch (const DamagedMp4& e) {
+        Logger::log(LogLevel::Warning, "Damaged MP4 (" + std::string(e.what()) + "), container left as is: " + input.string(), tag);
+        return false;
+    }
+    if (plan.has_fragments) {
+        Logger::log(LogLevel::Info, "Fragmented MP4, container left as is: " + input.string(), tag);
+        return false;
+    }
+    if (plan.has_fixed_offsets) {
+        Logger::log(LogLevel::Info, "MP4 with file offsets chisel can't update, container left as is: " + input.string(), tag);
+    }
+    if (plan.removed_ranges.empty()) return false;
 
-    struct TempDir {
-        fs::path path;
-        std::string_view tag;
-        ~TempDir() { cleanup_temp_dir(path, tag); }
-    } const dir{.path = make_temp_dir_for(a, "mp4-verify"), .tag = tag};
-    // each verifier takes the other's packets for changed data: go through a file that has only the aac repacked
-    const auto both_codecs = [&](const fs::path& x) {
-        const fs::path halfway = dir.path / "halfway.mp4";
-        aacpacker::Stats stats;
-        return aacpacker::pack_file(x, halfway, aac, &stats) && stats.frames_shrunk > 0 &&
-               aacpacker::verify_equal(x, halfway, aac.on_message) && alacout::verify_equal(halfway, b, alac);
-    };
-    // the new file may have lost its metadata too: take it away from the old one and look again
-    const fs::path plain = dir.path / "plain.mp4";
-    clean_container(a, plain, false, tag);
+    fs::path target = output;
+    if (input == output) target += ".clean";
+    {
+        std::ifstream in(input, std::ios::binary);
+        std::ofstream out(target, std::ios::binary | std::ios::trunc);
+        if (!in || !out) throw std::runtime_error("Mp4Processor: cannot open " + target.string() + " for writing");
+        SparseRewriteUtil::stream_copy_with_skips(in, out, file_size, plan.removed_ranges);
+    }
+    apply_patches(target, plan);
+    if (target != output) fs::rename(target, output);
+    return true;
+}
+
+bool same_media(const fs::path& a, const fs::path& b) {
     const auto sa = summarize(a);
-    const auto sp = summarize(plain);
-    const bool same_media = sa.track_count == sp.track_count && sa.sample_counts == sp.sample_counts && mdat_bytes_equal(a, plain, sa, sp);
-    return (same_media && one_codec(plain)) || both_codecs(a) || (same_media && both_codecs(plain));
+    const auto sb = summarize(b);
+    return sa.track_count == sb.track_count && sa.sample_counts == sb.sample_counts && mdat_bytes_equal(a, b, sa, sb);
+}
+
+/// @brief What's done to a file, in order; each tool leaves alone the files it can't handle or make smaller.
+std::vector<LosslessStep> mp4_steps(const ProcessingOptions& options, const std::string_view tag) {
+    const bool preserve_metadata = options.preserve_metadata;
+    std::vector<LosslessStep> steps;
+    steps.push_back(video_clean_step(tag, may_defragment));
+    steps.push_back({.run = [=](const fs::path& input, const fs::path& output) { return clean_container(input, output, preserve_metadata, tag); },
+                     .same = same_media});
+    steps.push_back(video_cabac_step(tag));
+    steps.push_back({.run = [tag](const fs::path& input, const fs::path& output) {
+                         aacpacker::Stats stats;
+                         if (!aacpacker::pack_file(input, output, aac_config(tag), &stats) || stats.frames_shrunk == 0) return false;
+                         Logger::log(LogLevel::Info, "AAC: " + std::to_string(stats.input_bytes) + " -> " + std::to_string(stats.output_bytes) + " bytes, " +
+                                     std::to_string(stats.frames_skipped) + " of " + std::to_string(stats.frames_total) + " frames not read: " + input.string(), tag);
+                         return true;
+                     },
+                     .same = [tag](const fs::path& a, const fs::path& b) { return aacpacker::verify_equal(a, b, aac_config(tag).on_message); }});
+    steps.push_back({.run = [tag](const fs::path& input, const fs::path& output) {
+                         alacout::Stats stats;
+                         if (!alacout::pack_file(input, output, alac_config(tag), &stats) || stats.packets_shrunk == 0) return false;
+                         Logger::log(LogLevel::Info, "ALAC: " + std::to_string(stats.packet_bytes_in) + " -> " + std::to_string(stats.packet_bytes_out) + " bytes, " +
+                                     std::to_string(stats.packets_skipped) + " of " + std::to_string(stats.packets_total) + " packets not decoded: " + input.string(), tag);
+                         return true;
+                     },
+                     .same = [tag](const fs::path& a, const fs::path& b) { return alacout::verify_equal(a, b, alac_config(tag)); }});
+    return steps;
 }
 
 } // namespace
@@ -509,18 +432,7 @@ void Mp4Processor::recompress(const fs::path& input,
                               const fs::path& output, const ProcessingOptions &options) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());
 
-    clean_container(input, output, options.preserve_metadata, get_name());
-    // files they can't do, and those without AAC or ALAC, stay as they are
-    aacpacker::Stats aac;
-    if (aacpacker::pack_file(output, output, aac_config(get_name()), &aac) && aac.frames_total > 0) {
-        Logger::log(LogLevel::Info, "AAC: " + std::to_string(aac.input_bytes) + " -> " + std::to_string(aac.output_bytes) + " bytes, " +
-                    std::to_string(aac.frames_skipped) + " of " + std::to_string(aac.frames_total) + " frames not read: " + input.string(), get_name());
-    }
-    alacout::Stats stats;
-    if (alacout::pack_file(output, output, alac_config(get_name()), &stats) && stats.packets_total > 0) {
-        Logger::log(LogLevel::Info, "ALAC: " + std::to_string(stats.packet_bytes_in) + " -> " + std::to_string(stats.packet_bytes_out) + " bytes, " +
-                    std::to_string(stats.packets_skipped) + " of " + std::to_string(stats.packets_total) + " packets not decoded: " + input.string(), get_name());
-    }
+    run_steps(mp4_steps(options, get_name()), input, output);
 
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
 }
@@ -535,11 +447,17 @@ fs::path Mp4Processor::finalize_extraction(const ExtractedContent &content, cons
 
 bool Mp4Processor::raw_equal(const fs::path& a, const fs::path& b) const {
     try {
-        const auto sa = summarize(a);
-        const auto sb = summarize(b);
-        if (sa.track_count != sb.track_count) return false;
-        if (sa.sample_counts != sb.sample_counts) return false;
-        return mdat_bytes_equal(a, b, sa, sb) || audio_equal(a, b, get_name());
+        // metadata still there tells it was kept; without any, both ways give the same file
+        ProcessingOptions options;
+        options.preserve_metadata = [&] {
+            uint64_t size = 0;
+            try {
+                return !plan_cleanup(b, false, size).removed_ranges.empty();
+            } catch (const DamagedMp4&) {
+                return true;
+            }
+        }();
+        return same_media(a, b) || same_after_steps(mp4_steps(options, get_name()), a, b, get_name());
     } catch (const std::exception& e) {
         Logger::log(LogLevel::Warning, std::string("raw_equal: ") + e.what(), get_name());
         return false;

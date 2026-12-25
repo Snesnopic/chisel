@@ -18,7 +18,7 @@
 namespace chisel {
 
 /**
- * @brief Recompresses AAC and ALAC tracks, strips ISOBMFF padding and optional metadata boxes, patches stco/co64 offsets, and extracts cover art.
+ * @brief Cleans H.264, HEVC and AV1 framing, recodes CAVLC video with CABAC, recompresses AAC and ALAC tracks, strips padding and optional metadata boxes, and extracts cover art.
  * @see https://github.com/Snesnopic/chisel/wiki/Mp4Processor
  */
 class Mp4Processor final : public IProcessor {
@@ -58,11 +58,11 @@ public:
     // --- operations ---
 
     /**
-     * @brief Drops free/skip/wide (and udta/meta if !preserve_metadata) and recompresses AAC and ALAC packets, patching stco/co64; skips moof files.
+     * @brief Runs the video, container and audio tools in turn; fragmented files are only cleaned when nothing marks them as made for streaming.
      * @param input Path to the source file.
      * @param output Path to write the smaller file.
      * @param options Processing options.
-     * @throws std::runtime_error on a malformed or unreadable box structure.
+     * @throws std::runtime_error when a file can't be read or written.
      */
     void recompress(const std::filesystem::path& input,
                     const std::filesystem::path& output, const ProcessingOptions &options) override;
@@ -86,10 +86,10 @@ public:
     // --- integrity check ---
 
     /**
-     * @brief Compares track count, stsz/stz2 sample counts, and the media data: byte for byte, but for ALAC packets, which are decoded.
+     * @brief Compares the media data byte for byte; when it differs, takes the first file through the same tools again, checking each pass with its own verifier.
      * @param a First file.
      * @param b Second file.
-     * @return true if track count, sample counts, and media data match.
+     * @return true if nothing else changed.
      */
     [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
 

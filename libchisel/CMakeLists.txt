@@ -111,6 +111,8 @@ set(LIBCHISEL_SOURCES
         src/utils/mkv_tracks.cpp
         src/utils/mkv_writer.cpp
         src/utils/mkv_audio.cpp
+        src/utils/mp4_boxes.hpp
+        src/utils/mp4_boxes.cpp
         src/utils/audio_frames.cpp
         include/audio_metadata_util.hpp
         src/utils/audio_metadata_util.cpp
@@ -194,6 +196,8 @@ set(LIBCHISEL_SOURCES
         src/processors/caf_processor.cpp
         include/aac_processor.hpp
         src/processors/aac_processor.cpp
+        include/video_processor.hpp
+        src/processors/video_processor.cpp
         include/zarchive_processor.hpp
         src/processors/zarchive_processor.cpp
 
@@ -300,6 +304,8 @@ target_include_directories(libchisel SYSTEM PRIVATE
         ${CMAKE_SOURCE_DIR}/third_party/flacoutcpp/include
         ${CMAKE_SOURCE_DIR}/third_party/alacout/include
         ${CMAKE_SOURCE_DIR}/third_party/aacpacker/include
+        ${CMAKE_SOURCE_DIR}/third_party/vidclean/include
+        ${CMAKE_SOURCE_DIR}/third_party/cavlc2cabac/include
         ${CMAKE_SOURCE_DIR}/third_party/mp3packercpp/third_party/minimp3
         ${CMAKE_SOURCE_DIR}/third_party/optigif/include
         ${libpng_SOURCE_DIR}

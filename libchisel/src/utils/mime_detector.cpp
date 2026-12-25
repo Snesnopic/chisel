@@ -6,7 +6,9 @@
 #include "../../include/logger.hpp"
 #include <aacpacker.hpp>
 #include <qadmimes.hpp>
+#include <vidclean.hpp>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
@@ -48,12 +50,28 @@ bool is_adts(const std::filesystem::path& path, const std::string_view mime)
     return aacpacker::detect_format(path) == aacpacker::ContainerFormat::adts;
 }
 
+// neither raw video nor transport streams have a signature, and .ts is also typescript and qt translations
+std::string video_stream(const std::filesystem::path& path)
+{
+    std::string ext = path.extension().string();
+    std::ranges::transform(ext, ext.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    static constexpr std::array<std::string_view, 9> kExts = {".ts", ".tp", ".m2t", ".h264", ".264", ".avc", ".h265", ".265", ".hevc"};
+    if (std::ranges::find(kExts, ext) == kExts.end()) return {};
+    switch (vidclean::detect_format(path)) {
+        case vidclean::ContainerFormat::mpegts: return "video/mp2t";
+        case vidclean::ContainerFormat::annexb_h264: return "video/h264";
+        case vidclean::ContainerFormat::annexb_hevc: return "video/h265";
+        default: return {};
+    }
+}
+
 } // namespace
 
 std::string MimeDetector::detect(const std::filesystem::path& path)
 {
     try {
         if (is_zarchive(path)) return "application/x-zarchive";
+        if (std::string video = video_stream(path); !video.empty()) return video;
         std::string mime(qadmimes::MimeDetector::detect(path));
         return is_adts(path, mime) ? "audio/aac" : mime;
     } catch (const std::exception& e) {
