@@ -7,6 +7,7 @@
 #include "../../include/random_utils.hpp"
 #include "../../include/file_utils.hpp"
 #include "../../include/thread_pool.hpp"
+#include "../utils/stream_search.hpp"
 // block-level calls: the only ones that take the input in pieces without copying it
 #define ZSTD_STATIC_LINKING_ONLY
 #define ZSTD_DISABLE_DEPRECATE_WARNINGS
@@ -128,7 +129,9 @@ std::filesystem::path ZstdProcessor::finalize_extraction(const ExtractedContent&
     const auto& inner_path = content.extracted_files.front();
     const auto raw_data = read_file(inner_path);
 
-    const auto compressed = encode_zstd(raw_data);
+    // on bigger contents the other settings gain next to nothing
+    constexpr std::size_t search_limit = 8 * 1024 * 1024;
+    const auto compressed = raw_data.size() <= search_limit ? smallest_zstd_file(raw_data) : encode_zstd(raw_data);
 
     std::filesystem::path output_path = std::filesystem::temp_directory_path() /
         temp_name(content.original_path, "_final", ".zst");
