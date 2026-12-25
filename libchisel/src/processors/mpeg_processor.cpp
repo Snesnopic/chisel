@@ -143,6 +143,7 @@ void MpegProcessor::recompress(const fs::path& input,
         // the frame crcs and the whole xing/info frame are part of the file as it came
         packer.keep_crc = true;
         packer.preserve_xing = true;
+        packer.refuse_damaged = true;
         // mp3packer would otherwise start a thread per core for every file, whatever --threads says
         packer.num_threads = 1;
         if (ThreadPool* pool = ThreadPool::current()) {
@@ -151,6 +152,11 @@ void MpegProcessor::recompress(const fs::path& input,
             };
         }
         packer.process(input.string(), output.string());
+        if (packer.damaged_frames > 0) {
+            Logger::log(LogLevel::Warning, "Damaged MP3 (" + std::to_string(packer.damaged_frames) + " frames that players read differently), audio left as is: " +
+                        input.filename().string(), get_name());
+            fs::copy_file(input, output);
+        }
     } catch (const std::exception& e) {
         throw std::runtime_error("Exception during mp3packercpp execution: " + std::string(e.what()));
     }

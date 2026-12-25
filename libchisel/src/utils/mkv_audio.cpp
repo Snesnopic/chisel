@@ -313,12 +313,17 @@ struct MkvAudio::Impl {
         packer.recompress_huffman = true;
         packer.keep_crc = true;
         packer.preserve_xing = true;
+        packer.refuse_damaged = true;
         packer.num_threads = 1;
         if (ThreadPool* pool = ThreadPool::current()) {
             packer.parallel_for = [pool](const std::size_t n, const std::function<void(std::size_t)>& body) { pool->parallel_for(n, body); };
         }
         const fs::path packed = folder / ("track_" + std::to_string(t.info.number) + "_new.mp3");
         packer.process(t.file.string(), packed.string());
+        if (packer.damaged_frames > 0) {
+            give_up(t, "it has damaged frames");
+            return false;
+        }
 
         const std::vector<std::uint32_t> sizes = frame_sizes(packed);
         const auto sound = [&](const fs::path& file, const std::vector<std::uint32_t>& frames) -> std::optional<mkv::Digest> {
