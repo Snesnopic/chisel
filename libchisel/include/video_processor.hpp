@@ -18,7 +18,7 @@
 namespace chisel {
 
     /**
-     * @brief Takes null packets out of transport streams and filler out of raw H.264 and HEVC streams with vidclean.
+     * @brief Takes null packets out of transport streams and filler out of raw H.264 and HEVC streams, and recodes raw CAVLC streams with CABAC.
      */
     class VideoProcessor final : public IProcessor {
     public:
@@ -48,7 +48,7 @@ namespace chisel {
         void recompress(const std::filesystem::path& input_path,
                         const std::filesystem::path& output_path, const ProcessingOptions& options) override;
 
-        /// @brief Compares every packet or NAL unit but those that carry nothing.
+        /// @brief Compares every packet or NAL unit but those that carry nothing, and the symbols of recoded slices.
         [[nodiscard]] bool raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const override;
     };
 
