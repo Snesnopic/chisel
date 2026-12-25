@@ -6,6 +6,7 @@
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
 #include <fstream>
+#include <locale>
 #include <sstream>
 #include <vector>
 #include <stdexcept>
@@ -161,6 +162,8 @@ std::vector<StlTriangle> parse_ascii_stl(const std::vector<uint8_t>& data) {
     const std::size_t bom = data.size() >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF ? 3 : 0;
     std::string text(reinterpret_cast<const char*>(data.data()) + bom, data.size() - bom);
     std::istringstream ss(text);
+    // a decimal point whatever the program's locale
+    ss.imbue(std::locale::classic());
     std::string token;
 
     // Consume "solid [name]"
