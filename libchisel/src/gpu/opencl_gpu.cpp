@@ -10,6 +10,7 @@
 #include <cctype>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -242,6 +243,37 @@ public:
 
     std::string name() const override { return device_name; }
 
+    // the driver compiles the kernels here: 0.7 s, several more on a first run
+    bool prepare(std::string& error) override {
+        std::call_once(prepared_, [&] {
+            if (build(error_) && init_slots(error_)) return;
+            if (error_.empty()) error_ = "OpenCL can't be set up";
+        });
+        error = error_;
+        return error_.empty();
+    }
+
+    bool build(std::string& error) {
+        const std::string source(reinterpret_cast<const char*>(kFlacLpcCl), sizeof(kFlacLpcCl));
+        const char* text = source.c_str();
+        const std::size_t length = source.size();
+        cl_int err = CL_SUCCESS;
+        program = api.CreateProgramWithSource(context, 1, &text, &length, &err);
+        if (err == CL_SUCCESS) err = api.BuildProgram(program, 1, &device, "", nullptr, nullptr);
+        if (err == CL_SUCCESS) return true;
+        std::string log;
+        std::size_t size = 0;
+        if (program != nullptr &&
+            api.GetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, 0, nullptr, &size) == CL_SUCCESS &&
+            size > 1) {
+            log.resize(size);
+            api.GetProgramBuildInfo(program, device, CL_PROGRAM_BUILD_LOG, size, log.data(), nullptr);
+            log.resize(std::min<std::size_t>(log.find('\0'), 4000));
+        }
+        error = "the kernels don't build (OpenCL error " + std::to_string(err) + "): " + log;
+        return false;
+    }
+
     // kernels per slot: a kernel's arguments can't be set from two threads at once
     bool init_slots(std::string& error) {
         cl_int err = CL_SUCCESS;
@@ -395,6 +427,8 @@ private:
         std::size_t counts_size = 0;
     };
     Slot slots_[kSlots];
+    std::once_flag prepared_;
+    std::string error_; // why the kernels can't be used, empty when they can
 
     bool ensure(cl_mem& buffer, std::size_t& size, const std::size_t needed, const cl_ulong flags,
                 std::string& error) {
@@ -434,31 +468,6 @@ OpenClBackend* create() {
     if (err != CL_SUCCESS) {
         Logger::log(LogLevel::Error, "OpenCL context for " + chosen.name + " can't be created (error " +
                     std::to_string(err) + ")", "GPU");
-        return nullptr;
-    }
-    const std::string source(reinterpret_cast<const char*>(kFlacLpcCl), sizeof(kFlacLpcCl));
-    const char* text = source.c_str();
-    const std::size_t length = source.size();
-    backend->program = api.CreateProgramWithSource(backend->context, 1, &text, &length, &err);
-    if (err == CL_SUCCESS) err = api.BuildProgram(backend->program, 1, &chosen.device, "", nullptr, nullptr);
-    if (err != CL_SUCCESS) {
-        std::string log;
-        std::size_t size = 0;
-        if (backend->program != nullptr &&
-            api.GetProgramBuildInfo(backend->program, chosen.device, CL_PROGRAM_BUILD_LOG, 0, nullptr, &size) ==
-                CL_SUCCESS &&
-            size > 1) {
-            log.resize(size);
-            api.GetProgramBuildInfo(backend->program, chosen.device, CL_PROGRAM_BUILD_LOG, size, log.data(), nullptr);
-            log.resize(std::min<std::size_t>(log.find('\0'), 4000));
-        }
-        Logger::log(LogLevel::Error, "GPU kernels don't build on " + chosen.name + " (OpenCL error " +
-                    std::to_string(err) + "): " + log, "GPU");
-        return nullptr;
-    }
-    std::string error;
-    if (!backend->init_slots(error)) {
-        Logger::log(LogLevel::Error, "OpenCL on " + chosen.name + ": " + error, "GPU");
         return nullptr;
     }
     return backend.release();

@@ -56,6 +56,8 @@ class Backend {
 public:
     virtual ~Backend() = default;
     virtual std::string name() const = 0;
+    // what takes long to set up, left until there is work: called before every use, from any thread
+    virtual bool prepare(std::string& error) { (void)error; return true; }
     // runs both kernels over the chunk with the buffers of one slot, which only one thread uses at a time;
     // false with a reason when the work fails
     virtual bool price(int slot, const Chunk& chunk, double& seconds, std::string& error) = 0;

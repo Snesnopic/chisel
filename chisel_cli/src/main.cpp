@@ -194,7 +194,6 @@ int main(int argc, char* argv[]) {
     std::signal(SIGTERM, signal_handler);
     std::thread(stop_watcher_loop).detach();
 
-    // the driver may take seconds to compile the kernels on a first run
     if (settings.options.use_gpu) {
         const bool usable = gpu::available();
         if (g_stop_requested.load()) return 130;

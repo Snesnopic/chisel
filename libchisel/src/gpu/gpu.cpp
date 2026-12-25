@@ -149,6 +149,13 @@ void gpu_failed(const std::string& error) {
     }
 }
 
+bool prepared(detail::Backend* b) {
+    std::string error;
+    if (b->prepare(error)) return true;
+    gpu_failed(error);
+    return false;
+}
+
 // zopfli's own searches over the block, into a fresh cache: what the GPU has to match (CHISEL_GPU_VERIFY)
 void zopfli_cpu_fill(const unsigned char* in, const std::size_t instart, const std::size_t inend,
                      std::vector<uint16_t>& length, std::vector<uint16_t>& dist, std::vector<uint8_t>& sublen) {
@@ -197,6 +204,7 @@ bool price_lpc(const int32_t* shifted, const uint32_t bsize, const int64_t max_s
     detail::Backend* b = backend();
     if (b == nullptr || failed.load(std::memory_order_relaxed)) return false;
     if (count == 0) return true;
+    if (!prepared(b)) return false;
     const double samples = static_cast<double>(count) * bsize;
     const int slot = slot_for_pricing(samples);
     if (slot < 0) return false;
@@ -308,6 +316,7 @@ int zopfli_fill_cache(void*, const unsigned char* in, const std::size_t instart,
     const std::size_t base = instart > ZOPFLI_WINDOW_SIZE ? instart - ZOPFLI_WINDOW_SIZE : 0;
     const std::size_t bytes = inend - base;
     if (bytes > (std::size_t{1} << 30)) return 0;
+    if (!prepared(b)) return 0;
     static const bool try_only = detail::environment("CHISEL_GPU_ZOPFLI_TRY").has_value();
     const int slot = try_only ? take_slot() : wait_for_slot();
     if (slot < 0) return 0;
