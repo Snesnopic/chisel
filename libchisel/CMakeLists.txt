@@ -205,6 +205,8 @@ set(LIBCHISEL_SOURCES
         src/processors/gcz_processor.cpp
         include/rvz_processor.hpp
         src/processors/rvz_processor.cpp
+        include/dmg_processor.hpp
+        src/processors/dmg_processor.cpp
         include/caf_processor.hpp
         src/processors/caf_processor.cpp
         include/aac_processor.hpp

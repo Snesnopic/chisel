@@ -41,6 +41,17 @@ bool is_zarchive(const std::filesystem::path& path)
     return zstd || footer;
 }
 
+// apple's compressed images end with a 512-byte trailer, and begin with the first compressed block: a bzip2 or xz one passes for a whole file
+bool is_disk_image(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    char trailer[12] = {};
+    file.seekg(-512, std::ios::end);
+    file.read(trailer, sizeof(trailer));
+    constexpr std::string_view kStart("koly\0\0\0\4\0\0\2\0", 12);
+    return file.gcount() == sizeof(trailer) && std::string_view(trailer, sizeof(trailer)) == kStart;
+}
+
 // adts has no signature but its frames, and an id3 tag in front makes it look like mp3
 bool is_adts(const std::filesystem::path& path, const std::string_view mime)
 {
@@ -71,6 +82,7 @@ std::string MimeDetector::detect(const std::filesystem::path& path)
 {
     try {
         if (is_zarchive(path)) return "application/x-zarchive";
+        if (is_disk_image(path)) return "application/x-apple-diskimage";
         if (std::string video = video_stream(path); !video.empty()) return video;
         std::string mime(qadmimes::MimeDetector::detect(path));
         return is_adts(path, mime) ? "audio/aac" : mime;

@@ -25,7 +25,7 @@ namespace chisel {
     class MimeDetector {
     public:
         /**
-         * @brief Detects a file's MIME type via qadmimes (with ZArchive, ADTS, MPEG-TS and raw video checks of its own); octet-stream on error.
+         * @brief Detects a file's MIME type via qadmimes (with ZArchive, disk image, ADTS, MPEG-TS and raw video checks of its own); octet-stream on error.
          *
          * @param path The filesystem path to the file.
          * @return MIME type string (e.g., "image/jpeg"), or "application/octet-stream" if detection throws.

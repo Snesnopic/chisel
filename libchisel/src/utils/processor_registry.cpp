@@ -61,6 +61,7 @@
 #include "cso_processor.hpp"
 #include "gcz_processor.hpp"
 #include "rvz_processor.hpp"
+#include "dmg_processor.hpp"
 #include "caf_processor.hpp"
 #include "aac_processor.hpp"
 #include "video_processor.hpp"
@@ -130,6 +131,7 @@ ProcessorRegistry::ProcessorRegistry() {
     processors_.push_back(std::make_unique<CsoProcessor>());
     processors_.push_back(std::make_unique<GczProcessor>());
     processors_.push_back(std::make_unique<RvzProcessor>());
+    processors_.push_back(std::make_unique<DmgProcessor>());
     processors_.push_back(std::make_unique<CafProcessor>());
     processors_.push_back(std::make_unique<AacProcessor>());
     processors_.push_back(std::make_unique<VideoProcessor>());
