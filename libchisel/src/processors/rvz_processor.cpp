@@ -416,7 +416,7 @@ bytes group_table(const std::vector<Group>& groups, const bool rvz, const uint64
     return t;
 }
 
-uint64_t align4(const uint64_t v) {
+uint64_t round_up4(const uint64_t v) {
     return (v + 3) & ~uint64_t{3};
 }
 
@@ -462,7 +462,7 @@ void RvzProcessor::recompress(const fs::path& input_path, const fs::path& output
         length.resize(img.blobs.size());
         // the groups go after the most room the tables can take, and move back once the tables are known
         const size_t tables = img.part_table.size() + img.raw_table.size() + group_table(img.groups, img.rvz, 0).size();
-        room = end = align4(kHeadSize + kDiscSize + tables + tables / 4 + 4096);
+        room = end = round_up4(kHeadSize + kDiscSize + tables + tables / 4 + 4096);
         std::ofstream out(output_path, std::ios::binary | std::ios::trunc);
         if (!out) throw std::runtime_error("cannot create " + output_path.string());
         out.seekp(static_cast<std::streamoff>(room));
@@ -486,15 +486,15 @@ void RvzProcessor::recompress(const fs::path& input_path, const fs::path& output
                 const Result& r = results[k];
                 length[first + k] = static_cast<uint32_t>(r.data.size()) | (img.rvz && r.packed ? kPacked : 0);
                 if (!r.key.empty()) {
-                    const auto [at, added] = seen.emplace(r.key, align4(end));
+                    const auto [at, added] = seen.emplace(r.key, round_up4(end));
                     if (!added) {
                         place[first + k] = static_cast<uint32_t>(at->second / 4);
                         continue;
                     }
                 }
                 constexpr char zeros[4] = {};
-                out.write(zeros, static_cast<std::streamsize>(align4(end) - end));
-                end = align4(end);
+                out.write(zeros, static_cast<std::streamsize>(round_up4(end) - end));
+                end = round_up4(end);
                 if (end / 4 > std::numeric_limits<uint32_t>::max()) throw std::runtime_error("image too large");
                 place[first + k] = static_cast<uint32_t>(end / 4);
                 out.write(reinterpret_cast<const char*>(r.data.data()), static_cast<std::streamsize>(r.data.size()));
@@ -527,10 +527,10 @@ void RvzProcessor::recompress(const fs::path& input_path, const fs::path& output
     const bytes raws = pack(img.raw_table);
     const uint64_t before = fixed + raws.size();
     // the positions change the size of their own table
-    uint64_t start = align4(before + pack(group_table(groups, img.rvz, 0)).size());
+    uint64_t start = round_up4(before + pack(group_table(groups, img.rvz, 0)).size());
     bytes table = pack(group_table(groups, img.rvz, room - start));
     while (before + table.size() > start) {
-        start = align4(before + table.size()) + 16;
+        start = round_up4(before + table.size()) + 16;
         if (start > room) throw std::runtime_error("the tables of the image don't fit");
         table = pack(group_table(groups, img.rvz, room - start));
     }
