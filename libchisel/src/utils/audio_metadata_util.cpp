@@ -557,11 +557,6 @@ void extractId3v2Covers(TagLib::ID3v2::Tag* tag,
     }
 }
 
-// TagLib writes only ID3v2.3 and 2.4: a 2.2 tag is closest to 2.3
-TagLib::ID3v2::Version id3v2Version(const TagLib::ID3v2::Tag* tag) {
-    return tag != nullptr && tag->header()->majorVersion() >= 4 ? TagLib::ID3v2::v4 : TagLib::ID3v2::v3;
-}
-
 // puts the covers back into the ID3v2 tag, wherever the format keeps it
 bool rebuildId3v2Covers(const std::filesystem::path& file, const std::vector<AudioCoverInfo>& covers) {
     std::vector<std::filesystem::path> pictures;
@@ -1222,24 +1217,13 @@ bool AudioMetadataUtil::removeTextTags(const std::filesystem::path& file) {
         return opus.save();
     }
 
+    if (!id3v2::keep_only_pictures(file)) {
+        Logger::log(LogLevel::Warning, "ID3v2 tag that can't be read frame by frame, left as is: " + file.filename().string(), "AudioMetadataUtil");
+    }
     TagLib::MPEG::File mpeg(file.c_str());
     if (!mpeg.isValid()) return false;
-    TagLib::ID3v2::Tag* id3 = mpeg.ID3v2Tag();
-    const auto version = id3v2Version(id3);
-    if (id3) {
-        // a copy of TagLib's list would share its auto-delete and free the frames again
-        std::vector<TagLib::ID3v2::Frame*> text;
-        for (auto* frame : id3->frameList()) {
-            if (frame->frameID() != "APIC") text.push_back(frame);
-        }
-        for (auto* frame : text) id3->removeFrame(frame, true);
-    }
-    if (id3 && !id3->frameList().isEmpty()) {
-        // only the pictures are left: the tag keeps its version, the ID3v1 and APE tags go
-        return mpeg.save(TagLib::MPEG::File::ID3v2, TagLib::File::StripOthers, version, TagLib::File::DoNotDuplicate);
-    }
-    if (!mpeg.hasID3v2Tag() && !mpeg.hasID3v1Tag() && !mpeg.hasAPETag()) return true;
-    return mpeg.strip(TagLib::MPEG::File::AllTags);
+    if (!mpeg.hasID3v1Tag() && !mpeg.hasAPETag()) return true;
+    return mpeg.strip(TagLib::MPEG::File::ID3v1 | TagLib::MPEG::File::APE);
 }
 
 void AudioMetadataUtil::writeWithHead(const std::filesystem::path& src, const std::filesystem::path& dst,

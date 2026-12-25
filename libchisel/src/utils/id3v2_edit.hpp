@@ -4,7 +4,7 @@
 
 /**
  * @file id3v2_edit.hpp
- * @brief Changes the pictures and the padding of an ID3v2 tag, every other byte of it staying as it is.
+ * @brief Changes the pictures and the padding of an ID3v2 tag, or drops everything else, every other byte staying as it is.
  */
 #ifndef CHISEL_ID3V2_EDIT_HPP
 #define CHISEL_ID3V2_EDIT_HPP
@@ -41,6 +41,16 @@ bool replace_pictures(const std::filesystem::path& file, const std::vector<std::
  * @throws std::runtime_error if the file can't be written.
  */
 void trim_padding(const std::filesystem::path& file);
+
+/**
+ * @brief Drops everything but the pictures from the ID3v2 tags in front of a file, and the tags without any.
+ *
+ * @details The pictures stay byte for byte, TagLib doesn't see all of them. A tag that can't be followed frame by
+ * frame goes when nothing in it looks like a picture and stays whole otherwise.
+ * @return false if such a tag stayed.
+ * @throws std::runtime_error if the file can't be written.
+ */
+bool keep_only_pictures(const std::filesystem::path& file);
 
 } // namespace chisel::id3v2
 

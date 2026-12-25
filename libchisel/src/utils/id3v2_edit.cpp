@@ -60,6 +60,7 @@ struct Frame {
 struct Frames {
     std::vector<Frame> list;
     std::size_t end = 0;    ///< where the padding starts
+    bool plain = false;     ///< a 2.4 tag with its sizes written as plain numbers
 };
 
 std::uint64_t get(const std::uint8_t* b, const unsigned width, const bool little) {
@@ -141,14 +142,18 @@ std::vector<Place> find_tags(std::ifstream& in, const std::uint64_t file_size) {
     return found;
 }
 
-// the frames of a tag, if they can be followed up to its padding or its end
-std::optional<Frames> read_frames(const View tag) {
+bool mentions_picture(const View data) {
+    return std::string_view(reinterpret_cast<const char*>(data.data()), data.size()).find("PIC") != std::string_view::npos;
+}
+
+// the frames of a tag, if they can be followed up to its padding or its end; loose: whatever comes after them
+std::optional<Frames> read_frames(const View tag, const bool loose = false) {
     const int version = tag[3];
     // an extended header may hold a checksum, a footer rules padding out; 2.4 is unsynchronised frame by frame
     if ((tag[5] & ~(version == 4 ? 0xa0 : 0x20)) != 0) return std::nullopt;
     const std::size_t field = version == 2 ? 3 : 4;
     const std::size_t header = version == 2 ? 6 : 10;
-    const auto walk = [&](const unsigned bits) -> std::optional<Frames> {
+    const auto walk = [&](const unsigned bits, const bool any_end = false) -> std::optional<Frames> {
         Frames frames;
         std::size_t pos = kHeader;
         while (pos < tag.size() && tag[pos] != 0) {
@@ -167,17 +172,24 @@ std::optional<Frames> read_frames(const View tag) {
             frames.list.push_back({.at = pos, .body = pos + header, .size = size});
             pos += header + size;
         }
-        if (frames.list.empty() || std::ranges::any_of(tag.subspan(pos), [](const std::uint8_t c) { return c != 0; })) {
+        const View rest = tag.subspan(pos);
+        if (frames.list.empty() || (any_end ? mentions_picture(rest) : std::ranges::any_of(rest, [](const std::uint8_t c) { return c != 0; }))) {
             return std::nullopt;
         }
         frames.end = pos;
         return frames;
     };
-    if (version != 4) return walk(8);
     // some taggers write 2.4 sizes as plain numbers: a tag that can be read both ways stays as it is
-    auto frames = walk(7);
-    if (const auto plain = walk(8); frames && plain && plain->end != frames->end) return std::nullopt;
-    return frames;
+    auto frames = walk(version == 4 ? 7 : 8);
+    if (version == 4) {
+        auto plain = walk(8);
+        if (frames && plain && plain->end != frames->end) return std::nullopt;
+        if (!frames && plain && loose) {
+            plain->plain = true;
+            return plain;
+        }
+    }
+    return frames || !loose ? frames : walk(version == 4 ? 7 : 8, true);
 }
 
 // nullopt when the data was never unsynchronised, whatever its flag says: some readers would then keep the zeros
@@ -203,6 +215,21 @@ Bytes add_unsync(const View data) {
         if (data[i] == 0xff && (i + 1 == data.size() || data[i + 1] == 0 || data[i + 1] >= 0xe0)) out.push_back(0);
     }
     return out;
+}
+
+// the 2.2 and 2.3 tag without the scheme that hides sync words, or nullopt if it never had it
+std::optional<Bytes> plain_tag(Bytes tag) {
+    if (tag[3] == 4 || (tag[5] & 0x80) == 0) return tag;
+    const auto body = remove_unsync(View(tag).subspan(kHeader));
+    if (!body) return std::nullopt;
+    tag.resize(kHeader);
+    tag.insert(tag.end(), body->begin(), body->end());
+    tag[5] &= 0x7f;
+    return tag;
+}
+
+bool is_picture(const View tag, const Frame& frame) {
+    return tag[3] == 2 ? std::memcmp(&tag[frame.at], "PIC", 3) == 0 : std::memcmp(&tag[frame.at], "APIC", 4) == 0;
 }
 
 // where the image starts in a picture frame, after its type and its description
@@ -283,13 +310,9 @@ std::optional<Bytes> with_pictures(Bytes tag, const std::vector<fs::path>& pictu
     const auto& known = taglib.ID3v2Tag(true)->frameList("APIC");
     if (known.size() != pictures.size()) return std::nullopt;
 
-    if (tag[3] < 4 && (tag[5] & 0x80) != 0) {
-        const auto body = remove_unsync(View(tag).subspan(kHeader));
-        if (!body) return std::nullopt;
-        tag.resize(kHeader);
-        tag.insert(tag.end(), body->begin(), body->end());
-        tag[5] &= 0x7f;
-    }
+    auto plain = plain_tag(std::move(tag));
+    if (!plain) return std::nullopt;
+    tag = std::move(*plain);
     const auto frames = read_frames(tag);
     if (!frames) return std::nullopt;
 
@@ -298,7 +321,7 @@ std::optional<Bytes> with_pictures(Bytes tag, const std::vector<fs::path>& pictu
     auto picture = pictures.begin();
     for (const Frame& frame : frames->list) {
         const View whole = View(tag).subspan(frame.at, frame.body + frame.size - frame.at);
-        if (std::memcmp(whole.data(), tag[3] == 2 ? "PIC" : "APIC", tag[3] == 2 ? 3 : 4) != 0) {
+        if (!is_picture(tag, frame)) {
             out.insert(out.end(), whole.begin(), whole.end());
             continue;
         }
@@ -311,6 +334,40 @@ std::optional<Bytes> with_pictures(Bytes tag, const std::vector<fs::path>& pictu
         ++picture;
     }
     if (next != known.end() || out.size() - kHeader >= std::size_t{1} << 28) return std::nullopt;
+    put_syncsafe(&out[6], out.size() - kHeader);
+    return out;
+}
+
+// the tag with its pictures alone, empty if it has none, or nullopt when it can't be followed
+std::optional<Bytes> only_pictures(Bytes data) {
+    auto tag = plain_tag(std::move(data));
+    if (!tag) return std::nullopt;
+    // the extended header has a checksum of the frames that go
+    if ((*tag)[3] > 2 && ((*tag)[5] & 0x40) != 0 && tag->size() >= kHeader + 4) {
+        const bool synced = (*tag)[3] == 4;
+        std::size_t size = 0;
+        for (const std::uint8_t b : View(*tag).subspan(kHeader, 4)) size = size << (synced ? 7 : 8) | b;
+        if (!synced) size += 4;
+        if (size < 4 || size > tag->size() - kHeader) return std::nullopt;
+        tag->erase(tag->begin() + kHeader, tag->begin() + static_cast<std::ptrdiff_t>(kHeader + size));
+        (*tag)[5] &= static_cast<std::uint8_t>(~0x40);
+    }
+    // nothing but padding
+    if (std::ranges::all_of(View(*tag).subspan(kHeader), [](const std::uint8_t c) { return c == 0; })) return Bytes{};
+    const auto frames = read_frames(*tag, true);
+    if (!frames) return std::nullopt;
+    const int version = (*tag)[3];
+    Bytes out(tag->begin(), tag->begin() + kHeader);
+    for (const Frame& frame : frames->list) {
+        if (!is_picture(*tag, frame)) continue;
+        // an encrypted one needs the frame that says how
+        if (version > 2 && ((*tag)[frame.at + 9] & (version == 4 ? 0x04 : 0x40)) != 0) return std::nullopt;
+        const std::size_t at = out.size();
+        const View whole = View(*tag).subspan(frame.at, frame.body + frame.size - frame.at);
+        out.insert(out.end(), whole.begin(), whole.end());
+        if (frames->plain) put_syncsafe(&out[at + 4], frame.size);
+    }
+    if (out.size() == kHeader) return Bytes{};
     put_syncsafe(&out[6], out.size() - kHeader);
     return out;
 }
@@ -432,6 +489,32 @@ void trim_padding(const fs::path& file) {
     tag.resize(frames->end);
     put_syncsafe(&tag[6], tag.size() - kHeader);
     write_change(file, in, file_size, {.place = {.at = 0, .size = size, .even = false, .own = {}, .around = {}}, .tag = tag, .sizes = {}});
+}
+
+bool keep_only_pictures(const fs::path& file) {
+    const std::uint64_t file_size = fs::file_size(file);
+    std::ifstream in(file, std::ios::binary);
+    Bytes kept;
+    std::uint64_t pos = 0;
+    bool followed = true;
+    for (std::array<std::uint8_t, kHeader> head{}; file_size - pos >= kHeader && read_at(in, pos, head.data(), head.size());) {
+        const std::uint64_t size = tag_size(head);
+        const std::uint64_t whole = size + (head[3] == 4 && (head[5] & 0x10) != 0 ? kHeader : 0);
+        if (size == 0 || whole > file_size - pos) break;
+        Bytes data(static_cast<std::size_t>(whole));
+        if (!read_at(in, pos, data.data(), data.size())) break;
+        pos += whole;
+        if (const auto pictures = only_pictures(Bytes(data.begin(), data.begin() + static_cast<std::ptrdiff_t>(size)))) {
+            kept.insert(kept.end(), pictures->begin(), pictures->end());
+        } else if (mentions_picture(data)) {
+            kept.insert(kept.end(), data.begin(), data.end());
+            followed = false;
+        }
+    }
+    if (kept.size() != pos) {
+        write_change(file, in, file_size, {.place = {.at = 0, .size = pos, .even = false, .own = {}, .around = {}}, .tag = std::move(kept), .sizes = {}});
+    }
+    return followed;
 }
 
 } // namespace chisel::id3v2
