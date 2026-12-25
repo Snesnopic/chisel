@@ -99,6 +99,7 @@ set(LIBCHISEL_SOURCES
         src/utils/vorbis_stream.hpp
         src/utils/vorbis_stream.cpp
         src/utils/vorbis_reader.hpp
+        src/utils/opus_pages.cpp
         src/utils/vorbis_reader.cpp
         src/utils/thread_pool.cpp
         include/tga_processor.hpp

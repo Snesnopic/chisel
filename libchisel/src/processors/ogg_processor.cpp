@@ -16,6 +16,7 @@
 #include <FLAC/all.h>
 #include <ogg/ogg.h>
 #include <rehuff_theora.hpp>
+#include "../utils/opus_pages.hpp"
 #include "../utils/vorbis_reader.hpp"
 #include <map>
 #include <optional>
@@ -670,20 +671,33 @@ void OggProcessor::recompress(const fs::path& input,
         return;
     }
 
-    // opus has no recompressor here: only its comments can go
+    // opus packets stay as they are: only the pages around them, and the comments, can take less room
     if (codecs.opus) {
         const bool chained = is_chained(f_in);
         fclose(f_in);
-        Logger::log(LogLevel::Debug, "Opus stream, copied as is: " + input.string(), get_name());
         try {
             fs::copy_file(input, output, fs::copy_options::overwrite_existing);
         } catch (const fs::filesystem_error&) {
             throw std::runtime_error("OggProcessor: direct copy for Opus failed");
         }
+        if (codecs.streams != 1 || chained) {
+            Logger::log(LogLevel::Debug, "Opus with other streams, left as is: " + input.string(), get_name());
+            return;
+        }
+        std::string damage;
+        if (!opus::read(read_file(input), &damage)) {
+            Logger::log(damage.empty() ? LogLevel::Debug : LogLevel::Warning, damage.empty() ? "Unusual Opus pages, not written again: " + input.string() :
+                        "Damaged Ogg Opus (" + damage + "), left as is: " + input.string(), get_name());
+        }
         // TagLib edits the first logical stream only
-        if (!options.preserve_metadata && codecs.streams == 1 && !chained &&
-            !AudioMetadataUtil::removeTextTags(output)) {
+        if (!options.preserve_metadata && !AudioMetadataUtil::removeTextTags(output)) {
             throw std::runtime_error("OggProcessor: cannot remove the Opus comments");
+        }
+        const std::vector<std::uint8_t> file = read_file(output);
+        const auto stream = opus::read(file);
+        const auto packed = stream ? opus::write(*stream) : std::nullopt;
+        if (packed && packed->size() < file.size() && !write_file(output, *packed)) {
+            throw std::runtime_error("OggProcessor: cannot write " + output.string());
         }
         Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
         return;
@@ -890,8 +904,9 @@ bool OggProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     }
 
     if (codecs_a.opus && codecs_b.opus) {
-        // recompress() copies opus, at most without its comments
-        return files_byte_equal(a, b) || opus_audio_equal(a, b);
+        if (files_byte_equal(a, b)) return true;
+        const auto sa = opus::read(read_file(a)), sb = opus::read(read_file(b));
+        return sa && sb ? sa->plays_like(*sb) : opus_audio_equal(a, b);
     }
 
     if (codecs_a.vorbis && codecs_b.vorbis) {
