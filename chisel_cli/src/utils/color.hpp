@@ -10,7 +10,14 @@
 #include <cstring>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <io.h>
+#include <windows.h>
 #else
 #include <unistd.h>
 #endif
@@ -50,7 +57,12 @@ inline bool terminal() {
     static const bool on = []() {
         if (env_equals("TERM", "dumb")) return false;
 #ifdef _WIN32
-        return _isatty(_fileno(stderr)) != 0;
+        if (_isatty(_fileno(stderr)) == 0) return false;
+        // a console shows escape sequences as text unless the shell, or the program, turned them on
+        const HANDLE console = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD mode = 0;
+        if (GetConsoleMode(console, &mode)) SetConsoleMode(console, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+        return true;
 #else
         return isatty(STDERR_FILENO) != 0;
 #endif
