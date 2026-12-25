@@ -5,11 +5,16 @@
 #include "../../include/woff2_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include "../utils/stream_search.hpp"
 #include <woff2/decode.h>
 #include <woff2/encode.h>
 #include <woff2/output.h>
 #include <brotli/decode.h>
+#include <algorithm>
+#include <array>
 #include <fstream>
+#include <optional>
+#include <span>
 #include <string>
 #include <vector>
 #include <stdexcept>
@@ -65,6 +70,96 @@ static std::string extract_extended_metadata(const std::vector<uint8_t>& woff2_d
     return result;
 }
 
+// where the font data's brotli stream begins: after the header, the table directory and, in a collection, the fonts
+static std::optional<size_t> font_stream_start(const std::span<const uint8_t> font) {
+    size_t at = 48;
+    bool good = font.size() >= at;
+    auto byte = [&]() -> uint8_t {
+        if (at >= font.size()) good = false;
+        return good ? font[at++] : 0;
+    };
+    auto skip_base128 = [&] {
+        for (int i = 0; i < 5 && (byte() & 0x80) != 0; ++i) {}
+    };
+    auto short255 = [&]() -> unsigned {
+        const unsigned code = byte();
+        if (code == 253) {
+            const unsigned high = byte();
+            return high << 8 | byte();
+        }
+        return code == 255 ? 253u + byte() : code == 254 ? 506u + byte() : code;
+    };
+    if (!good) return std::nullopt;
+    for (int left = font[12] << 8 | font[13]; left > 0 && good; --left) {
+        const uint8_t flags = byte();
+        const unsigned tag = flags & 63, transform = flags >> 6;
+        if (tag == 63) at += 4;
+        skip_base128();
+        // glyf and loca are transformed at 0, the other tables at anything else
+        const bool outlines = tag == 10 || tag == 11;
+        if (outlines ? transform != 3 : transform != 0) skip_base128();
+    }
+    if (good && read_be32(font.data() + 4) == 0x74746366) {
+        at += 4;
+        for (unsigned fonts = short255(); fonts > 0 && good; --fonts) {
+            unsigned tables = short255();
+            at += 4;
+            for (; tables > 0 && good; --tables) short255();
+        }
+    }
+    return good && at <= font.size() ? std::optional(at) : std::nullopt;
+}
+
+static std::optional<std::vector<uint8_t>> font_stream(const std::span<const uint8_t> font) {
+    const auto start = font_stream_start(font);
+    if (!start || read_be32(font.data() + 20) > font.size() - *start) return std::nullopt;
+    std::string why;
+    return decode_brotli_stream(font.subspan(*start, read_be32(font.data() + 20)), why);
+}
+
+// the same tables and the same extra blocks with smaller brotli streams, raw being what font_stream gives
+static std::vector<uint8_t> with_smaller_streams(const std::span<const uint8_t> font, const std::vector<uint8_t>& raw, const bool preserve_metadata) {
+    const size_t start = *font_stream_start(font), packed = read_be32(font.data() + 20);
+    std::vector<uint8_t> out(font.begin(), font.begin() + static_cast<std::ptrdiff_t>(start));
+    auto append = [&](const std::span<const uint8_t> old, const std::vector<uint8_t>& content) {
+        const auto fresh = smallest_brotli(content);
+        const auto small = fresh.size() < old.size() ? std::span<const uint8_t>(fresh) : old;
+        out.insert(out.end(), small.begin(), small.end());
+        return static_cast<uint32_t>(small.size());
+    };
+    write_be32(&out[20], append(font.subspan(start, packed), raw));
+    out.resize((out.size() + 3) / 4 * 4);
+    // metadata and private data: offset and length of each, and the metadata's unpacked size
+    const std::array<uint32_t, 5> extra = {read_be32(font.data() + 28), read_be32(font.data() + 32), read_be32(font.data() + 36),
+                                           read_be32(font.data() + 40), read_be32(font.data() + 44)};
+    std::fill_n(&out[28], 20, uint8_t{0});
+    auto block = [&](const uint32_t offset, const uint32_t length) {
+        const bool there = preserve_metadata && length != 0 && offset <= font.size() && length <= font.size() - offset;
+        return there ? font.subspan(offset, length) : std::span<const uint8_t>();
+    };
+    if (const auto metadata = block(extra[0], extra[1]); !metadata.empty()) {
+        std::string why;
+        const auto text = decode_brotli_stream(metadata, why);
+        write_be32(&out[28], static_cast<uint32_t>(out.size()));
+        write_be32(&out[36], extra[2]);
+        if (text) {
+            const uint32_t length = append(metadata, *text);
+            write_be32(&out[32], length);
+        } else {
+            write_be32(&out[32], extra[1]);
+            out.insert(out.end(), metadata.begin(), metadata.end());
+        }
+    }
+    if (const auto own = block(extra[3], extra[4]); !own.empty()) {
+        out.resize((out.size() + 3) / 4 * 4);
+        write_be32(&out[40], static_cast<uint32_t>(out.size()));
+        write_be32(&out[44], extra[4]);
+        out.insert(out.end(), own.begin(), own.end());
+    }
+    write_be32(&out[8], static_cast<uint32_t>(out.size()));
+    return out;
+}
+
 void Woff2Processor::recompress(const std::filesystem::path& input,
                                 const std::filesystem::path& output,
                                 const ProcessingOptions& options) {
@@ -80,22 +175,30 @@ void Woff2Processor::recompress(const std::filesystem::path& input,
         return;
     }
 
-    // force highest brotli dictionary quality
-    woff2::WOFF2Params params;
-    params.brotli_quality = 11;
-    if (options.preserve_metadata) {
-        params.extended_metadata = extract_extended_metadata(input_data);
-    }
+    const auto raw = font_stream(input_data);
+    std::vector<uint8_t> output_data = input_data;
+    if (raw) output_data = with_smaller_streams(input_data, *raw, options.preserve_metadata);
 
-    size_t max_woff2_size = woff2::MaxWOFF2CompressedSize(
-        ttf_data.data(), ttf_data.size(), params.extended_metadata);
-    std::vector<uint8_t> output_data(max_woff2_size);
-
-    if (!woff2::ConvertTTFToWOFF2(ttf_data.data(), ttf_data.size(),
-                                  output_data.data(), &max_woff2_size, params)) {
-        throw std::runtime_error("Encoding TTF to WOFF2 failed");
+    // the library's own tables may pack better, but it drops private data, and some fonts don't come back the same
+    if (!options.preserve_metadata || !raw || read_be32(input_data.data() + 44) == 0) {
+        woff2::WOFF2Params params;
+        params.brotli_quality = 11;
+        if (options.preserve_metadata) {
+            params.extended_metadata = extract_extended_metadata(input_data);
+        }
+        size_t size = woff2::MaxWOFF2CompressedSize(ttf_data.data(), ttf_data.size(), params.extended_metadata);
+        std::vector<uint8_t> rebuilt(size);
+        if (woff2::ConvertTTFToWOFF2(ttf_data.data(), ttf_data.size(), rebuilt.data(), &size, params)) {
+            rebuilt.resize(size);
+            const auto other = font_stream(rebuilt);
+            if (other && other != raw && decode_to_ttf(rebuilt) == ttf_data) {
+                rebuilt = with_smaller_streams(rebuilt, *other, options.preserve_metadata);
+                if (!raw || rebuilt.size() < output_data.size()) output_data = std::move(rebuilt);
+            }
+        } else if (!raw) {
+            throw std::runtime_error("Encoding TTF to WOFF2 failed");
+        }
     }
-    output_data.resize(max_woff2_size);
 
     if (!write_file(output, output_data.data(), output_data.size())) {
         throw std::runtime_error("Cannot write output file: " + output.string());
