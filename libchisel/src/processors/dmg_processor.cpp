@@ -15,6 +15,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -48,7 +49,9 @@ constexpr uint64_t kMaxChunk = uint64_t{1} << 28;
 constexpr uint64_t kBatch = uint64_t{128} << 20;
 
 // places in the trailer
-constexpr size_t kForkLength = 32, kForkSum = 88, kListOffset = 216, kListLength = 224, kSignOffset = 296, kSignLength = 304;
+constexpr size_t kForkLength = 32, kForkSum = 88, kListOffset = 216, kListLength = 224, kSignOffset = 296, kSignLength = 304, kMasterSum = 360;
+// and in a table, the checksum of what the partition holds
+constexpr size_t kPartSum = 72;
 
 enum Type : uint32_t {
     kZero = 0, kRaw = 1, kIgnore = 2, kAdc = 0x80000004, kZlib = 0x80000005, kBzip2 = 0x80000006,
@@ -243,22 +246,69 @@ struct Counters {
 struct Result {
     bytes data;
     uint32_t type = 0;
+    // of what the chunk holds, when chisel can read it
+    std::optional<uint32_t> crc;
 };
+
+// a times b modulo the polynomial of CRC-32
+uint32_t crc_product(const uint32_t a, uint32_t b) {
+    uint32_t r = 0;
+    for (uint32_t bit = 1u << 31; bit; bit >>= 1) {
+        if (a & bit) r ^= b;
+        b = b & 1 ? b >> 1 ^ 0xedb88320u : b >> 1;
+    }
+    return r;
+}
+
+// a checksum moved ahead by n bytes
+uint32_t crc_shift(uint32_t crc, uint64_t n) {
+    for (uint32_t step = 1u << 23; n; n >>= 1, step = crc_product(step, step)) {
+        if (n & 1) crc = crc_product(step, crc);
+    }
+    return crc;
+}
+
+// true when every partition's checksum, and the one of them all, is right for what the tables describe
+bool tables_complete(const Image& img, const std::vector<std::optional<uint32_t>>& crcs) {
+    bytes sums;
+    for (const Table& t : img.tables) {
+        const uint8_t* p = t.data.data() + kPartSum;
+        if (read_be32(p - 8) != 2 || read_be32(p - 4) != 32) return false;
+        uint32_t crc = 0;
+        for (const Chunk& c : t.chunks) {
+            // the sectors to ignore don't count
+            if (!c.stored() && c.type != kZero) continue;
+            const uint64_t n = c.count * kSector;
+            const auto sum = c.stored() ? crcs[img.find(c.offset)] : std::optional(~crc_shift(~0u, n));
+            if (!sum) return false;
+            crc = crc_shift(crc, n) ^ *sum;
+        }
+        if (crc != read_be32(p)) return false;
+        sums.insert(sums.end(), p, p + 4);
+    }
+    const uint8_t* master = img.trailer.data() + kMasterSum;
+    return read_be32(master - 8) == 2 && read_be32(master - 4) == 32 && libdeflate_crc32(0, sums.data(), sums.size()) == read_be32(master);
+}
 
 // a stored chunk takes the method of the image's other ones, when it has one
 Result recompress_blob(const Blob& b, const uint8_t* p, const uint32_t for_raw, const unsigned iterations, Counters& count) {
     const uint32_t to = b.type == kRaw ? for_raw : b.type;
+    Result r{{}, b.type, std::nullopt};
     if (to == kZlib || to == kBzip2) {
         bytes raw;
         if (!decode(b, p, raw)) throw Damaged("a block doesn't decode");
+        r.crc = libdeflate_crc32(0, raw.data(), raw.size());
         bytes c = to == kZlib ? smallest_zlib(raw, iterations) : smallest_bzip2(raw);
         if (!c.empty() && c.size() < b.length) {
             ++count.rewritten;
             count.saved += b.length - c.size();
-            return {std::move(c), to};
+            r.data = std::move(c);
+            r.type = to;
+            return r;
         }
     }
-    return {{p, p + b.length}, b.type};
+    r.data.assign(p, p + b.length);
+    return r;
 }
 
 // the property list with the chunks where they are now; a base64 text of the same length takes the place of the old one
@@ -310,6 +360,8 @@ void DmgProcessor::recompress(const fs::path& input_path, const fs::path& output
         std::ofstream out(output_path, std::ios::binary | std::ios::trunc);
         if (!out) throw std::runtime_error("cannot create " + output_path.string());
         uint32_t crc_in = 0;
+        std::vector<std::optional<uint32_t>> crcs(img.blobs.size());
+        bool leftovers = false;
         uint64_t pos = 0;
         for (size_t first = 0, n = 0; first < img.blobs.size(); first += n) {
             check_stop();
@@ -329,23 +381,22 @@ void DmgProcessor::recompress(const fs::path& input_path, const fs::path& output
                 b.offset = end;
                 b.length = r.data.size();
                 b.type = r.type;
+                crcs[first + k] = r.crc;
                 end += r.data.size();
                 crc_out = libdeflate_crc32(crc_out, r.data.data(), r.data.size());
                 out.write(reinterpret_cast<const char*>(r.data.data()), static_cast<std::streamsize>(r.data.size()));
             }
-            // between the chunks of this batch and after the last one
-            for (size_t k = 0; k < n; ++k) {
-                const Blob& b = img.blobs[first + k];
-                const uint8_t* p = chunk.data() + (b.offset - from);
-                const auto gap = static_cast<size_t>(b.next - b.offset - b.length);
-                if (std::any_of(p + b.length, p + b.length + gap, [](const uint8_t v) { return v != 0; })) throw Unsupported("it holds data that no table describes");
-            }
-            if (first == 0 && std::any_of(chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(img.blobs[0].offset), [](const uint8_t v) { return v != 0; })) {
-                throw Unsupported("it holds data that no table describes");
+            // what lies between the chunks isn't written: hdiutil create leaves pieces of its buffers there
+            for (size_t k = 0, at = 0; k <= n && !leftovers; ++k) {
+                const size_t to = k < n ? static_cast<size_t>(img.blobs[first + k].offset - from) : chunk.size();
+                leftovers = std::any_of(chunk.data() + at, chunk.data() + to, [](const uint8_t v) { return v != 0; });
+                if (k < n) at = to + static_cast<size_t>(img.blobs[first + k].length);
             }
             if (!out) throw std::runtime_error("cannot write " + output_path.string());
         }
         if (img.summed() && crc_in != read_be32(img.trailer.data() + kForkSum)) throw Damaged("the data's checksum doesn't match");
+        // a block that a damaged table lost looks like a leftover
+        if (leftovers && !tables_complete(img, crcs)) throw Unsupported("it holds data that no table describes");
 
         const std::string list = new_list(img, moved, end);
         std::array<uint8_t, kTrailer> trailer = img.trailer;
@@ -383,6 +434,9 @@ void DmgProcessor::recompress(const fs::path& input_path, const fs::path& output
     }
     Logger::log(LogLevel::Info, std::to_string(count.rewritten.load()) + " of " + std::to_string(img.blobs.size()) + " blocks rewritten, " +
                 std::to_string(count.saved.load()) + " bytes saved: " + input_path.filename().string(), get_name());
+    uint64_t unused = img.fork;
+    for (const Blob& b : img.blobs) unused -= b.length;
+    if (unused) Logger::log(LogLevel::Info, std::to_string(unused) + " bytes between the blocks left out, no table describes them: " + input_path.filename().string(), get_name());
 }
 
 bool DmgProcessor::is_signed(const fs::path& file_path) const {
