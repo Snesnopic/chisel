@@ -275,6 +275,7 @@ namespace chisel {
         analysis_list_.clear();
         work_list_.clear();
         input_stamps_.clear();
+        input_files_.clear();
         // each input goes through every phase on the pool by itself; a deque keeps the roots in place
         std::deque<AnalysisRoot> analysis_roots;
         for (const auto &path: inputs) {
@@ -298,6 +299,22 @@ namespace chisel {
         const auto mtime = fs::last_write_time(file, ec);
         if (ec) return std::nullopt;
         return FileStamp{.size=size, .mtime=mtime};
+    }
+
+    std::optional<fs::path> ProcessorExecutor::earlier_name_of(const fs::path& file) {
+        const auto identity = file_identity(file);
+        if (!identity) return std::nullopt;
+        fs::path first;
+        {
+            std::lock_guard lock(analysis_mutex_);
+            const auto [it, added] = input_files_.try_emplace(*identity, file);
+            if (added) return std::nullopt;
+            first = it->second;
+        }
+        // some network drives number their files badly, so the number alone isn't enough
+        std::error_code ec, first_ec;
+        const bool same_path = fs::canonical(file, ec) == fs::canonical(first, first_ec) && !ec && !first_ec;
+        return same_path || other_names_share(file) || other_names_share(first) ? std::optional{first} : std::nullopt;
     }
 
     bool ProcessorExecutor::changed_since_analysis(const fs::path& file) const {
@@ -604,6 +621,11 @@ namespace chisel {
             if (!replaceable_in_place(path)) {
                 Logger::log(LogLevel::Warning, "Read-only, left as is: " + path.string(), "Executor");
                 event_bus_.publish(FileAnalyzeSkippedEvent{.path=path, .parent_container=parent, .reason=SkipReason::ReadOnly, .message="Read-only"});
+                return;
+            }
+            // its data is written over through one name only, never while another one reads it
+            if (const auto first = earlier_name_of(path)) {
+                event_bus_.publish(FileAnalyzeSkippedEvent{.path=path, .parent_container=parent, .reason=SkipReason::NothingToDo, .message="Same file as " + first->string()});
                 return;
             }
             // taken before anything reads it, so a change made at any later point is caught before replacing it

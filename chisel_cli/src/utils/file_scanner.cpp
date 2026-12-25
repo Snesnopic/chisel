@@ -10,6 +10,7 @@
 #include <iostream>
 #include <algorithm>
 #include <regex>
+#include <unordered_set>
 
 static bool is_junk(const std::filesystem::path& path) {
     const auto name = path.filename().string();
@@ -114,6 +115,14 @@ collect_input_files(const std::vector<std::filesystem::path>& inputs,
             result.push_back(in);
         }
     }
+
+    // a file named twice is processed once: its second turn could read it while the first replaces it
+    std::unordered_set<std::string> seen;
+    std::erase_if(result, [&seen](const std::filesystem::path& path) {
+        std::error_code ec;
+        const auto absolute = std::filesystem::absolute(path, ec);
+        return !seen.insert((ec ? path : absolute).lexically_normal().string()).second;
+    });
 
     chisel::Logger::log(chisel::LogLevel::Info,
                 "Scanner collected " + std::to_string(result.size()) + " files",

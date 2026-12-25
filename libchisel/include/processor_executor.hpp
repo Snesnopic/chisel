@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <vector>
 #include <deque>
+#include <map>
 #include <atomic>
 #include <optional>
 #include <thread>
@@ -183,6 +184,12 @@ private:
     /// @brief Reads a file's size and last-write timestamp, returning std::nullopt on error.
     static std::optional<FileStamp> stamp_of(const std::filesystem::path& file);
 
+    /**
+     * @brief Records an input to replace in place, unless another name of the same file came first.
+     * @return The name that came first, std::nullopt if this one did.
+     */
+    std::optional<std::filesystem::path> earlier_name_of(const std::filesystem::path& file);
+
     /// @brief Checks whether an in-place input's size or mtime changed since Phase 1 analysis.
     [[nodiscard]] bool changed_since_analysis(const std::filesystem::path& file) const;
 
@@ -243,7 +250,7 @@ private:
         std::uintmax_t size = 0;                     ///< Size of the file, for its place in the queue
         bool started = false;                        ///< Set once its task runs
     };
-    mutable std::mutex analysis_mutex_; ///< Guards containers_, analysis_list_, work_list_ and input_stamps_
+    mutable std::mutex analysis_mutex_; ///< Guards containers_, analysis_list_, work_list_, input_stamps_ and input_files_
     /// @brief Describes a single Phase 2 recompression task and its scheduling priority.
     struct WorkItem {
         std::filesystem::path path;                            ///< Path to the file to be processed
@@ -256,6 +263,7 @@ private:
     std::deque<AnalysisItem> analysis_list_; ///< (Phase 1) Every file queued for analysis; a deque keeps items in place
     std::deque<WorkItem> work_list_;         ///< (Phase 2) Every file queued for recompression; a deque keeps items in place
     std::unordered_map<std::string, FileStamp> input_stamps_; ///< (Phase 1->3) Inputs to replace in place, as analysis found them
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::filesystem::path> input_files_; ///< (Phase 1) The files behind those inputs
 
     /**
      * @brief Maps pre-recompression paths to their Phase 2 output (or kept) locations for Phase 3.

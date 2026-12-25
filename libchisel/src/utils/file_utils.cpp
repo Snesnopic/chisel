@@ -367,6 +367,24 @@ namespace chisel {
 #endif
     }
 
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> file_identity(const std::filesystem::path& file) {
+#ifdef _WIN32
+        const HANDLE handle = CreateFileW(file.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) return std::nullopt;
+        BY_HANDLE_FILE_INFORMATION info{};
+        const bool known = GetFileInformationByHandle(handle, &info) != 0;
+        CloseHandle(handle);
+        if (!known) return std::nullopt;
+        return std::pair{static_cast<std::uint64_t>(info.dwVolumeSerialNumber),
+                         static_cast<std::uint64_t>(info.nFileIndexHigh) << 32 | info.nFileIndexLow};
+#else
+        struct stat st{};
+        if (::stat(file.c_str(), &st) != 0) return std::nullopt;
+        return std::pair{static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino)};
+#endif
+    }
+
     void copy_file_metadata([[maybe_unused]] const std::filesystem::path& from, [[maybe_unused]] const std::filesystem::path& to) {
 #ifndef _WIN32
         struct stat st{};

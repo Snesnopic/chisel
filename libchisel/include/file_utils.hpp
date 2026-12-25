@@ -22,6 +22,8 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace chisel {
     /**
@@ -209,6 +211,12 @@ namespace chisel {
      * @brief Checks whether file can be replaced in place: the file can be written and its folder can take new files.
      */
     bool replaceable_in_place(const std::filesystem::path& file);
+
+    /**
+     * @brief Tells which file a path leads to: volume and file number, the same through every hard link and symlink.
+     * @return std::nullopt if the file can't be opened.
+     */
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> file_identity(const std::filesystem::path& file);
 
     /**
      * @brief Copies POSIX mode/owner, Linux/macOS xattrs, and macOS birthtime from @p from to @p to.
