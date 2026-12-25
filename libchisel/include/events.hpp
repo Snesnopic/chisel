@@ -87,12 +87,14 @@ struct FileAnalyzeCompleteEvent {
     std::size_t num_children = 0;   ///< Number of files found if extracted
     unsigned depth = 0;              ///< Nesting depth (0 = direct input, >0 = found inside another container)
     std::filesystem::path root;      ///< Top-level input the file was found in
+    std::uintmax_t size = 0;          ///< Size of the analyzed file in bytes
+    std::uintmax_t contents_size = 0; ///< Total size in bytes of the files found if extracted
 };
 
 /**
  * @brief Published once a top-level input and every nested file extracted from it have been analyzed.
  *
- * Inputs are analyzed in parallel, so this is where a consumer can present one input's findings together.
+ * The recompression of its files, and even of the whole input, may have started already.
  */
 struct InputAnalyzeCompleteEvent {
     std::filesystem::path path; ///< The top-level input
@@ -108,7 +110,8 @@ struct FileAnalyzeErrorEvent {
 };
 
 /**
- * @brief Published when Phase 1 skips a file (junk, empty, read-only, unsupported, signed, or no-op).
+ * @brief Published when Phase 1 skips a file (junk, empty, read-only, unsupported, signed, or no-op), or a stop
+ * comes before its analysis.
  */
 struct FileAnalyzeSkippedEvent {
     std::filesystem::path path; ///< Path of the skipped file

@@ -71,8 +71,6 @@ namespace chisel_app {
     // which a spreadsheet opening the file by double click splits it with
     std::string stats_csv(const std::vector<StatRecord>& records, std::string_view separator, std::string_view decimal);
 
-    enum class Phase { Idle, Analyzing, Recompressing };
-
     // counts over the queued files (not what was found inside them), for the status bar
     struct RunStats {
         std::size_t total = 0;
@@ -103,7 +101,6 @@ namespace chisel_app {
         std::uint64_t first_error = 0; // row id of the run's first file in error, 0 if none
         unsigned threads = 0;
         bool dry_run = false;
-        Phase phase = Phase::Idle;
     };
 
 } // namespace chisel_app

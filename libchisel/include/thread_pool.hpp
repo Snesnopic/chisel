@@ -13,8 +13,10 @@
 #ifndef CHISEL_THREAD_POOL_HPP
 #define CHISEL_THREAD_POOL_HPP
 
+#include <algorithm>
+#include <cstdint>
+#include <utility>
 #include <vector>
-#include <deque>
 #include <mutex>
 #include <condition_variable>
 #include <functional>
@@ -47,6 +49,15 @@ public:
 struct Interrupted {};
 
 /**
+ * @brief A task's place among those waiting: lower rank first, then higher cost, then larger size, then first come.
+ */
+struct TaskOrder {
+    unsigned rank = 0;
+    std::uintmax_t cost = 0;
+    std::uintmax_t size = 0;
+};
+
+/**
  * @brief Fixed-size worker pool with priority queuing, cooperative stop, and nested parallel_for().
  *
  * @details This pool uses std::thread internally. It handles joining on
@@ -71,26 +82,33 @@ public:
     ~ThreadPool();
 
     /**
-     * @brief Appends a task accepting stop_token to the back of the queue and returns its future.
+     * @brief Queues a task accepting stop_token at the place @p order gives it and returns its future.
      *
      * The task must be a callable that accepts a `stop_token`.
      *
      * @tparam F The type of the callable task.
      * @param f The task to execute.
+     * @param order Its place among the tasks waiting.
      * @return A std::future representing the eventual result of the task.
      * @throws std::runtime_error if enqueue is called on a stopped pool.
      */
     template<class F>
-    auto enqueue(F&& f) -> std::future<std::invoke_result_t<F, stop_token>> {
-        return push(std::forward<F>(f), false);
-    }
-
-    /**
-     * @brief Prepends a task accepting stop_token to the front of the queue and returns its future.
-     */
-    template<class F>
-    auto enqueue_front(F&& f) -> std::future<std::invoke_result_t<F, stop_token>> {
-        return push(std::forward<F>(f), true);
+    auto enqueue(F&& f, const TaskOrder& order = {}) -> std::future<std::invoke_result_t<F, stop_token>> {
+        using return_type = std::invoke_result_t<F, stop_token>;
+        auto task = std::make_shared<std::packaged_task<return_type(stop_token)>>(
+            std::forward<F>(f)
+        );
+        {
+            std::unique_lock lock(queue_mutex_);
+            if (stop_flag_.load(std::memory_order_acquire)) {
+                throw std::runtime_error("enqueue on stopped ThreadPool");
+            }
+            tasks_.push_back({.order=order, .sequence=next_sequence_++, .run=[task](stop_token st) { (*task)(st); }});
+            std::ranges::push_heap(tasks_, runs_later);
+            ++pending_;
+        }
+        condition_.notify_one();
+        return task->get_future();
     }
 
     /**
@@ -155,27 +173,21 @@ private:
         bool skipped = false;             ///< Whether an iteration was skipped for a stop, guarded by queue_mutex_
     };
 
-    template<class F>
-    auto push(F&& f, const bool front) -> std::future<std::invoke_result_t<F, stop_token>> {
-        using return_type = std::invoke_result_t<F, stop_token>;
-        auto task = std::make_shared<std::packaged_task<return_type(stop_token)>>(
-            std::forward<F>(f)
-        );
-        {
-            std::unique_lock lock(queue_mutex_);
-            if (stop_flag_.load(std::memory_order_acquire)) {
-                throw std::runtime_error("enqueue on stopped ThreadPool");
-            }
-            ++pending_;
-            auto run = [task](stop_token st) { (*task)(st); };
-            if (front) {
-                tasks_.emplace_front(std::move(run));
-            } else {
-                tasks_.emplace_back(std::move(run));
-            }
-        }
-        condition_.notify_one();
-        return task->get_future();
+    /**
+     * @brief A task waiting for a worker.
+     */
+    struct QueuedTask {
+        TaskOrder order;
+        std::uint64_t sequence = 0; ///< Tells tasks of the same order apart, first come first
+        std::function<void(stop_token)> run;
+    };
+
+    /// @brief Heap order of tasks_: whether @p a runs after @p b.
+    static bool runs_later(const QueuedTask& a, const QueuedTask& b) {
+        if (a.order.rank != b.order.rank) return a.order.rank > b.order.rank;
+        if (a.order.cost != b.order.cost) return a.order.cost < b.order.cost;
+        if (a.order.size != b.order.size) return a.order.size < b.order.size;
+        return a.sequence > b.sequence;
     }
 
     /**
@@ -188,7 +200,8 @@ private:
     std::mutex queue_mutex_;                ///< Protects tasks_, pending_ and groups_
     std::condition_variable condition_;     ///< Notifies workers of new tasks or stop requests
     std::condition_variable idle_cv_;       ///< Notifies wait_idle() when pending_ is zero
-    std::deque<std::function<void(stop_token)>> tasks_; ///< The queue of tasks
+    std::vector<QueuedTask> tasks_;         ///< The tasks waiting, a heap with the next one to run first
+    std::uint64_t next_sequence_ = 0;       ///< Sequence number of the next task queued
     std::vector<std::thread> workers_;      ///< The worker threads
     std::size_t pending_{0};                     ///< Number of tasks enqueued or running
     std::atomic<bool> stop_flag_{false};    ///< Flag to signal workers to stop

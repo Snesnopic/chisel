@@ -204,7 +204,6 @@ namespace chisel_app {
         Clock::time_point run_end{};
         std::uint64_t unmatched = 0;
         std::vector<std::uint64_t> run_ids; // queued files of the current or last run
-        Phase phase = Phase::Idle;
         unsigned threads = 0;
 
         // written by start() before the run's thread exists, then only read until the run ends
@@ -436,7 +435,6 @@ namespace chisel_app {
         void on_start(const fs::path& path, const std::optional<fs::path>& parent) {
             {
                 std::lock_guard lock(mtx);
-                if (phase == Phase::Analyzing) phase = Phase::Recompressing;
                 start_times[path.native()] = Clock::now();
                 auto t = resolve(path, parent);
                 if (t.root) {
@@ -635,7 +633,6 @@ namespace chisel_app {
         void on_finalize_start(const fs::path& path) {
             {
                 std::lock_guard lock(mtx);
-                if (phase == Phase::Analyzing) phase = Phase::Recompressing;
                 const auto it = run_index.find(path.native());
                 if (it == run_index.end()) return;
                 Node& node = nodes.at(it->second);
@@ -818,7 +815,6 @@ namespace chisel_app {
                 last_records = records;
                 running = false;
                 stopping = false;
-                phase = Phase::Idle;
                 run_end = Clock::now();
                 ++version;
             }
@@ -1147,7 +1143,6 @@ namespace chisel_app {
             impl_->run_index[p.path.native()] = p.id;
             impl_->run_ids.push_back(p.id);
         }
-        impl_->phase = Phase::Analyzing;
         impl_->threads = plan.threads;
         impl_->run_roots = std::move(run_roots);
         impl_->running = true;
@@ -1257,7 +1252,6 @@ namespace chisel_app {
         }
         stats.threads = impl_->threads;
         stats.dry_run = impl_->dry_run;
-        stats.phase = impl_->phase;
         stats.running = impl_->running;
         stats.stopping = impl_->stopping;
         if (impl_->ran) {

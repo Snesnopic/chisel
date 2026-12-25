@@ -10,8 +10,8 @@
 #include <thread>
 #include <iomanip>
 #include <fstream>
+#include <sstream>
 #include <algorithm>
-#include <map>
 #include <optional>
 #include <vector>
 #include <unordered_map>
@@ -19,6 +19,7 @@
 #include <CLI11.hpp>
 #include "cli/cli_parser.hpp"
 #include "report/report_generator.hpp"
+#include "report/run_progress.hpp"
 #include "report/trace_recorder.hpp"
 #include "../../libchisel/include/processor_registry.hpp"
 #include "../../libchisel/include/processor_executor.hpp"
@@ -33,6 +34,8 @@
 #include "utils/file_log_sink.hpp"
 
 static std::vector<std::string> g_active_files;
+// inputs being read or extracted
+static std::vector<std::string> g_opening_files;
 
 // Global mutex to synchronize console output from multiple threads
 std::mutex g_console_mtx;
@@ -48,7 +51,7 @@ inline void clear_line_internal() {
 }
 
 // Updated Progress bar printer that accepts status text
-inline void print_progress_bar_internal(const std::size_t done, const std::size_t total, const std::string& status_text) {
+inline void print_progress_bar_internal(const RunProgress& run, const std::string& status_text) {
     if (!chisel::color::terminal()) return;
     const unsigned term_width = get_terminal_width();
 
@@ -60,29 +63,28 @@ inline void print_progress_bar_internal(const std::size_t done, const std::size_
     if (available_width > 80) bar_width = 30;
     else if (available_width < 60) bar_width = 10;
 
-    const double progress = (total != 0U) ? static_cast<double>(done) / static_cast<double>(total) : 0.0;
+    const std::size_t done = run.inputs_done();
+    const std::size_t total = run.inputs_total();
+    const double progress = std::min(1.0, run.fraction());
     const auto pos = static_cast<unsigned>(bar_width * progress);
 
     double percent = progress * 100.0;
     if (done < total && percent >= 99.95) percent = 99.9;
     if (done == total && total > 0) percent = 100.0;
 
-    std::cerr << "\r[";
+    // written in one go, or the line flickers
+    std::ostringstream line;
+    line << "\r[";
     for (unsigned i = 0; i < bar_width; ++i) {
-        if (i < pos) std::cerr << "=";
-        else if (i == pos && done < total) std::cerr << ">";
-        else if (i == pos && done == total) std::cerr << "=";
-        else std::cerr << " ";
+        if (i < pos) line << "=";
+        else if (i == pos) line << (done < total ? ">" : "=");
+        else line << " ";
     }
-    std::cerr << "] "
-              << std::setw(5) << std::fixed << std::setprecision(1) << percent << "% "
-              << "(" << done << "/" << total << ")";
-
-    if (!status_text.empty()) {
-        std::cerr << " " << status_text;
-    }
-
-    std::cerr << "\033[K" << std::flush; // ANSI Clear Line to right
+    line << "] " << std::setw(5) << std::fixed << std::setprecision(1) << percent << "%  "
+         << done << "/" << total << (total == 1 ? " file" : " files");
+    if (!status_text.empty()) line << "  " << status_text;
+    line << "\033[K"; // ANSI Clear Line to right
+    std::cerr << line.str() << std::flush;
 }
 
 using namespace chisel;
@@ -250,88 +252,70 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-    // progress tracking
-    // overall discovered-file count (scheduled + extracted), used only for the
-    // phase-1 "N files found" summary
-    std::size_t total = 0;
-    // recompressions (phase 2) and container rebuilds (phase 3) run together and share one bar
-    std::size_t work_total = 0;
-    std::atomic<std::size_t> work_done{0};
+    // progress tracking: files are recompressed while others are still being opened, so what the run
+    // will find isn't known until its end and only the inputs can be counted; guarded by g_console_mtx
+    RunProgress progress(inputs);
     auto start_total = std::chrono::steady_clock::now();
 
     // builds the "Processing: x.jpg" / "Processing: N files" status text from the
     // currently active file/container list; caller holds g_console_mtx
     auto make_status_text = [&]() -> std::string {
-        if (g_active_files.empty()) return "";
-        if (g_active_files.size() > 1) {
-            return "Processing: " + std::to_string(g_active_files.size()) + " files";
-        }
-        return "Processing: " + g_active_files.front();
+        const bool opening = g_active_files.empty();
+        const auto& active = opening ? g_opening_files : g_active_files;
+        if (active.empty()) return "";
+        const std::string verb = opening ? "Opening: " : "Processing: ";
+        return verb + (active.size() > 1 ? std::to_string(active.size()) + " files" : active.front());
+    };
+    const auto redraw = [&] { print_progress_bar_internal(progress, make_status_text()); };
+    const auto forget = [](std::vector<std::string>& active, const std::string& name) {
+        if (const auto it = std::ranges::find(active, name); it != active.end()) active.erase(it);
     };
 
-    // prints the "N files found" summary and the "Processing files..." header
-    // once, before the first file or container starts; caller holds g_console_mtx
-    bool processing_header_printed = false;
-    auto ensure_processing_header = [&]() {
-        if (processing_header_printed) return;
-        processing_header_printed = true;
-        std::cerr << "\n" << total << " files found\n\nProcessing files...\n\n";
+    // the containers around a file, outermost first
+    const auto chain = [&](std::optional<std::filesystem::path> container) {
+        std::string label;
+        std::scoped_lock lock(g_results_mtx);
+        for (std::size_t depth = 0; container && depth < 64; ++depth) {
+            label = container->filename().string() + (label.empty() ? "" : " > " + label);
+            const auto it = container_parents.find(container->string());
+            container = it == container_parents.end() ? std::nullopt : std::optional(it->second);
+        }
+        return label;
+    };
+    // a file's name after those of the containers it's in: lines about different inputs come mixed
+    const auto name_of = [&](const std::filesystem::path& path, const std::optional<std::filesystem::path>& parent) {
+        return (parent ? chain(parent) + " > " : std::string{}) + path.filename().string();
     };
 
     // subscribe to events: print progress and collect results
 
-    // phase 1 (analysis): a permanent line for every container found (regular
-    // files print nothing here), indented by nesting depth so containers found
-    // inside another container are visually distinguishable from direct input;
-    // inputs are analyzed in parallel, so each input's lines wait for the input
-    // to be done and are printed together, each container above its contents
-    struct FoundContainer {
-        std::filesystem::path path;
-        std::size_t num_children = 0;
-    };
-    // per input, the containers found under each parent (an empty path for the input itself)
-    std::map<std::filesystem::path, std::map<std::filesystem::path, std::vector<FoundContainer>>> found_by_input;
+    bus.subscribe<FileAnalyzeStartEvent>([&](const FileAnalyzeStartEvent& e) {
+        if (settings.quiet || e.parent_container) return;
+        std::scoped_lock lock(g_console_mtx);
+        g_opening_files.push_back(e.path.filename().string());
+        if (g_active_files.empty()) redraw();
+    });
+
+    // a permanent line for every container opened, before those of its contents; other files print nothing yet
     bus.subscribe<FileAnalyzeCompleteEvent>([&](const FileAnalyzeCompleteEvent& e) {
         if (e.parent_container) {
             std::scoped_lock lock(g_results_mtx);
             container_parents[e.path.string()] = *e.parent_container;
         }
+        const bool announce = !settings.quiet && e.extracted && e.num_children > 0;
+        const std::string name = announce ? name_of(e.path, e.parent_container) : std::string{};
         std::scoped_lock lock(g_console_mtx);
-        if (e.scheduled) {
-            total++;
-            work_total++;
-        }
         if (e.extracted) {
-            total++;
-            work_total++;
+            progress.opened(e.path, e.parent_container, e.size, e.contents_size, e.num_children, e.scheduled);
+        } else {
+            progress.found(e.path, e.parent_container, e.size);
         }
-
-        if (settings.quiet || !(e.extracted && e.num_children > 0)) return;
-        found_by_input[e.root][e.parent_container.value_or(std::filesystem::path{})].push_back(
-            {.path=e.path, .num_children=e.num_children});
-    });
-
-    bus.subscribe<InputAnalyzeCompleteEvent>([&](const InputAnalyzeCompleteEvent& e) {
-        std::scoped_lock lock(g_console_mtx);
-        const auto it = found_by_input.find(e.path);
-        if (it == found_by_input.end()) return;
-        auto& children = it->second;
-        std::vector<std::pair<const FoundContainer*, unsigned>> stack;
-        const auto push_children = [&](const std::filesystem::path& parent, const unsigned depth) {
-            const auto c = children.find(parent);
-            if (c == children.end()) return;
-            std::ranges::sort(c->second, std::ranges::greater{}, [](const FoundContainer& f) { return f.path.filename(); });
-            for (const auto& f : c->second) stack.emplace_back(&f, depth);
-        };
-        push_children({}, 0);
-        while (!stack.empty()) {
-            const auto [f, depth] = stack.back();
-            stack.pop_back();
-            std::cerr << std::string(2 + 2 * depth, ' ') << f->path.filename().string()
-                      << " -> found " << f->num_children << " files inside" << std::endl;
-            push_children(f->path, depth + 1);
-        }
-        found_by_input.erase(it);
+        if (!e.parent_container) forget(g_opening_files, e.path.filename().string());
+        if (!announce) return;
+        clear_line_internal();
+        std::cerr << "[OPEN] " << name << ": " << e.num_children << (e.num_children == 1 ? " file" : " files")
+                  << " inside" << std::endl;
+        redraw();
     });
 
     // Process Start: Update the "Processing: ..." text dynamically
@@ -339,26 +323,23 @@ int main(int argc, char* argv[]) {
         if (settings.quiet || e.is_container) return;
 
         std::scoped_lock lock(g_console_mtx);
-        ensure_processing_header();
         g_active_files.push_back(e.path.filename().string());
 
         // Force an immediate redraw of the bar with the new status
-        print_progress_bar_internal(work_done.load(), work_total, make_status_text());
+        redraw();
     });
 
-    // generic handler for "finished" events of files and containers alike, to update the progress bar
-    auto on_finish = [&](const std::string& finished_filename) {
-        const std::size_t current = ++work_done;
-        if (settings.quiet) return;
-
+    // handler for the end of a file or container, or of a container's own recompression, to update the progress bar
+    auto on_finish = [&](const std::filesystem::path& path, const std::optional<std::filesystem::path>& parent,
+                         const bool is_container = false) {
         std::scoped_lock lock(g_console_mtx);
-
-        const auto it = std::find(g_active_files.begin(), g_active_files.end(), finished_filename);
-        if (it != g_active_files.end()) {
-            g_active_files.erase(it);
+        if (is_container) {
+            progress.own_stream_done(path);
+        } else {
+            progress.finished(path, parent);
+            forget(g_active_files, path.filename().string());
         }
-
-        print_progress_bar_internal(current, work_total, make_status_text());
+        if (!settings.quiet) redraw();
     };
 
     // phase 3 (finalization): rebuilding a container shows up like a file being processed
@@ -366,9 +347,8 @@ int main(int argc, char* argv[]) {
         if (settings.quiet) return;
 
         std::scoped_lock lock(g_console_mtx);
-        ensure_processing_header();
         g_active_files.push_back(e.path.filename().string());
-        print_progress_bar_internal(work_done.load(), work_total, make_status_text());
+        redraw();
     });
 
     bus.subscribe<FileProcessCompleteEvent>([&](const FileProcessCompleteEvent& e) {
@@ -381,13 +361,14 @@ int main(int argc, char* argv[]) {
                              (settings.output_path.empty() ? " [replaced]" : " [OK]");
             }
 
+            const std::string name = name_of(e.path, e.parent_container);
             {
                 std::scoped_lock lock(g_console_mtx);
                 clear_line_internal();
 
                 std::cerr
                     << (e.replaced ? color::green() : color::yellow())
-                    << "[DONE] " << e.path.filename().string()
+                    << "[DONE] " << name
                     << " (" << e.original_size << " -> " << e.new_size << " bytes)"
                     << status_msg
                     << color::reset() << std::endl;
@@ -407,12 +388,12 @@ int main(int argc, char* argv[]) {
             results.push_back(std::move(r));
         }
 
-        on_finish(e.path.filename().string());
+        on_finish(e.path, e.parent_container, e.is_container);
     });
 
     bus.subscribe<FileProcessErrorEvent>([&](const FileProcessErrorEvent& e) {
         // the console sink takes g_console_mtx itself and clears the progress bar line
-        Logger::log(LogLevel::Error, e.path.filename().string() + " " + e.error_message, "main");
+        Logger::log(LogLevel::Error, name_of(e.path, e.parent_container) + " " + e.error_message, "main");
 
         Result r;
         r.path = e.path;
@@ -425,12 +406,12 @@ int main(int argc, char* argv[]) {
             results.push_back(std::move(r));
         }
 
-        on_finish(e.path.filename().string());
+        on_finish(e.path, e.parent_container, e.is_container);
     });
 
     bus.subscribe<FileProcessSkippedEvent>([&](const FileProcessSkippedEvent& e) {
         add_skipped(e.path, e.parent_container, e.message);
-        on_finish(e.path.filename().string());
+        if (e.reason != SkipReason::Interrupted) on_finish(e.path, e.parent_container, e.is_container);
     });
 
     bus.subscribe<ContainerFinalizeSkippedEvent>([&](const ContainerFinalizeSkippedEvent& e) {
@@ -454,22 +435,35 @@ int main(int argc, char* argv[]) {
             c.skip_reason = e.message;
             container_results.push_back(std::move(c));
         }
-        on_finish(e.path.filename().string());
+        if (e.reason != SkipReason::Interrupted) on_finish(e.path, e.parent_container);
     });
 
-    bus.subscribe<FileAnalyzeSkippedEvent>([&](const FileAnalyzeSkippedEvent& e) {
-        if (e.reason != SkipReason::Signed) {
-            add_skipped(e.path, e.parent_container, e.message);
-            return;
+    // a file left as it is by its analysis is done with, unless it never got that far
+    const auto on_analysis_end = [&](const std::filesystem::path& path, const std::optional<std::filesystem::path>& parent) {
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(path, ec);
+        {
+            std::scoped_lock lock(g_console_mtx);
+            progress.found(path, parent, ec ? 0 : size);
+            if (!parent) forget(g_opening_files, path.filename().string());
         }
-        if (!settings.quiet) {
+        on_finish(path, parent);
+    };
+
+    bus.subscribe<FileAnalyzeSkippedEvent>([&](const FileAnalyzeSkippedEvent& e) {
+        if (!settings.quiet && e.reason == SkipReason::Signed) {
+            const std::string name = name_of(e.path, e.parent_container);
             std::scoped_lock lock(g_console_mtx);
             clear_line_internal();
-            std::cerr << color::yellow() << "[SKIP] " << e.path.filename().string()
+            std::cerr << color::yellow() << "[SKIP] " << name
                       << " (digitally signed, --break-signatures to optimize it anyway)" << color::reset() << std::endl;
         }
+        add_skipped(e.path, e.parent_container, e.reason == SkipReason::Signed ? "Digitally signed, left untouched" : e.message);
+        if (e.reason != SkipReason::Interrupted) on_analysis_end(e.path, e.parent_container);
+    });
 
-        add_skipped(e.path, e.parent_container, "Digitally signed, left untouched");
+    bus.subscribe<FileAnalyzeErrorEvent>([&](const FileAnalyzeErrorEvent& e) {
+        on_analysis_end(e.path, e.parent_container);
     });
 
     bus.subscribe<ContainerFinalizeCompleteEvent>([&](const ContainerFinalizeCompleteEvent& e) {
@@ -482,13 +476,14 @@ int main(int argc, char* argv[]) {
                              (settings.output_path.empty() ? " [replaced]" : " [OK]");
             }
 
+            const std::string name = name_of(e.path, e.parent_container);
             {
                 std::scoped_lock lock(g_console_mtx);
                 clear_line_internal();
 
                 std::cerr
                     << (e.replaced ? color::green() : color::yellow())
-                    << "[DONE] " << e.path.filename().string()
+                    << "[DONE] " << name
                     << " (" << e.original_size << " -> " << e.final_size << " bytes)"
                     << status_msg
                     << color::reset() << std::endl;
@@ -515,11 +510,11 @@ int main(int argc, char* argv[]) {
             c.size_after = e.final_size;
             container_results.push_back(std::move(c));
         }
-        on_finish(e.path.filename().string());
+        on_finish(e.path, e.parent_container);
     });
 
     bus.subscribe<ContainerFinalizeErrorEvent>([&](const ContainerFinalizeErrorEvent& e) {
-        Logger::log(LogLevel::Error, e.path.filename().string() + " " + e.error_message, "main");
+        Logger::log(LogLevel::Error, name_of(e.path, e.parent_container) + " " + e.error_message, "main");
 
         ContainerResult c;
         c.filename = e.path;
@@ -536,7 +531,7 @@ int main(int argc, char* argv[]) {
             container_results.push_back(std::move(c));
         }
 
-        on_finish(e.path.filename().string());
+        on_finish(e.path, e.parent_container);
     });
 
     std::filesystem::path executor_output_dir;
@@ -556,7 +551,7 @@ int main(int argc, char* argv[]) {
     if (g_stop_requested.load()) executor.request_stop();
 
     if (!settings.quiet) {
-        std::cerr << "\nCollecting files...\n\n" << std::flush;
+        std::cerr << "\n" << inputs.size() << (inputs.size() == 1 ? " file" : " files") << " to process\n\n" << std::flush;
     }
 
     // results under -o keep their paths relative to the input arguments
@@ -572,7 +567,7 @@ int main(int argc, char* argv[]) {
     // Final cleanup of the progress bar line
     if (!settings.quiet) {
         std::lock_guard<std::mutex> lock(g_console_mtx);
-        print_progress_bar_internal(work_total, work_total, "Completed.");
+        print_progress_bar_internal(progress, executor.is_stopped() ? "Stopped." : "Completed.");
         std::cerr << std::endl;
     }
 
@@ -615,15 +610,6 @@ int main(int argc, char* argv[]) {
 
     // export CSV if requested
     if (!settings.report_path.empty()) {
-        const auto chain = [&](std::optional<std::filesystem::path> container) {
-            std::string label;
-            for (std::size_t depth = 0; container && depth < 64; ++depth) {
-                label = container->filename().string() + (label.empty() ? "" : " > " + label);
-                const auto it = container_parents.find(container->string());
-                container = it == container_parents.end() ? std::nullopt : std::optional(it->second);
-            }
-            return label;
-        };
         for (auto& r : results) r.inside = chain(r.container_origin);
         for (auto& c : container_results) c.inside = chain(c.parent);
         export_csv_report(results,

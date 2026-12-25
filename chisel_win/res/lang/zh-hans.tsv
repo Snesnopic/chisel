@@ -109,7 +109,6 @@ Files are being processed. Stop and quit? Files not finished yet are left as the
 # separator between the parts of a run summary
 , 	，
 Stopping…	正在停止…
-Analyzing	正在分析
 Recompressing	正在再压缩
 {0} · dry run	{0} · 模拟运行
 Saved so far: {0}	目前已节省：{0}

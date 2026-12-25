@@ -109,7 +109,6 @@ Files are being processed. Stop and quit? Files not finished yet are left as the
 # separator between the parts of a run summary
 , 	, 
 Stopping…	Stoppar…
-Analyzing	Analyserar
 Recompressing	Omkomprimerar
 {0} · dry run	{0} · provkörning
 Saved so far: {0}	Sparat hittills: {0}

@@ -109,7 +109,6 @@ Files are being processed. Stop and quit? Files not finished yet are left as the
 # separator between the parts of a run summary
 , 	, 
 Stopping…	Deteniendo…
-Analyzing	Analizando
 Recompressing	Recomprimiendo
 {0} · dry run	{0} · simulación
 Saved so far: {0}	Ahorrado hasta ahora: {0}

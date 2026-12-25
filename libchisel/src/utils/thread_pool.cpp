@@ -62,8 +62,9 @@ ThreadPool::ThreadPool(unsigned threads) {
                         continue;
                     }
 
-                    task = std::move(tasks_.front());
-                    tasks_.pop_front();
+                    std::ranges::pop_heap(tasks_, runs_later);
+                    task = std::move(tasks_.back().run);
+                    tasks_.pop_back();
                 }
 
                 struct PendingGuard {
@@ -178,12 +179,8 @@ void ThreadPool::request_stop() {
     {
         std::unique_lock lock(queue_mutex_);
         stop_flag_.store(true, std::memory_order_release);
-        while (!tasks_.empty()) {
-            tasks_.pop_front();
-            if (pending_ > 0) {
-                pending_--;
-            }
-        }
+        pending_ -= std::min(pending_, tasks_.size());
+        tasks_.clear();
     }
     condition_.notify_all();
     idle_cv_.notify_all();

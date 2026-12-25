@@ -27,6 +27,11 @@ namespace fs = std::filesystem;
 
 namespace chisel {
     namespace {
+        // what a free worker takes first
+        constexpr unsigned kRankRebuild = 0;
+        constexpr unsigned kRankFile = 1;
+        constexpr unsigned kRankOpenInput = 2;
+
         /**
          * @brief A file's size and two independent checksums, enough to tell different contents apart.
          */
@@ -256,7 +261,7 @@ namespace chisel {
                 // once per folder: on Windows the call takes half a millisecond even when the folder is there
                 std::set<fs::path> made;
                 for (const auto &path: inputs) {
-                    if (stop_flag_.load(std::memory_order_relaxed)) return;
+                    if (stop_flag_.load(std::memory_order_relaxed)) break;
                     auto folder = destination_for(path).parent_path();
                     if (made.contains(folder)) continue;
                     fs::create_directories(folder, ec);
@@ -267,18 +272,19 @@ namespace chisel {
             }
         }
 
+        analysis_list_.clear();
+        work_list_.clear();
         input_stamps_.clear();
-        // inputs and everything found inside them are analyzed on the pool; a deque keeps the roots in place
+        // each input goes through every phase on the pool by itself; a deque keeps the roots in place
         std::deque<AnalysisRoot> analysis_roots;
         for (const auto &path: inputs) {
-            analysis_roots.emplace_back().path = path;
-        }
-        for (auto &root: analysis_roots) {
-            if (stop_flag_.load(std::memory_order_relaxed)) break;
-            schedule_analysis(root.path, std::nullopt, 0, false, nullptr, root);
+            auto& root = analysis_roots.emplace_back();
+            root.path = path;
+            std::error_code ec;
+            const auto size = fs::file_size(path, ec);
+            schedule_analysis({.path=path, .root=&root, .size=ec ? 0 : size});
         }
         pool_.wait_idle();
-        if (!stop_flag_.load(std::memory_order_relaxed)) process_work_list();
         report_unprocessed_files();
         report_unfinished_containers();
         if (stop_flag_.load(std::memory_order_relaxed)) return;
@@ -296,16 +302,24 @@ namespace chisel {
 
     bool ProcessorExecutor::changed_since_analysis(const fs::path& file) const {
         if (has_output_dir_ || dry_run_) return false;
-        const auto it = input_stamps_.find(file.string());
-        if (it == input_stamps_.end()) return false;
-        const auto now = stamp_of(file);
-        return !now || *now != it->second;
+        std::optional<FileStamp> before;
+        {
+            std::lock_guard lock(analysis_mutex_);
+            const auto it = input_stamps_.find(file.string());
+            if (it == input_stamps_.end()) return false;
+            before = it->second;
+        }
+        return stamp_of(file) != before;
     }
 
     void ProcessorExecutor::report_unprocessed_files() {
-        for (std::size_t index = 0; index < work_list_.size(); ++index) {
-            if (index < work_started_.size() && work_started_[index]) continue;
-            const auto& item = work_list_[index];
+        for (const auto& item : analysis_list_) {
+            if (item.started) continue;
+            event_bus_.publish(FileAnalyzeSkippedEvent{.path=item.path, .parent_container=item.parent,
+                                                       .reason=SkipReason::Interrupted, .message="Interrupted"});
+        }
+        for (const auto& item : work_list_) {
+            if (item.started) continue;
             event_bus_.publish(FileProcessSkippedEvent{.path=item.path, .parent_container=item.parent_container,
                                                        .reason=SkipReason::Interrupted, .message="Interrupted",
                                                        .is_container=item.is_container});
@@ -519,33 +533,47 @@ namespace chisel {
         }
     }
 
-    void ProcessorExecutor::schedule_analysis(const fs::path &path, const std::optional<fs::path>& parent,
-                                              const unsigned depth, const bool keep_pixel_format,
-                                              ContainerNode* parent_node, AnalysisRoot& root) {
+    void ProcessorExecutor::schedule_analysis(AnalysisItem item) {
+        AnalysisItem* queued = nullptr;
+        {
+            std::lock_guard lock(analysis_mutex_);
+            queued = &analysis_list_.emplace_back(std::move(item));
+        }
+        auto* container = queued->parent_node;
+        auto& root = *queued->root;
         ++root.outstanding;
+        if (container) ++container->pending;
+        // a file found inside a container goes with those to recompress: opening the next input would take more disk
+        const TaskOrder order{.rank=container ? kRankFile : kRankOpenInput, .cost=container ? container->path_cost : 0,
+                              .size=queued->size};
         try {
-            pool_.enqueue([this, path, parent, depth, keep_pixel_format, parent_node, &root](const stop_token st) {
+            pool_.enqueue([this, queued, container, &root](const stop_token st) {
+                // whatever happens to the file, its container stops waiting for it once nothing is left to do on it
+                Hold hold(this, container);
+                if (st.stop_requested() || stop_flag_.load(std::memory_order_relaxed)) return;
+                queued->started = true;
                 try {
-                    if (!st.stop_requested()) analyze_path(path, parent, depth, keep_pixel_format, parent_node, root);
+                    analyze_path(*queued, hold);
                 } catch (const std::exception& e) {
-                    Logger::log(LogLevel::Error, "Analysis error on " + path.string() + ": " + e.what(), "Executor");
+                    Logger::log(LogLevel::Error, "Analysis error on " + queued->path.string() + ": " + e.what(), "Executor");
                 } catch (...) {
-                    Logger::log(LogLevel::Error, "Unknown analysis error on " + path.string(), "Executor");
+                    Logger::log(LogLevel::Error, "Unknown analysis error on " + queued->path.string(), "Executor");
                 }
                 // the input's last analysis, after every one it queued
                 if (--root.outstanding == 0 && !st.stop_requested()) {
                     event_bus_.publish(InputAnalyzeCompleteEvent{root.path});
                 }
-            });
+            }, order);
         } catch (const std::runtime_error&) {
-            // the pool is stopping
-            --root.outstanding;
+            // the pool is stopping: the file is reported at the end of the run
         }
     }
 
-    void ProcessorExecutor::analyze_path(const fs::path &path, const std::optional<fs::path>& parent, const unsigned depth,
-                                         const bool keep_pixel_format, ContainerNode* parent_node, AnalysisRoot& root) {
-        if (stop_flag_.load(std::memory_order_relaxed)) return;
+    void ProcessorExecutor::analyze_path(const AnalysisItem& item, Hold& hold) {
+        const auto& path = item.path;
+        const auto& parent = item.parent;
+        const unsigned depth = item.depth;
+        ContainerNode* parent_node = item.parent_node;
 
         if (depth > kMaxNestingDepth) {
             Logger::log(LogLevel::Error,
@@ -563,7 +591,10 @@ namespace chisel {
         }
 
         // nothing can shrink an empty file, and processors take an empty output for a failure
-        if (std::error_code size_ec; fs::file_size(path, size_ec) == 0 && !size_ec) {
+        std::error_code size_ec;
+        const auto found_size = fs::file_size(path, size_ec);
+        const std::uintmax_t size = size_ec ? 0 : found_size;
+        if (size == 0 && !size_ec) {
             event_bus_.publish(FileAnalyzeSkippedEvent{.path=path, .parent_container=parent, .reason=SkipReason::Empty, .message="Empty file"});
             return;
         }
@@ -605,15 +636,11 @@ namespace chisel {
             return;
         }
 
-        const fs::path& current_path = path;
-        bool scheduled_for_extraction = false;
-        bool scheduled_for_recompression = false;
         std::optional<ExtractedContent> content;
-        ContainerNode* node = nullptr;
         if (processor->can_extract_contents()) {
             std::optional<std::string> extraction_error;
             try {
-                content = processor->prepare_extraction(current_path);
+                content = processor->prepare_extraction(path);
             } catch (const Interrupted&) {
                 event_bus_.publish(FileAnalyzeSkippedEvent{.path=path, .parent_container=parent, .reason=SkipReason::Interrupted, .message="Interrupted"});
                 return;
@@ -630,6 +657,14 @@ namespace chisel {
                 std::error_code ec;
                 content->original_size = fs::file_size(content->original_path, ec);
                 if (ec) content->original_size = 0;
+                std::vector<std::uintmax_t> sizes;
+                sizes.reserve(content->extracted_files.size());
+                std::uintmax_t contents_size = 0;
+                for (const auto& child : content->extracted_files) {
+                    const auto child_size = fs::file_size(child, ec);
+                    contents_size += sizes.emplace_back(ec ? 0 : child_size);
+                }
+                ContainerNode* node = nullptr;
                 {
                     std::lock_guard lock(analysis_mutex_);
                     node = &containers_.emplace_back();
@@ -640,14 +675,26 @@ namespace chisel {
                     node->path_cost = (content->rebuild_cost ? content->rebuild_cost : content->original_size) +
                                       (parent_node ? parent_node->path_cost : 0);
                 }
-                if (parent_node) ++parent_node->pending;
+                // the container around it now waits for its rebuild, which can't start before the end of this block
+                hold.hand_on();
+                const Hold contents_hold(this, node);
                 // announced before its contents, whose analysis starts on other threads right away
-                event_bus_.publish(FileAnalyzeCompleteEvent{.path=path, .parent_container=parent, .extracted=true, .scheduled=processor->can_recompress(), .num_children=content->extracted_files.size(), .depth=depth, .root=root.path});
-                for (const auto &child: content->extracted_files) {
-                    schedule_analysis(child, path, depth + 1, content->fixed_pixel_format.contains(child), node, root);
+                event_bus_.publish(FileAnalyzeCompleteEvent{.path=path, .parent_container=parent, .extracted=true, .scheduled=processor->can_recompress(), .num_children=content->extracted_files.size(), .depth=depth, .root=item.root->path, .size=size, .contents_size=contents_size});
+                for (std::size_t i = 0; i < sizes.size(); ++i) {
+                    const auto& child = content->extracted_files[i];
+                    schedule_analysis({.path=child, .parent=path, .depth=depth + 1,
+                                       .keep_pixel_format=content->fixed_pixel_format.contains(child),
+                                       .parent_node=node, .root=item.root, .size=sizes[i]});
                 }
-                scheduled_for_extraction = true;
-            } else if (processor->can_recompress()) {
+                if (processor->can_recompress()) {
+                    // it's rebuilt on its own recompressed bytes
+                    ++node->pending;
+                    schedule_work({.path=path, .parent_container=parent, .is_container=true,
+                                   .keep_pixel_format=item.keep_pixel_format, .waiting=node}, size);
+                }
+                return;
+            }
+            if (processor->can_recompress()) {
                 // not a skip: the file itself is still recompressed below
                 Logger::log(LogLevel::Debug, "Prepare_extraction resulted in no elements for " + path.string(), "Executor");
             } else if (extraction_error) {
@@ -659,267 +706,242 @@ namespace chisel {
             }
         }
         if (processor->can_recompress()) {
-            // a container rebuilds on its own recompressed bytes, and the rest goes into its container
-            ContainerNode* waiting = scheduled_for_extraction ? node : parent_node;
-            if (waiting) ++waiting->pending;
-            std::uintmax_t priority = waiting ? waiting->path_cost : 0;
-            if (!waiting) {
-                std::error_code ec;
-                priority = fs::file_size(current_path, ec);
-            }
-            std::lock_guard lock(analysis_mutex_);
-            work_list_.push_back({.path=current_path, .parent_container=parent, .is_container=scheduled_for_extraction,
-                                  .keep_pixel_format=keep_pixel_format, .waiting=waiting, .priority=priority});
-            scheduled_for_recompression = true;
-        }
-        // a container was announced before its contents
-        if (scheduled_for_extraction) return;
-        if (scheduled_for_recompression) {
-            event_bus_.publish(FileAnalyzeCompleteEvent{.path=path, .parent_container=parent, .extracted=false, .scheduled=true, .num_children=0, .depth=depth, .root=root.path});
+            event_bus_.publish(FileAnalyzeCompleteEvent{.path=path, .parent_container=parent, .extracted=false, .scheduled=true, .num_children=0, .depth=depth, .root=item.root->path, .size=size});
+            schedule_work({.path=path, .parent_container=parent, .keep_pixel_format=item.keep_pixel_format,
+                           .waiting=hold.hand_on()}, size);
         } else {
             Logger::log(LogLevel::Debug, "File ignored: " + path.string(), "Executor");
             event_bus_.publish(FileAnalyzeSkippedEvent{.path=path, .parent_container=parent, .reason=SkipReason::NothingToDo, .message="No operations available"});
         }
     }
 
-    void ProcessorExecutor::process_work_list() {
-        // containers with nothing to wait for go first, the costliest of them first
-        std::vector<ContainerNode*> ready;
-        for (auto& node : containers_) {
-            if (node.pending.load() == 0) ready.push_back(&node);
+    void ProcessorExecutor::schedule_work(WorkItem item, const std::uintmax_t size) {
+        // what waits on it: its containers' rebuilds, or its own size
+        const TaskOrder order{.rank=kRankFile, .cost=item.waiting ? item.waiting->path_cost : size, .size=size};
+        WorkItem* queued = nullptr;
+        {
+            std::lock_guard lock(analysis_mutex_);
+            queued = &work_list_.emplace_back(std::move(item));
         }
-        std::ranges::stable_sort(ready, std::ranges::greater{}, &ContainerNode::path_cost);
-        for (auto* node : ready) {
-            schedule_finalize(*node, false);
-        }
-
-        // the files the most rebuilding waits on first, so that it can start while the rest is recompressed
-        std::ranges::stable_sort(work_list_, std::ranges::greater{}, &WorkItem::priority);
-        work_started_.assign(work_list_.size(), 0);
-        for (std::size_t index = 0; index < work_list_.size(); ++index) {
-            if (stop_flag_.load(std::memory_order_relaxed)) break;
-            const auto& item = work_list_[index];
-            pool_.enqueue([this, item, index](stop_token st) {
-                work_started_[index] = 1;
+        try {
+            pool_.enqueue([this, queued](const stop_token st) {
+                queued->started = true;
                 // the container waiting for this file can go on once it's done, whatever happened to it
-                struct ReleaseGuard {
-                    ProcessorExecutor* executor;
-                    ContainerNode* node;
-                    ~ReleaseGuard() { executor->release(node); }
-                } release_guard{.executor=this, .node=item.waiting};
-                const auto& file = item.path;
-                const auto& parent_container = item.parent_container;
-                const bool nested = parent_container.has_value();
-                ProcessingOptions options = m_options;
-                options.keep_pixel_format = item.keep_pixel_format;
-                if (st.stop_requested()) {
-                    event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Interrupted, .message="Interrupted", .is_container=item.is_container});
-                    return;
-                }
-                event_bus_.publish(FileProcessStartEvent{.path=file, .parent_container=parent_container, .is_container=item.is_container});
-
-                // collect all candidates
-                auto candidates = registry_.find_by_mime(MimeDetector::detect(file));
-                if (candidates.empty()) {
-                    candidates = registry_.find_by_extension(file.extension().string());
-                }
-                if (candidates.empty()) {
-                    Logger::log(LogLevel::Warning, "No processor for " + file.string(), "Executor");
-                    event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Unsupported, .message="Unsupported format", .is_container=item.is_container});
-                    return;
-                }
-
-                auto safe_size = [](const fs::path &p) {
-                    std::error_code ec;
-                    const auto s = fs::file_size(p, ec);
-                    return ec ? 0ull : s;
-                };
-
-                try {
-                    const auto orig_size = safe_size(file);
-                    auto start = std::chrono::steady_clock::now();
-                    const std::string job_suffix = RandomUtils::random_suffix();
-
-                    fs::path final_temp_path;
-                    uintmax_t new_size = 0;
-                    bool success = false;
-
-                    fs::path current = file;
-                    fs::path last_tmp;
-                    bool pipeline_ok = true;
-                    struct LastTmpGuard {
-                        fs::path& path;
-                        bool release = false;
-                        ~LastTmpGuard() {
-                            if (!release && !path.empty()) {
-                                std::error_code ec;
-                                fs::remove(path, ec);
-                            }
-                        }
-                    } last_tmp_guard{.path=last_tmp, .release=false};
-
-                    for (std::size_t i = 0; i < candidates.size(); ++i) {
-                        if (st.stop_requested()) {
-                            pipeline_ok = false;
-                            break;
-                        }
-
-                        fs::path tmp = temp_dir_for(file, nested) / (short_name(file) += "_" + job_suffix + ".pipe." + std::to_string(i) + ".tmp");
-                        struct TempFileGuard {
-                            fs::path path;
-                            bool release = false;
-                            ~TempFileGuard() {
-                                if (!release && !path.empty()) {
-                                    std::error_code ec;
-                                    fs::remove(path, ec);
-                                }
-                            }
-                        } tmp_guard{.path=tmp, .release=false};
-
-                        bool stage_ok;
-                        try {
-                            candidates[i]->recompress(current, tmp, options);
-                            stage_ok = safe_size(tmp) > 0;
-                        } catch (const Interrupted&) {
-                            throw;
-                        } catch (const std::exception& e) {
-                            Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
-                                        std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
-                                        ": " + e.what(), "Executor");
-                            stage_ok = false;
-                        } catch (...) {
-                            Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
-                                        std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
-                                        " with a non-standard exception", "Executor");
-                            stage_ok = false;
-                        }
-
-                        if (!stage_ok) {
-                            // a later stage failing still leaves the previous stage's
-                            // (already smaller) output usable; only bail out entirely
-                            // if nothing has succeeded yet
-                            if (last_tmp.empty()) {
-                                pipeline_ok = false;
-                            } else {
-                                Logger::log(LogLevel::Debug, "Falling back to stage " + std::to_string(i - 1) +
-                                            "'s output for " + file.string(), "Executor");
-                            }
-                            break;
-                        }
-
-                        tmp_guard.release = true; // file is good, don't delete yet
-                        if (current != file) {
-                            std::error_code ec;
-                            fs::remove(current, ec);
-                        }
-                        current = tmp;
-                        last_tmp = tmp;
-                    }
-
-                    if (pipeline_ok && !last_tmp.empty()) {
-                        new_size = safe_size(last_tmp);
-                        // accept the recompressed file only if it is smaller than the original
-                        // and, if checksum verification is enabled, the raw checksums match
-                        const bool size_improved = (new_size > 0 && new_size < orig_size);
-                        // only a result that gets kept needs checking
-                        const bool checksum_ok = !size_improved || !m_options.verify_checksums ||
-                            candidates[0]->raw_equal(file, last_tmp);
-
-                        if (size_improved && checksum_ok) {
-                            final_temp_path = last_tmp;
-                            success = true;
-                            last_tmp_guard.release = true; // ownership transferred to final_temp_path
-                        } else {
-                            std::error_code ec;
-                            fs::remove(last_tmp, ec);
-                            if (!checksum_ok && !nested && changed_since_analysis(file)) {
-                                // the check read the file as it is now, not as it was analyzed
-                                Logger::log(LogLevel::Warning, "Changed during the run, left as is: " + file.string(), "Executor");
-                                event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::ChangedDuringRun, .message="Changed during the run", .is_container=item.is_container});
-                            } else if (!checksum_ok) {
-                                event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Integrity check failed: the result doesn't match the original, which is kept", .is_container=item.is_container});
-                            } else {
-                                Logger::log(LogLevel::Debug, "No size improvement, keeping original: " + file.string(), "Executor");
-                                event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::NoImprovement, .message="No size improvement", .is_container=item.is_container});
-                            }
-                        }
-                    } else if (!st.stop_requested()) {
-                        auto err = std::error_code{};
-                        if (!last_tmp.empty()) fs::remove(last_tmp, err);
-                        event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Pipeline failed", .is_container=item.is_container});
-                    }
-
-                    auto end = std::chrono::steady_clock::now();
-                    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
-
-                    if (success) {
-                        std::optional<std::pair<fs::path, bool>> move_result;
-                        fs::path result_path;
-                        bool changed = false;
-                        if (item.is_container) {
-                            // Phase 3 rebuilds on it and decides what, if anything, replaces the original
-                            if (auto kept = keep_for_finalize(file, final_temp_path)) {
-                                result_path = *kept;
-                                move_result.emplace(file, false);
-                            }
-                        } else if (!nested && changed_since_analysis(file)) {
-                            changed = true;
-                            std::error_code rm_ec;
-                            fs::remove(final_temp_path, rm_ec);
-                        } else if ((move_result = move_to_destination(file, final_temp_path, nested))) {
-                            result_path = move_result->first;
-                        }
-                        if (changed) {
-                            Logger::log(LogLevel::Warning, "Changed during the run, left as is: " + file.string(), "Executor");
-                            event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::ChangedDuringRun, .message="Changed during the run", .is_container=item.is_container});
-                        } else if (move_result) {
-                            {
-                                std::lock_guard<std::mutex> lock(recompressed_paths_mutex_);
-                                recompressed_paths_[file.string()] = result_path;
-                            }
-                            event_bus_.publish(FileProcessCompleteEvent{
-                                .path=file,
-                                .parent_container=parent_container,
-                                .destination=move_result->first,
-                                .original_size=orig_size,
-                                .new_size=new_size,
-                                .replaced=move_result->second,
-                                .duration=duration,
-                                .is_container=item.is_container
-                            });
-                        } else {
-                            event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Failed to move optimized file", .is_container=item.is_container});
-                        }
-                    } else if (st.stop_requested()) {
-                        event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Interrupted, .message="Interrupted", .is_container=item.is_container});
-                    }
-                } catch (const Interrupted&) {
-                    event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Interrupted, .message="Interrupted", .is_container=item.is_container});
-                } catch (const std::exception &e) {
-                    Logger::log(LogLevel::Error, "Error on " + file.string() + ": " + std::string(e.what()), "Executor");
-                    event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message=e.what(), .is_container=item.is_container});
-                } catch (...) {
-                    Logger::log(LogLevel::Error, "Unknown error on " + file.string(), "Executor");
-                    event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Unknown non-standard exception", .is_container=item.is_container});
-                }
-            });
+                const Hold hold(this, queued->waiting);
+                recompress_file(*queued, st);
+            }, order);
+        } catch (const std::runtime_error&) {
+            // the pool is stopping: the file is reported at the end of the run
         }
-        pool_.wait_idle();
     }
 
-    void ProcessorExecutor::schedule_finalize(ContainerNode& node, const bool front) {
-        auto task = [this, &node](const stop_token st) {
-            if (st.stop_requested()) return;
-            finalize_container(node);
-            release(node.parent);
+    void ProcessorExecutor::recompress_file(const WorkItem& item, const stop_token st) {
+        const auto& file = item.path;
+        const auto& parent_container = item.parent_container;
+        const bool nested = parent_container.has_value();
+        ProcessingOptions options = m_options;
+        options.keep_pixel_format = item.keep_pixel_format;
+        if (st.stop_requested()) {
+            event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Interrupted, .message="Interrupted", .is_container=item.is_container});
+            return;
+        }
+        event_bus_.publish(FileProcessStartEvent{.path=file, .parent_container=parent_container, .is_container=item.is_container});
+
+        // collect all candidates
+        auto candidates = registry_.find_by_mime(MimeDetector::detect(file));
+        if (candidates.empty()) {
+            candidates = registry_.find_by_extension(file.extension().string());
+        }
+        if (candidates.empty()) {
+            Logger::log(LogLevel::Warning, "No processor for " + file.string(), "Executor");
+            event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Unsupported, .message="Unsupported format", .is_container=item.is_container});
+            return;
+        }
+
+        auto safe_size = [](const fs::path &p) {
+            std::error_code ec;
+            const auto s = fs::file_size(p, ec);
+            return ec ? 0ull : s;
         };
+
+        try {
+            const auto orig_size = safe_size(file);
+            auto start = std::chrono::steady_clock::now();
+            const std::string job_suffix = RandomUtils::random_suffix();
+
+            fs::path final_temp_path;
+            uintmax_t new_size = 0;
+            bool success = false;
+
+            fs::path current = file;
+            fs::path last_tmp;
+            bool pipeline_ok = true;
+            struct LastTmpGuard {
+                fs::path& path;
+                bool release = false;
+                ~LastTmpGuard() {
+                    if (!release && !path.empty()) {
+                        std::error_code ec;
+                        fs::remove(path, ec);
+                    }
+                }
+            } last_tmp_guard{.path=last_tmp, .release=false};
+
+            for (std::size_t i = 0; i < candidates.size(); ++i) {
+                if (st.stop_requested()) {
+                    pipeline_ok = false;
+                    break;
+                }
+
+                fs::path tmp = temp_dir_for(file, nested) / (short_name(file) += "_" + job_suffix + ".pipe." + std::to_string(i) + ".tmp");
+                struct TempFileGuard {
+                    fs::path path;
+                    bool release = false;
+                    ~TempFileGuard() {
+                        if (!release && !path.empty()) {
+                            std::error_code ec;
+                            fs::remove(path, ec);
+                        }
+                    }
+                } tmp_guard{.path=tmp, .release=false};
+
+                bool stage_ok;
+                try {
+                    candidates[i]->recompress(current, tmp, options);
+                    stage_ok = safe_size(tmp) > 0;
+                } catch (const Interrupted&) {
+                    throw;
+                } catch (const std::exception& e) {
+                    Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
+                                std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
+                                ": " + e.what(), "Executor");
+                    stage_ok = false;
+                } catch (...) {
+                    Logger::log(LogLevel::Warning, "Pipeline stage " + std::to_string(i) + " (" +
+                                std::string(candidates[i]->get_name()) + ") failed for " + file.string() +
+                                " with a non-standard exception", "Executor");
+                    stage_ok = false;
+                }
+
+                if (!stage_ok) {
+                    // a later stage failing still leaves the previous stage's
+                    // (already smaller) output usable; only bail out entirely
+                    // if nothing has succeeded yet
+                    if (last_tmp.empty()) {
+                        pipeline_ok = false;
+                    } else {
+                        Logger::log(LogLevel::Debug, "Falling back to stage " + std::to_string(i - 1) +
+                                    "'s output for " + file.string(), "Executor");
+                    }
+                    break;
+                }
+
+                tmp_guard.release = true; // file is good, don't delete yet
+                if (current != file) {
+                    std::error_code ec;
+                    fs::remove(current, ec);
+                }
+                current = tmp;
+                last_tmp = tmp;
+            }
+
+            if (pipeline_ok && !last_tmp.empty()) {
+                new_size = safe_size(last_tmp);
+                // accept the recompressed file only if it is smaller than the original
+                // and, if checksum verification is enabled, the raw checksums match
+                const bool size_improved = (new_size > 0 && new_size < orig_size);
+                // only a result that gets kept needs checking
+                const bool checksum_ok = !size_improved || !m_options.verify_checksums ||
+                    candidates[0]->raw_equal(file, last_tmp);
+
+                if (size_improved && checksum_ok) {
+                    final_temp_path = last_tmp;
+                    success = true;
+                    last_tmp_guard.release = true; // ownership transferred to final_temp_path
+                } else {
+                    std::error_code ec;
+                    fs::remove(last_tmp, ec);
+                    if (!checksum_ok && !nested && changed_since_analysis(file)) {
+                        // the check read the file as it is now, not as it was analyzed
+                        Logger::log(LogLevel::Warning, "Changed during the run, left as is: " + file.string(), "Executor");
+                        event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::ChangedDuringRun, .message="Changed during the run", .is_container=item.is_container});
+                    } else if (!checksum_ok) {
+                        event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Integrity check failed: the result doesn't match the original, which is kept", .is_container=item.is_container});
+                    } else {
+                        Logger::log(LogLevel::Debug, "No size improvement, keeping original: " + file.string(), "Executor");
+                        event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::NoImprovement, .message="No size improvement", .is_container=item.is_container});
+                    }
+                }
+            } else if (!st.stop_requested()) {
+                auto err = std::error_code{};
+                if (!last_tmp.empty()) fs::remove(last_tmp, err);
+                event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Pipeline failed", .is_container=item.is_container});
+            }
+
+            auto end = std::chrono::steady_clock::now();
+            auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
+
+            if (success) {
+                std::optional<std::pair<fs::path, bool>> move_result;
+                fs::path result_path;
+                bool changed = false;
+                if (item.is_container) {
+                    // Phase 3 rebuilds on it and decides what, if anything, replaces the original
+                    if (auto kept = keep_for_finalize(file, final_temp_path)) {
+                        result_path = *kept;
+                        move_result.emplace(file, false);
+                    }
+                } else if (!nested && changed_since_analysis(file)) {
+                    changed = true;
+                    std::error_code rm_ec;
+                    fs::remove(final_temp_path, rm_ec);
+                } else if ((move_result = move_to_destination(file, final_temp_path, nested))) {
+                    result_path = move_result->first;
+                }
+                if (changed) {
+                    Logger::log(LogLevel::Warning, "Changed during the run, left as is: " + file.string(), "Executor");
+                    event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::ChangedDuringRun, .message="Changed during the run", .is_container=item.is_container});
+                } else if (move_result) {
+                    {
+                        std::lock_guard<std::mutex> lock(recompressed_paths_mutex_);
+                        recompressed_paths_[file.string()] = result_path;
+                    }
+                    event_bus_.publish(FileProcessCompleteEvent{
+                        .path=file,
+                        .parent_container=parent_container,
+                        .destination=move_result->first,
+                        .original_size=orig_size,
+                        .new_size=new_size,
+                        .replaced=move_result->second,
+                        .duration=duration,
+                        .is_container=item.is_container
+                    });
+                } else {
+                    event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Failed to move optimized file", .is_container=item.is_container});
+                }
+            } else if (st.stop_requested()) {
+                event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Interrupted, .message="Interrupted", .is_container=item.is_container});
+            }
+        } catch (const Interrupted&) {
+            event_bus_.publish(FileProcessSkippedEvent{.path=file, .parent_container=parent_container, .reason=SkipReason::Interrupted, .message="Interrupted", .is_container=item.is_container});
+        } catch (const std::exception &e) {
+            Logger::log(LogLevel::Error, "Error on " + file.string() + ": " + std::string(e.what()), "Executor");
+            event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message=e.what(), .is_container=item.is_container});
+        } catch (...) {
+            Logger::log(LogLevel::Error, "Unknown error on " + file.string(), "Executor");
+            event_bus_.publish(FileProcessErrorEvent{.path=file, .parent_container=parent_container, .error_message="Unknown non-standard exception", .is_container=item.is_container});
+        }
+    }
+
+    void ProcessorExecutor::schedule_finalize(ContainerNode& node) {
         try {
             // a container ready to be rebuilt is what its parent, and the end of the run, wait for
-            if (front) {
-                pool_.enqueue_front(std::move(task));
-            } else {
-                pool_.enqueue(std::move(task));
-            }
+            pool_.enqueue([this, &node](const stop_token st) {
+                // files a stop left out count as done too
+                if (st.stop_requested() || stop_flag_.load(std::memory_order_relaxed)) return;
+                finalize_container(node);
+                release(node.parent);
+            }, {.rank=kRankRebuild, .cost=node.path_cost});
         } catch (const std::runtime_error&) {
             // the pool is stopping: the containers left are cleaned up at the end of the run
         }

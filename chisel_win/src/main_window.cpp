@@ -827,8 +827,7 @@ namespace chisel_win {
         };
         const std::wstring threads = trn(L"{0} thread", L"{0} threads", st.threads ? st.threads : settings_.threads);
         if (st.running) {
-            const wchar_t* phase = st.stopping ? tr(L"Stopping…") : st.phase == chisel_app::Phase::Analyzing ? tr(L"Analyzing") : tr(L"Recompressing");
-            left_text(phase, p.text, f.ui_small_semibold);
+            left_text(st.stopping ? tr(L"Stopping…") : tr(L"Recompressing"), p.text, f.ui_small_semibold);
             left_text(trn(L"{1} of {0} file", L"{1} of {0} files", st.run_total, {std::to_wstring(st.run_done)}), p.text2, f.ui_small);
             const RECT track{x, (status_rc_.top + status_rc_.bottom) / 2 - s(2), x + s(200), (status_rc_.top + status_rc_.bottom) / 2 + s(2)};
             fill_round_rect(dc, track, s(2), p.bar_track);

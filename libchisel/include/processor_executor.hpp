@@ -27,6 +27,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
+#include <utility>
 #include "event_bus.hpp"
 #include "thread_pool.hpp"
 
@@ -34,13 +35,17 @@ namespace chisel {
 /**
  * @brief Coordinates parallel analysis, recompression, and container finalization across a ThreadPool.
  *
- * @details ProcessorExecutor coordinates the three main phases of chisel:
- * - Phase 1: Analysis of input files and of the containers found in them, on the ThreadPool.
- * - Phase 2: Recompression of eligible files on the ThreadPool, every processor of a format
+ * @details Every file goes through up to three phases, all on the same ThreadPool:
+ * - Phase 1: Analysis of the file, which extracts what a container holds.
+ * - Phase 2: Recompression if it's eligible, by every processor of its format
  * chained in registration order (the output of one is the input of the next).
- * - Phase 3: Finalization (re-assembly) of containers, on the same ThreadPool
- * and overlapping Phase 2: each container is rebuilt as soon as the files and
+ * - Phase 3: Finalization (re-assembly) if it's a container, as soon as the files and
  * containers found inside it, and its own recompression, are done.
+ *
+ * Files don't wait for each other: some are recompressed while others are still analyzed.
+ * A free worker takes a container ready to be rebuilt first, then a file already extracted
+ * or analyzed, and only then opens the next input, the largest first, so that few
+ * containers are open at the same time.
  *
  * It uses a ProcessorRegistry to discover processors, a ThreadPool to
  * parallelize work, and an EventBus to publish progress and results.
@@ -105,7 +110,22 @@ public:
 
 private:
     struct ContainerNode;
-    struct AnalysisRoot;
+    struct AnalysisItem;
+    struct WorkItem;
+
+    /**
+     * @brief Counts as one thing its container waits for, until it's destroyed or handed on.
+     */
+    struct Hold {
+        ProcessorExecutor* executor;
+        ContainerNode* node;
+        Hold(ProcessorExecutor* e, ContainerNode* n) : executor(e), node(n) {}
+        Hold(const Hold&) = delete;
+        Hold& operator=(const Hold&) = delete;
+        ~Hold() { executor->release(node); }
+        /// @brief Hands the count on to what the container waits for next.
+        ContainerNode* hand_on() { return std::exchange(node, nullptr); }
+    };
 
     /**
      * @brief Maximum allowed container recursion depth (256) to prevent stack or temp-space exhaustion.
@@ -119,38 +139,33 @@ private:
     /**
      * @brief Phase 1: validates a file, extracts container children, or queues it for Phase 2 recompression.
      *
-     * If it's a file, it's added to work_list_.
      * If it's a container, its contents are extracted, the container is added to containers_,
      * and each extracted file is queued for analysis on the ThreadPool.
      *
-     * @param path The file or directory path to analyze.
-     * @param parent The parent container path if this is an extracted file.
-     * @param depth Current container nesting depth (0 for top-level inputs).
-     * @param keep_pixel_format True for an image whose color type and bit depth its container declares.
-     * @param parent_node The parent container's node if this is an extracted file.
-     * @param root The top-level input the path was found in.
+     * @param item The file to analyze.
+     * @param hold What makes its container wait for it, handed on to its recompression or its own rebuild.
      */
-    void analyze_path(const std::filesystem::path& path, const std::optional<std::filesystem::path>& parent,
-                      unsigned depth, bool keep_pixel_format, ContainerNode* parent_node, AnalysisRoot& root);
-
-    /// @brief Enqueues analyze_path() and emits InputAnalyzeCompleteEvent when a root's tree finishes.
-    void schedule_analysis(const std::filesystem::path& path, const std::optional<std::filesystem::path>& parent,
-                           unsigned depth, bool keep_pixel_format, ContainerNode* parent_node, AnalysisRoot& root);
+    void analyze_path(const AnalysisItem& item, Hold& hold);
 
     /**
-     * @brief Runs Phase 2 recompression and overlapping Phase 3 container finalization until idle.
+     * @brief Enqueues analyze_path(), which its container waits for from now on.
      *
-     * Files are recompressed through their processors in registration order, the files that the most
-     * rebuilding work waits on first. A container is rebuilt as soon as it has nothing left to wait
-     * for, ahead of the files still waiting.
+     * Emits InputAnalyzeCompleteEvent when a root's tree finishes.
      */
-    void process_work_list();
+    void schedule_analysis(AnalysisItem item);
 
     /**
-     * @brief Enqueues finalize_container() for a ready container and releases its parent on completion.
-     * @param front Whether it goes ahead of the tasks already waiting.
+     * @brief Enqueues recompress_file() for a file whose container already waits for it.
+     *
+     * The files that the most rebuilding work waits on go first, and among them the largest.
      */
-    void schedule_finalize(ContainerNode& node, bool front = true);
+    void schedule_work(WorkItem item, std::uintmax_t size);
+
+    /// @brief Phase 2: recompresses a file through its processors in registration order.
+    void recompress_file(const WorkItem& item, stop_token st);
+
+    /// @brief Enqueues finalize_container() for a ready container and releases its parent on completion.
+    void schedule_finalize(ContainerNode& node);
 
     /// @brief Decrements a container's pending count and enqueues finalization when it reaches zero.
     void release(ContainerNode* node);
@@ -171,7 +186,7 @@ private:
     /// @brief Checks whether an in-place input's size or mtime changed since Phase 1 analysis.
     [[nodiscard]] bool changed_since_analysis(const std::filesystem::path& file) const;
 
-    /// @brief Emits FileProcessSkippedEvent (Interrupted) for work items Phase 2 never started.
+    /// @brief Emits skipped events (Interrupted) for the files whose analysis or recompression never started.
     void report_unprocessed_files();
 
     /// @brief Logs and emits ContainerFinalizeSkippedEvent (ChangedDuringRun) for a modified container.
@@ -205,7 +220,9 @@ private:
         ExtractedContent content;
         bool nested = false;                 ///< True if the container was itself extracted from another container
         ContainerNode* parent = nullptr;     ///< The container this one was extracted from, if any
-        std::atomic<std::size_t> pending{0}; ///< Files and containers inside it, and its own recompression, not done yet
+        /// What it still waits for: its own analysis, the files and containers inside it from the moment
+        /// they're queued for analysis, and its own recompression. Only what is counted can add to it.
+        std::atomic<std::size_t> pending{1};
         std::uintmax_t path_cost = 0;        ///< Estimated work of rebuilding it and every container it's in
         bool finalized = false;              ///< Set once Phase 3 has taken it up
     };
@@ -215,7 +232,18 @@ private:
         std::filesystem::path path;
         std::atomic<std::size_t> outstanding{0}; ///< Analyses of this input not finished yet
     };
-    std::mutex analysis_mutex_; ///< Guards containers_ and work_list_ while Phase 1 runs on the ThreadPool
+    /// @brief Describes a single Phase 1 analysis task.
+    struct AnalysisItem {
+        std::filesystem::path path;                  ///< Path to the file to analyze
+        std::optional<std::filesystem::path> parent; ///< Path of the container this file was extracted from, if any
+        unsigned depth = 0;                          ///< Container nesting depth (0 for top-level inputs)
+        bool keep_pixel_format = false;              ///< True if its container declares the image's color type and bit depth
+        ContainerNode* parent_node = nullptr;        ///< The container this file was extracted from, if any
+        AnalysisRoot* root = nullptr;                ///< The top-level input the file was found in
+        std::uintmax_t size = 0;                     ///< Size of the file, for its place in the queue
+        bool started = false;                        ///< Set once its task runs
+    };
+    mutable std::mutex analysis_mutex_; ///< Guards containers_, analysis_list_, work_list_ and input_stamps_
     /// @brief Describes a single Phase 2 recompression task and its scheduling priority.
     struct WorkItem {
         std::filesystem::path path;                            ///< Path to the file to be processed
@@ -223,11 +251,11 @@ private:
         bool is_container = false;                             ///< True if this item is the intermediate recompression of a container
         bool keep_pixel_format = false;                        ///< True if its container declares the image's color type and bit depth
         ContainerNode* waiting = nullptr;                      ///< The container that waits for it: its own if is_container, else its parent
-        std::uintmax_t priority = 0;                           ///< Estimated work waiting on it: its containers' rebuilds, or its own size
+        bool started = false;                                  ///< Set once its task runs
     };
-    std::vector<WorkItem> work_list_;///< (Phase 1->2) Files to be recompressed
-    std::vector<std::uint8_t> work_started_; ///< (Phase 2) Set by each file's task once it runs, by index in work_list_
-    std::unordered_map<std::string, FileStamp> input_stamps_; ///< (Phase 1->3) Inputs to replace in place, as analysis found them; guarded by analysis_mutex_ in Phase 1
+    std::deque<AnalysisItem> analysis_list_; ///< (Phase 1) Every file queued for analysis; a deque keeps items in place
+    std::deque<WorkItem> work_list_;         ///< (Phase 2) Every file queued for recompression; a deque keeps items in place
+    std::unordered_map<std::string, FileStamp> input_stamps_; ///< (Phase 1->3) Inputs to replace in place, as analysis found them
 
     /**
      * @brief Maps pre-recompression paths to their Phase 2 output (or kept) locations for Phase 3.

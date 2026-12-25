@@ -230,7 +230,7 @@ On the Mac: fox 1.0.0 with the external tools available there, Leanify `dc557c4`
 
 ## How it works
 
-`chisel` scans the input files to understand their format. If a `Processor` is found for the input, the file goes through a pipeline with 3 phases:
+`chisel` scans the input files to understand their format. If a `Processor` is found for the input, the file goes through a pipeline with 3 phases. Files don't wait for each other: the first ones are recompressed, and rebuilt, while others are still to be opened, and few archives are extracted at the same time.
 
 **Phase 1: Extraction and discovery**
 The system identifies files whose compatible `Processor`s are flagged as containers. This includes traditional archives (like ZIP or Tar), PDF documents, and even audio files (like MP3 or FLAC) that contain embedded cover art within their ID3/APE tags. These internal files are extracted to a temporary location and exposed to the pipeline recursively. This means `chisel` is perfectly capable of compressing an image inside a ZIP archive, inside another ZIP archive.
@@ -243,7 +243,7 @@ If multiple processors are registered for the same file type, they are chained: 
 If, at the end of this phase, the recompressed file is not strictly smaller than its original counterpart, the new file is discarded and the original is preserved.
 
 **Phase 3: Finalization**
-All files that were originally classified as containers, and whose contents were extracted in Phase 1, are rebuilt. The `Processor` will repack the container using the newly optimized internal files, preserving the original structure. Each container is rebuilt as soon as everything found inside it has been processed, while Phase 2 goes on with the other files. In a PDF, streams that are byte for byte the same, like the fonts and images repeated in documents put together from several files, are kept once. A rebuilt PDF, zip-based file or archive is read back and compared with its source before it replaces the original; if they differ, the original is kept and the error is logged.
+All files that were originally classified as containers, and whose contents were extracted in Phase 1, are rebuilt. The `Processor` will repack the container using the newly optimized internal files, preserving the original structure. Each container is rebuilt as soon as everything found inside it has been processed. In a PDF, streams that are byte for byte the same, like the fonts and images repeated in documents put together from several files, are kept once. A rebuilt PDF, zip-based file or archive is read back and compared with its source before it replaces the original; if they differ, the original is kept and the error is logged.
 
 
 ## Building from source
