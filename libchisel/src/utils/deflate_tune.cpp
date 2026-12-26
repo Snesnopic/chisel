@@ -6,6 +6,7 @@
 #include "../../include/thread_pool.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -315,6 +316,8 @@ struct Block {
     size_t begin = 0, end = 0;
     // stored ones are copied as they are
     bool stored = false;
+    // whether other tokens were looked for since it took this shape
+    bool improved = false;
     Counts counts;
     Price cost;
 };
@@ -359,6 +362,14 @@ public:
         return at_;
     }
     void jump(const size_t to) { at_ = to; }
+    // the bits read so far, and a place among them to go on from
+    [[nodiscard]] uint64_t position() const { return uint64_t{at_} * 8 - held_; }
+    void start_at(const uint64_t bit) {
+        at_ = static_cast<size_t>(bit / 8);
+        bits_ = 0;
+        held_ = 0;
+        get(static_cast<unsigned>(bit % 8));
+    }
     [[nodiscard]] bool past_end() const { return at_ > data_.size() + held_ / 8; }
 
 private:
@@ -406,11 +417,12 @@ private:
 // reads a stream block by block and hands what it finds to a sink
 class Reader {
 public:
-    explicit Reader(const std::span<const uint8_t> stream) : stream_(stream), in_(stream) {}
+    explicit Reader(const std::span<const uint8_t> stream, const uint64_t bit = 0) : stream_(stream), in_(stream) { in_.start_at(bit); }
 
     [[nodiscard]] bool last() const { return last_; }
     // whether the last block ends in the last byte
     [[nodiscard]] bool finished() { return in_.align() == stream_.size(); }
+    [[nodiscard]] uint64_t position() const { return in_.position(); }
 
     // false when the stream is damaged or the sink refuses something
     template <class Sink>
@@ -645,6 +657,8 @@ std::vector<Token> parse(const Block& b, const uint8_t* content, const std::vect
 
 // takes other tokens for the block while they make it smaller
 void improve(Block& b, const uint8_t* content) {
+    if (b.stored || b.improved) return;
+    b.improved = true;
     const std::vector<Reach> all = reaches(b, content);
     if (all.empty()) return;
     Counts counts = b.counts;
@@ -749,28 +763,24 @@ Block slice(const Block& b, const size_t from, const size_t to, const size_t beg
 
 // one block, cut wherever that makes it smaller
 std::vector<Block> split(Block&& b, const uint8_t* content) {
-    std::vector<Block> done, todo;
-    todo.push_back(std::move(b));
-    while (!todo.empty()) {
-        check_stop();
-        Block x = std::move(todo.back());
-        todo.pop_back();
-        if (!x.stored && x.tokens.size() > 32) {
-            const Prefix prefix(x.tokens, content + x.begin);
-            const auto [cut, bits] = best_cut(prefix, x.counts, x.tokens.size());
-            if (cut && bits < x.cost.bits) {
-                const size_t middle = x.begin + prefix.first(cut).second;
-                Block l = slice(x, 0, cut, x.begin, middle, content), r = slice(x, cut, x.tokens.size(), middle, x.end, content);
-                if (l.cost.bits + r.cost.bits < x.cost.bits) {
-                    todo.push_back(std::move(r));
-                    todo.push_back(std::move(l));
-                    continue;
-                }
+    check_stop();
+    std::vector<Block> parts;
+    if (!b.stored && b.tokens.size() > 32) {
+        const Prefix prefix(b.tokens, content + b.begin);
+        const auto [cut, bits] = best_cut(prefix, b.counts, b.tokens.size());
+        if (cut && bits < b.cost.bits) {
+            const size_t middle = b.begin + prefix.first(cut).second;
+            std::array<Block, 2> half = {slice(b, 0, cut, b.begin, middle, content), slice(b, cut, b.tokens.size(), middle, b.end, content)};
+            if (half[0].cost.bits + half[1].cost.bits < b.cost.bits) {
+                std::vector<Block> right;
+                run_parallel(2, [&](const size_t i) { (i == 0 ? parts : right) = split(std::move(half[i]), content); });
+                std::ranges::move(right, std::back_inserter(parts));
+                return parts;
             }
         }
-        done.push_back(std::move(x));
     }
-    return done;
+    parts.push_back(std::move(b));
+    return parts;
 }
 
 Block join(const Block& a, const Block& b) {
@@ -786,50 +796,73 @@ Block join(const Block& a, const Block& b) {
     return o;
 }
 
-// makes one block of neighbours that cost less together, else looks for a better border between them
-void merge(std::vector<Block>& blocks, const uint8_t* content) {
+enum class Settled { AsTheyWere, Moved, Joined };
+
+// makes one block of two neighbours, in the second, when it costs less, else looks for a better border between them
+Settled settle(Block& left, Block& right, const uint8_t* content) {
+    check_stop();
+    if (left.stored || right.stored) return Settled::AsTheyWere;
+    Block both = join(left, right);
+    const uint64_t apart = left.cost.bits + right.cost.bits;
+    if (both.cost.bits <= apart) {
+        right = std::move(both);
+        return Settled::Joined;
+    }
+    const Prefix prefix(both.tokens, content + both.begin);
+    size_t border = left.tokens.size();
+    const size_t count = both.tokens.size();
+    uint64_t bits = apart;
+    // steps that get shorter, to both sides
+    for (size_t step = std::max<size_t>(1, std::min(border, count - border) / 4); step > 0; step /= 4) {
+        for (const bool up : {true, false}) {
+            for (;;) {
+                if (up ? border + step >= count : border <= step) break;
+                const size_t to = up ? border + step : border - step;
+                Counts a = prefix.first(to).first, b = both.counts;
+                b.remove(a);
+                ++a.lit[kEnd];
+                const uint64_t c = price(a, true).bits + price(b, true).bits;
+                if (c >= bits) break;
+                bits = c;
+                border = to;
+            }
+        }
+    }
+    if (bits >= apart) return Settled::AsTheyWere;
+    const size_t middle = both.begin + prefix.first(border).second;
+    left = slice(both, 0, border, both.begin, middle, content);
+    right = slice(both, border, count, middle, both.end, content);
+    return Settled::Moved;
+}
+
+// settles every pair of neighbours: halves apart from each other first, then what meets where they touch
+std::vector<Block> merge(const std::span<Block> blocks, const uint8_t* content) {
     std::vector<Block> out;
-    for (Block& next : blocks) {
-        check_stop();
-        while (true) {
-            if (out.empty() || out.back().stored || next.stored) break;
-            Block both = join(out.back(), next);
-            const uint64_t apart = out.back().cost.bits + next.cost.bits;
-            if (both.cost.bits <= apart) {
-                next = std::move(both);
-                out.pop_back();
-                continue;
-            }
-            const Prefix prefix(both.tokens, content + both.begin);
-            size_t border = out.back().tokens.size();
-            const size_t count = both.tokens.size();
-            uint64_t bits = apart;
-            // steps that get shorter, to both sides
-            for (size_t step = std::max<size_t>(1, std::min(border, count - border) / 4); step > 0; step /= 4) {
-                for (const bool up : {true, false}) {
-                    for (;;) {
-                        if (up ? border + step >= count : border <= step) break;
-                        const size_t to = up ? border + step : border - step;
-                        Counts a = prefix.first(to).first, b = both.counts;
-                        b.remove(a);
-                        ++a.lit[kEnd];
-                        const uint64_t c = price(a, true).bits + price(b, true).bits;
-                        if (c >= bits) break;
-                        bits = c;
-                        border = to;
-                    }
-                }
-            }
-            if (bits < apart) {
-                const size_t middle = both.begin + prefix.first(border).second;
-                out.back() = slice(both, 0, border, both.begin, middle, content);
-                next = slice(both, border, count, middle, both.end, content);
-            }
-            break;
+    std::span<Block> rest = blocks;
+    std::vector<Block> right;
+    const bool halves = blocks.size() > 8;
+    if (halves) {
+        run_parallel(2, [&](const size_t i) {
+            i == 0 ? void(out = merge(blocks.first(blocks.size() / 2), content)) : void(right = merge(blocks.subspan(blocks.size() / 2), content));
+        });
+        rest = right;
+    }
+    for (size_t i = 0; i < rest.size(); ++i) {
+        Block next = std::move(rest[i]);
+        bool changed = false;
+        while (!out.empty()) {
+            const Settled s = settle(out.back(), next, content);
+            changed |= s != Settled::AsTheyWere;
+            if (s != Settled::Joined) break;
+            out.pop_back();
         }
         out.push_back(std::move(next));
+        if (halves && !changed) {
+            std::move(rest.begin() + static_cast<std::ptrdiff_t>(i) + 1, rest.end(), std::back_inserter(out));
+            break;
+        }
     }
-    blocks = std::move(out);
+    return out;
 }
 
 class BitWriter {
@@ -851,7 +884,7 @@ public:
         if (held_) put(0, 8 - held_);
     }
     void copy(const uint8_t* p, const size_t n) { out_.insert(out_.end(), p, p + n); }
-    [[nodiscard]] unsigned held() const { return held_; }
+    [[nodiscard]] uint64_t position() const { return uint64_t{out_.size()} * 8 + held_; }
 
 private:
     std::vector<uint8_t> out_;
@@ -947,17 +980,16 @@ void tune(std::vector<Block>& blocks, const uint8_t* content) {
         b.cost = price(b.counts, true);
         improve(b, content);
     });
-    merge(blocks, content);
+    blocks = merge(blocks, content);
     std::vector<std::vector<Block>> parts(blocks.size());
     run_parallel(blocks.size(), [&](const size_t i) {
         parts[i] = split(std::move(blocks[i]), content);
-        for (Block& b : parts[i]) {
-            if (!b.stored) improve(b, content);
-        }
+        run_parallel(parts[i].size(), [&](const size_t k) { improve(parts[i][k], content); });
     });
     blocks.clear();
     for (auto& p : parts) std::ranges::move(p, std::back_inserter(blocks));
-    merge(blocks, content);
+    blocks = merge(blocks, content);
+    run_parallel(blocks.size(), [&](const size_t i) { improve(blocks[i], content); });
 }
 
 } // namespace
@@ -968,6 +1000,8 @@ std::vector<uint8_t> tune_deflate(const std::span<const uint8_t> stream, const s
     std::vector<uint8_t> content(history.begin(), history.end());
     Reader reader(stream);
     BitWriter out;
+    // where each block starts, in the new stream and in the content
+    std::vector<std::pair<uint64_t, size_t>> starts;
     while (!reader.last()) {
         std::vector<Block> blocks;
         const size_t begin = content.size();
@@ -981,19 +1015,35 @@ std::vector<uint8_t> tune_deflate(const std::span<const uint8_t> stream, const s
         }
         if (reader.last() && !reader.finished()) return {};
         tune(blocks, content.data());
-        for (size_t i = 0; i < blocks.size(); ++i) write_block(out, blocks[i], content.data(), reader.last() && i + 1 == blocks.size());
+        for (size_t i = 0; i < blocks.size(); ++i) {
+            starts.emplace_back(out.position(), blocks[i].begin);
+            write_block(out, blocks[i], content.data(), reader.last() && i + 1 == blocks.size());
+        }
         // an empty block with the fixed codes, when only empty ones were left
-        if (reader.last() && blocks.empty()) out.put(3, 10);
+        if (reader.last() && blocks.empty()) {
+            starts.emplace_back(out.position(), content.size());
+            out.put(3, 10);
+        }
     }
     std::vector<uint8_t> result = out.finish();
     if (result.size() >= stream.size()) return {};
-    // read it back: a stream that doesn't give the same content is no use
-    Reader check(result);
-    Compare same{content, history.size()};
-    while (!check.last()) {
-        if (!check.block(same)) return {};
-    }
-    return same.at == content.size() && check.finished() ? result : std::vector<uint8_t>{};
+    // read it back, every block from where the one before it ends: a stream that doesn't give the same content is no use
+    std::atomic<bool> right{true};
+    run_parallel(starts.size(), [&](const size_t i) {
+        const bool last = i + 1 == starts.size();
+        Reader check(result, starts[i].first);
+        Compare same{content, starts[i].second};
+        const uint64_t end = last ? 0 : starts[i + 1].first;
+        do {
+            if (!check.block(same)) {
+                right = false;
+                return;
+            }
+        } while (last ? !check.last() : !check.last() && check.position() < end);
+        const bool ends = last ? same.at == content.size() && check.finished() : !check.last() && check.position() == end && same.at == starts[i + 1].second;
+        if (!ends) right = false;
+    });
+    return right ? result : std::vector<uint8_t>{};
 }
 
 } // namespace chisel
