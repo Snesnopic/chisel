@@ -133,6 +133,8 @@ set(LIBCHISEL_SOURCES
         include/jpeg_structure.hpp
         src/utils/jpeg_structure.cpp
         include/jpeg_transcode.hpp
+        src/utils/jpeg_huffman.hpp
+        src/utils/jpeg_huffman.cpp
         src/utils/jpeg_transcode.cpp
         include/c2pa_manifest.hpp
         src/utils/c2pa_manifest.cpp

@@ -6,6 +6,7 @@
 #include "../../include/jpeg_structure.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/thread_pool.hpp"
+#include "jpeg_huffman.hpp"
 #include <jpeglib.h>
 #include <jpegultrascan/jpegultrascan.hpp>
 #include <array>
@@ -227,7 +228,7 @@ bool transcode(const std::span<const uint8_t> in, const MarkerPolicy& policy, co
     std::array<bool, 3> wanted = {progressive, mode == ScanMode::Smallest || !srcinfo.progressive_mode, progressive};
 
     jvirt_barray_ptr *coef_arrays = jpeg_read_coefficients(&srcinfo);
-    clean = srcinfo.src->bytes_in_buffer == 0 && jsrcerr.pub.num_warnings == 0;
+    clean = srcinfo.src->bytes_in_buffer == 0 && jsrcerr.pub.num_warnings == 0 && !has_invalid_codes(in);
     // callers keep damaged images as they are, and their coefficients may not even encode
     if (!clean) {
         for (auto& d : dstinfo) jpeg_destroy_compress(&d);
