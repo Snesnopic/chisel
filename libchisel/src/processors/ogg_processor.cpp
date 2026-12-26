@@ -520,7 +520,8 @@ namespace {
         const auto comments = [](const Bytes& b) { return (b[0] & 0x7F) == FLAC__METADATA_TYPE_VORBIS_COMMENT; };
         std::ranges::stable_partition(stream->blocks, comments);
         if (stream->blocks.empty() || !comments(stream->blocks.front())) {
-            stream->blocks.insert(stream->blocks.begin(), Bytes{FLAC__METADATA_TYPE_VORBIS_COMMENT, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0});
+            Bytes layout = AudioMetadataUtil::speakerLayoutBlock(input);
+            stream->blocks.insert(stream->blocks.begin(), !layout.empty() ? std::move(layout) : Bytes{FLAC__METADATA_TYPE_VORBIS_COMMENT, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0});
         }
 
         const TempFolder folder(input, name);

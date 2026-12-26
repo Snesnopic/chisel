@@ -151,6 +151,13 @@ public:
                               std::span<const uint8_t> head, std::size_t skip);
 
     /**
+     * @brief The speaker layout of a FLAC or Ogg FLAC file, for the outputs that keep no other metadata.
+     * @param file File to read.
+     * @return A VORBIS_COMMENT block, header included; empty when the layout is the usual one for its channels.
+     */
+    static std::vector<uint8_t> speakerLayoutBlock(const std::filesystem::path& file);
+
+    /**
      * @brief Shared prepare_extraction() that extracts cover art via extractCovers() into a temp dir.
      * @param input_path Path to the source audio file.
      * @param temp_dir_prefix Format-specific prefix for the temp dir (e.g. "wav-processor").

@@ -52,6 +52,7 @@
 #include "asf/asfpicture.h"
 #include "dsf/dsffile.h"
 #include "dsdiff/dsdifffile.h"
+#include "toolkit/tpropertymap.h"
 
 
 namespace chisel {
@@ -1251,6 +1252,32 @@ void AudioMetadataUtil::writeWithHead(const std::filesystem::path& src, const st
         throw std::runtime_error("Can't rewrite " + dst.string());
     }
     std::filesystem::rename(tmp, dst);
+}
+
+std::vector<uint8_t> AudioMetadataUtil::speakerLayoutBlock(const std::filesystem::path& file) {
+    static constexpr std::array<unsigned long, 9> usual = {0, 0x4, 0x3, 0x7, 0x33, 0x37, 0x3F, 0x70F, 0x63F};
+    const std::string field = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK";
+    std::array<char, 4> magic{};
+    std::ifstream(file, std::ios::binary).read(magic.data(), magic.size());
+    std::unique_ptr<TagLib::File> f;
+    if (std::memcmp(magic.data(), "OggS", 4) == 0) f = std::make_unique<TagLib::Ogg::FLAC::File>(file.c_str());
+    else f = std::make_unique<TagLib::FLAC::File>(file.c_str());
+    if (!f->isValid() || !f->audioProperties()) return {};
+    const auto tags = f->properties();
+    const auto found = tags.find(field);
+    if (found == tags.end() || found->second.isEmpty()) return {};
+    const std::string value = found->second.front().to8Bit(true);
+    const unsigned long mask = std::strtoul(value.c_str(), nullptr, 0);
+    const auto channels = static_cast<std::size_t>(f->audioProperties()->channels());
+    if (mask == 0 || (channels < usual.size() && mask == usual[channels])) return {};
+
+    const std::string text = field + "=" + value;
+    if (text.size() > 200) return {};
+    // no vendor, one comment
+    std::vector<uint8_t> block = {FLAC__METADATA_TYPE_VORBIS_COMMENT, 0, 0, static_cast<uint8_t>(12 + text.size()),
+                                  0, 0, 0, 0, 1, 0, 0, 0, static_cast<uint8_t>(text.size()), 0, 0, 0};
+    block.insert(block.end(), text.begin(), text.end());
+    return block;
 }
 
 void AudioMetadataUtil::placeholderCopyRecompress(

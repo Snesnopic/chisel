@@ -118,6 +118,17 @@ void FlacoutProcessor::recompress(const std::filesystem::path &input,
         throw std::runtime_error("flacoutcpp: " + cause);
     }
 
+    // which speaker each channel is for isn't a detail to drop
+    if (const auto layout = options.preserve_metadata ? std::vector<uint8_t>{} : AudioMetadataUtil::speakerLayoutBlock(input); !layout.empty()) {
+        std::vector<uint8_t> head(4 + 38);  // "fLaC" and STREAMINFO, all that flacoutcpp wrote before the frames
+        std::ifstream(output, std::ios::binary).read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
+        const std::size_t size = head.size();
+        head[4] &= 0x7F;
+        head.insert(head.end(), layout.begin(), layout.end());
+        head[size] |= 0x80;
+        AudioMetadataUtil::writeWithHead(output, output, head, size);
+    }
+
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
 }
 
