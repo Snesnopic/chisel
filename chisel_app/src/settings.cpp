@@ -1,5 +1,6 @@
 #include "chisel_app/settings.hpp"
 #include "chisel_app/paths.hpp"
+#include "gpu.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -27,6 +28,7 @@ namespace chisel_app {
         constexpr std::string_view kProgressiveJpeg = "progressiveJpeg";
         constexpr std::string_view kExhaustiveFlac = "exhaustiveFlac";
         constexpr std::string_view kKeepModificationTime = "keepModificationTime";
+        constexpr std::string_view kUseGpu = "useGpu";
 
         std::optional<unsigned> parse_unsigned(const std::optional<std::string>& text) {
             if (!text) return std::nullopt;
@@ -92,6 +94,10 @@ namespace chisel_app {
         return std::max(1u, std::thread::hardware_concurrency() / 2);
     }
 
+    bool gpu_available() {
+        return chisel::gpu::available();
+    }
+
     FileKeyValueStore::FileKeyValueStore(fs::path file) : file_(std::move(file)) {
         std::ifstream in(file_, std::ios::binary);
         std::string line;
@@ -147,6 +153,7 @@ namespace chisel_app {
         if (const auto v = parse_bool(store.get(kProgressiveJpeg))) s.progressive_jpeg = *v;
         if (const auto v = parse_bool(store.get(kExhaustiveFlac))) s.exhaustive_flac = *v;
         if (const auto v = parse_bool(store.get(kKeepModificationTime))) s.keep_modification_time = *v;
+        if (const auto v = parse_bool(store.get(kUseGpu))) s.use_gpu = *v;
         if (const auto v = store.get(kOutputMode)) {
             if (const auto mode = output_mode_from_string(*v)) s.output_mode = *mode;
         }
@@ -170,6 +177,7 @@ namespace chisel_app {
         store.set(kProgressiveJpeg, flag(s.progressive_jpeg));
         store.set(kExhaustiveFlac, flag(s.exhaustive_flac));
         store.set(kKeepModificationTime, flag(s.keep_modification_time));
+        store.set(kUseGpu, flag(s.use_gpu));
     }
 
 } // namespace chisel_app

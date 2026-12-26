@@ -19,7 +19,7 @@ namespace chisel_win {
             ID_THREADS, ID_THREADS_VALUE, ID_THREADS_NOTE, ID_ITER_WARN,
             ID_MODE_OVERWRITE = 320, ID_MODE_KEEP, ID_MODE_SIDE, ID_MODE_FOLDER,
             ID_SUBFOLDERS = 330, ID_HIDE, ID_PRESERVE, ID_VERIFY, ID_SIGNED, ID_COPY_UNCHANGED, ID_KEEP_JPEG, ID_FLAC_EXHAUSTIVE,
-            ID_KEEP_MTIME,
+            ID_KEEP_MTIME, ID_GPU,
             ID_LABEL_BASE = 400 // a label's id is its control's id plus this, so clicking it toggles the control
         };
 
@@ -40,7 +40,10 @@ namespace chisel_win {
             return id >= ID_LABEL_BASE + 50 + ID_MODE_OVERWRITE ? id - ID_LABEL_BASE - 50 : id - ID_LABEL_BASE;
         }
 
-        enum class Role { Heading, Text, Desc, Warn, Input };
+        // the search for a GPU is over; wparam: found
+        constexpr UINT kGpuSearched = WM_APP + 1;
+
+        enum class Role { Heading, Text, Desc, Warn, Input, Line };
 
         constexpr int kWidth = 640, kHeight = 600, kTabH = 44, kFooterH = 60, kLeft = 24, kRight = 616;
         constexpr DWORD kStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
@@ -97,27 +100,31 @@ namespace chisel_win {
             void create_controls() {
                 // general
                 label(tr(L"Output"), 0, Role::Heading, 0, {kLeft, 62, kRight, 84});
-                option(tr(L"Replace the original"), tr(L"The smaller file takes the original's place."), ID_MODE_OVERWRITE, true, true, 0, 94, 1);
+                option(tr(L"Replace the original"), tr(L"The smaller file takes the original's place."), ID_MODE_OVERWRITE, true, true, 0, 92, 1);
                 option(tr(L"Keep the original"), tr(L"The original is renamed to name.original.ext and the smaller file takes its name."),
-                       ID_MODE_KEEP, true, false, 0, 140, 1);
-                option(tr(L"Save next to the original"), tr(L"The smaller file is saved as name.compressed.ext."), ID_MODE_SIDE, true, false, 0, 186, 1);
+                       ID_MODE_KEEP, true, false, 0, 134, 1);
+                option(tr(L"Save next to the original"), tr(L"The smaller file is saved as name.compressed.ext."), ID_MODE_SIDE, true, false, 0, 176, 1);
                 option(tr(L"Save to a folder"), tr(L"Smaller files go to this folder, in the folder layout they came from."), ID_MODE_FOLDER, true,
-                       false, 0, 232, 1);
+                       false, 0, 218, 1);
                 add(WC_EDITW, L"", WS_TABSTOP | ES_AUTOHSCROLL | ES_READONLY | WS_BORDER, ID_FOLDER, Role::Input, 0,
-                    {kLeft + 26, 278, kRight - 96, 306});
-                add(WC_BUTTONW, tr(L"Browse…"), WS_TABSTOP | BS_OWNERDRAW, ID_BROWSE, Role::Input, 0, {kRight - 88, 278, kRight, 306});
+                    {kLeft + 26, 262, kRight - 96, 290});
+                add(WC_BUTTONW, tr(L"Browse…"), WS_TABSTOP | BS_OWNERDRAW, ID_BROWSE, Role::Input, 0, {kRight - 88, 262, kRight, 290});
                 // belongs to "Save to a folder", so it sits under the folder and works only in that mode
-                add(WC_BUTTONW, L"", WS_TABSTOP | BS_AUTOCHECKBOX, ID_COPY_UNCHANGED, Role::Input, 0, {kLeft + 26, 316, kLeft + 44, 336});
+                add(WC_BUTTONW, L"", WS_TABSTOP | BS_AUTOCHECKBOX, ID_COPY_UNCHANGED, Role::Input, 0, {kLeft + 26, 296, kLeft + 44, 316});
                 label(tr(L"Copy files that didn't shrink to the output folder"), ID_COPY_UNCHANGED + ID_LABEL_BASE, Role::Text, 0,
-                      {kLeft + 52, 317, kRight, 335});
+                      {kLeft + 52, 297, kRight, 315});
                 option(tr(L"Keep the original modification date"),
                        tr(L"Each smaller file keeps its original's modification date instead of the date it was saved."), ID_KEEP_MTIME, false,
-                       false, 0, 346, 1);
-                label(tr(L"Adding files"), 0, Role::Heading, 0, {kLeft, 398, kRight, 420});
-                option(tr(L"Include subfolders when adding a folder"), nullptr, ID_SUBFOLDERS, false, false, 0, 430, 0);
+                       false, 0, 322, 1);
+                label(tr(L"Adding files"), 0, Role::Heading, 0, {kLeft, 372, kRight, 394});
+                option(tr(L"Include subfolders when adding a folder"), nullptr, ID_SUBFOLDERS, false, false, 0, 402, 0);
                 option(tr(L"Hide unsupported files inside containers"),
                        tr(L"PDFs, archives and Office documents often hold many files that can't be recompressed."), ID_HIDE, false, false,
-                       0, 460, 1);
+                       0, 430, 1);
+                label(tr(L"Performance"), 0, Role::Heading, 0, {kLeft, 480, kRight, 502});
+                option(tr(L"Use the GPU"),
+                       tr(L"For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same."), ID_GPU, false,
+                       false, 0, 510, 1);
 
                 // compression
                 label(tr(L"Compression"), 0, Role::Heading, 1, {kLeft, 62, kRight, 84});
@@ -150,15 +157,15 @@ namespace chisel_win {
                 add(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_ITER_LARGE_SPIN,
                     Role::Input, 2, {kRight - 20, 172, kRight, 200});
                 add(WC_STATICW, tr(L"High values make processing much slower."), SS_LEFT, ID_ITER_WARN, Role::Warn, 2, {kLeft, 210, kRight, 228});
-                add(WC_BUTTONW, tr(L"Reset to defaults"), WS_TABSTOP | BS_OWNERDRAW, ID_RESET, Role::Input, 2, {kLeft, 238, kLeft + 150, 270});
-                label(tr(L"JPEG and FLAC"), 0, Role::Heading, 2, {kLeft, 292, kRight, 314});
+                add(WC_STATICW, L"", SS_LEFT, 0, Role::Line, 2, {kLeft, 242, kRight, 243});
                 option(tr(L"Keep each JPEG baseline or progressive as it is"),
                        tr(L"Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes."),
-                       ID_KEEP_JPEG, false, false, 2, 324, 1);
+                       ID_KEEP_JPEG, false, false, 2, 260, 1);
                 option(tr(L"Exhaustive FLAC search"),
                        tr(L"Slightly smaller FLAC files, at hundreds to thousands of times the encoding time."), ID_FLAC_EXHAUSTIVE, false,
-                       false, 2, 370, 1);
-                label(tr(L"Changes apply to the next run."), 0, Role::Desc, 2, {kLeft, 424, kRight, 442});
+                       false, 2, 306, 1);
+                label(tr(L"Changes apply to the next run."), 0, Role::Desc, 2, {kLeft, 358, kRight, 376});
+                add(WC_BUTTONW, tr(L"Reset to defaults"), WS_TABSTOP | BS_OWNERDRAW, ID_RESET, Role::Input, 2, {kLeft, 390, kLeft + 150, 422});
 
                 // every tab
                 if (locked) {
@@ -230,8 +237,11 @@ namespace chisel_win {
                 AdjustWindowRectExForDpi(&rc, kStyle, FALSE, WS_EX_DLGMODALFRAME, dpi);
                 RECT now;
                 GetWindowRect(hwnd, &now);
-                SetWindowPos(hwnd, nullptr, now.left, now.top - s(extra) / 2, rc.right - rc.left, rc.bottom - rc.top,
-                             SWP_NOZORDER | SWP_NOACTIVATE);
+                MONITORINFO screen{};
+                screen.cbSize = sizeof(screen);
+                GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &screen);
+                const LONG top = std::max<LONG>(screen.rcWork.top, std::min<LONG>(now.top - s(extra) / 2, screen.rcWork.bottom - (rc.bottom - rc.top)));
+                SetWindowPos(hwnd, nullptr, now.left, top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
             }
 
             void load_values() {
@@ -247,6 +257,7 @@ namespace chisel_win {
                 Button_SetCheck(item(ID_KEEP_JPEG), working.progressive_jpeg ? BST_UNCHECKED : BST_CHECKED);
                 Button_SetCheck(item(ID_FLAC_EXHAUSTIVE), working.exhaustive_flac ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_KEEP_MTIME), working.keep_modification_time ? BST_CHECKED : BST_UNCHECKED);
+                Button_SetCheck(item(ID_GPU), working.use_gpu ? BST_CHECKED : BST_UNCHECKED);
                 SendMessageW(item(ID_THREADS), TBM_SETRANGE, TRUE, MAKELPARAM(1, max_threads));
                 SendMessageW(item(ID_THREADS), TBM_SETPOS, TRUE, static_cast<LPARAM>(std::min(working.threads, max_threads)));
                 SendMessageW(item(ID_ITER_SPIN), UDM_SETRANGE32, 1, 1000);
@@ -290,6 +301,7 @@ namespace chisel_win {
                 working.progressive_jpeg = Button_GetCheck(item(ID_KEEP_JPEG)) != BST_CHECKED;
                 working.exhaustive_flac = Button_GetCheck(item(ID_FLAC_EXHAUSTIVE)) == BST_CHECKED;
                 working.keep_modification_time = Button_GetCheck(item(ID_KEEP_MTIME)) == BST_CHECKED;
+                working.use_gpu = Button_GetCheck(item(ID_GPU)) == BST_CHECKED;
                 working.threads = static_cast<unsigned>(std::max<LRESULT>(1, SendMessageW(item(ID_THREADS), TBM_GETPOS, 0, 0)));
                 const auto number = [&](const int id, const unsigned fallback) {
                     const std::wstring text = window_text(item(id));
@@ -398,6 +410,10 @@ namespace chisel_win {
                         HDC dc = reinterpret_cast<HDC>(wp);
                         const auto& p = palette();
                         const Role role = role_of(reinterpret_cast<HWND>(lp));
+                        if (role == Role::Line) {
+                            SetDCBrushColor(dc, p.border);
+                            return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+                        }
                         COLORREF color = role == Role::Desc ? p.text2 : role == Role::Warn ? p.warn : p.text;
                         // a disabled static draws embossed text in any color, so a title stays enabled and only looks disabled
                         if (const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp)); role == Role::Text && id >= ID_LABEL_BASE) {
@@ -454,6 +470,8 @@ namespace chisel_win {
                             const chisel_app::Settings defaults;
                             SetWindowTextW(item(ID_ITER), std::to_wstring(defaults.iterations).c_str());
                             SetWindowTextW(item(ID_ITER_LARGE), std::to_wstring(defaults.iterations_large).c_str());
+                            Button_SetCheck(item(ID_KEEP_JPEG), defaults.progressive_jpeg ? BST_UNCHECKED : BST_CHECKED);
+                            Button_SetCheck(item(ID_FLAC_EXHAUSTIVE), defaults.exhaustive_flac ? BST_CHECKED : BST_UNCHECKED);
                             read_values();
                         } else if (id >= ID_LABEL_BASE && code == STN_CLICKED) {
                             // a click on an option's title or description works like a click on its box
@@ -473,6 +491,13 @@ namespace chisel_win {
                         }
                         return 0;
                     }
+                    case kGpuSearched:
+                        if (!wp) {
+                            EnableWindow(item(ID_GPU), FALSE);
+                            InvalidateRect(item(ID_GPU + ID_LABEL_BASE), nullptr, TRUE);
+                            SetWindowTextW(item(ID_GPU + ID_LABEL_BASE + 50), tr(L"Chisel found no GPU it can use."));
+                        }
+                        return 0;
                     case WM_DPICHANGED: {
                         dpi = HIWORD(wp);
                         const auto* r = reinterpret_cast<RECT*>(lp);
@@ -558,6 +583,8 @@ namespace chisel_win {
         EnableWindow(owner, FALSE);
         ShowWindow(w.hwnd, SW_SHOW);
         SetFocus(GetDlgItem(w.hwnd, IDOK));
+        // some drivers take their time to answer
+        std::thread([hwnd = w.hwnd] { PostMessageW(hwnd, kGpuSearched, chisel_app::gpu_available(), 0); }).detach();
 
         MSG msg{};
         while (!w.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {

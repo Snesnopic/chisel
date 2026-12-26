@@ -160,7 +160,9 @@ Iterations	반복 횟수
 Iterations on large files	큰 파일의 반복 횟수
 High values make processing much slower.	값이 크면 처리가 훨씬 느려집니다.
 Reset to defaults	기본값으로 재설정
-JPEG and FLAC	JPEG 및 FLAC
+Use the GPU	GPU 사용
+For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same.	큰 PNG, PDF, ZIP 파일과 FLAC 전체 탐색에 사용됩니다. 결과는 같습니다.
+Chisel found no GPU it can use.	Chisel이 사용할 수 있는 GPU를 찾지 못했습니다.
 Keep each JPEG baseline or progressive as it is	각 JPEG의 기본/프로그레시브 방식을 그대로 유지
 Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	그렇지 않으면 각 JPEG는 기본과 프로그레시브 중 더 작은 쪽이 됩니다. 이미지 자체는 바뀌지 않습니다.
 Exhaustive FLAC search	FLAC 전체 탐색

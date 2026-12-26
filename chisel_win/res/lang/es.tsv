@@ -138,7 +138,7 @@ Smaller files go to this folder, in the folder layout they came from.	Los archiv
 Browse…	Examinar…
 Copy files that didn't shrink to the output folder	Copiar también a la carpeta de destino los archivos que no se reducen
 Keep the original modification date	Conservar la fecha de modificación original
-Each smaller file keeps its original's modification date instead of the date it was saved.	Cada archivo más pequeño conserva la fecha de modificación de su original en lugar de la fecha en que se guardó.
+Each smaller file keeps its original's modification date instead of the date it was saved.	Cada archivo más pequeño conserva la fecha de modificación de su original.
 Adding files	Añadir archivos
 Include subfolders when adding a folder	Incluir subcarpetas al añadir una carpeta
 Hide unsupported files inside containers	Ocultar los archivos no compatibles dentro de contenedores
@@ -160,7 +160,9 @@ Iterations	Iteraciones
 Iterations on large files	Iteraciones en archivos grandes
 High values make processing much slower.	Los valores altos hacen el proceso mucho más lento.
 Reset to defaults	Restablecer valores predeterminados
-JPEG and FLAC	JPEG y FLAC
+Use the GPU	Usar la GPU
+For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same.	Para archivos PNG, PDF y ZIP grandes y la búsqueda FLAC exhaustiva. Mismo resultado.
+Chisel found no GPU it can use.	Chisel no ha encontrado ninguna GPU que pueda usar.
 Keep each JPEG baseline or progressive as it is	Mantener cada JPEG básico o progresivo tal como está
 Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Si no, cada JPEG pasa a ser básico o progresivo, lo que ocupe menos. La imagen nunca cambia.
 Exhaustive FLAC search	Búsqueda FLAC exhaustiva

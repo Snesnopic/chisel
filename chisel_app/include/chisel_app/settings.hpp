@@ -26,6 +26,9 @@ namespace chisel_app {
     // half the logical cores, at least one
     unsigned default_threads();
 
+    // whether use_gpu can have an effect; the first call asks the driver and may take a while
+    bool gpu_available();
+
     // chisel's own options default as in libchisel; copy_unchanged is off, since the GUIs only want smaller files
     struct Settings {
         unsigned iterations = static_cast<unsigned>(chisel::ProcessingOptions{}.iterations);
@@ -42,6 +45,7 @@ namespace chisel_app {
         bool progressive_jpeg = chisel::ProcessingOptions{}.jpeg_progressive; // a JPEG may switch between baseline and progressive
         bool exhaustive_flac = chisel::ProcessingOptions{}.flac_exhaustive;   // FLAC: try every encoding exactly, far slower
         bool keep_modification_time = chisel::ProcessingOptions{}.keep_modification_time; // results take their original's modification time
+        bool use_gpu = chisel::ProcessingOptions{}.use_gpu; // hand work to the GPU, without one everything stays on the CPU
 
         bool operator==(const Settings&) const = default;
     };

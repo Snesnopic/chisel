@@ -43,8 +43,8 @@ namespace {
         check(defaults.preserve_metadata && defaults.verify_checksums && !defaults.break_signatures, "metadata on, checksums verified, signatures kept");
         check(defaults.hide_unsupported && defaults.recursive_folder_import, "hide unsupported, recursive import");
         check(defaults.output_mode == OutputMode::KeepOriginal && defaults.output_folder.empty(), "keepOriginal, no output folder");
-        check(!defaults.copy_unchanged && defaults.progressive_jpeg && !defaults.exhaustive_flac && !defaults.keep_modification_time,
-              "no unchanged copies, JPEG scan type free, FLAC not exhaustive, modification time not kept");
+        check(!defaults.copy_unchanged && defaults.progressive_jpeg && !defaults.exhaustive_flac && !defaults.keep_modification_time && !defaults.use_gpu,
+              "no unchanged copies, JPEG scan type free, FLAC not exhaustive, modification time not kept, GPU off");
         const auto settings_file = dir / "settings.ini";
         fs::remove(settings_file, ec);
         {
@@ -66,6 +66,7 @@ namespace {
         custom.progressive_jpeg = false;
         custom.exhaustive_flac = true;
         custom.keep_modification_time = true;
+        custom.use_gpu = true;
         {
             FileKeyValueStore store(settings_file);
             save_settings(custom, store);
@@ -420,7 +421,7 @@ namespace {
                      "       chisel_app_headless [--mode overwrite|sideBySide|keepOriginal|outputFolder] [--out DIR]\n"
                      "         [--threads N] [--iterations N] [--iterations-large N] [--dry-run] [--no-recursive]\n"
                      "         [--show-unsupported] [--no-verify] [--no-metadata] [--break-signatures] [--settings FILE]\n"
-                     "         [--copy-unchanged] [--keep-jpeg-scan] [--flac-exhaustive] [--keep-mtime]\n"
+                     "         [--copy-unchanged] [--keep-jpeg-scan] [--flac-exhaustive] [--keep-mtime] [--gpu]\n"
                      "         [--stats FILE] [--stop-on-start NAME] [--stop-after-ms N] [--append-on-start NAME]\n"
                      "         [--logs] [--global-logs] PATH...\n";
     }
@@ -471,6 +472,7 @@ int main(int argc, char** argv) {
         else if (a == "--keep-jpeg-scan") opt.settings.progressive_jpeg = false;
         else if (a == "--flac-exhaustive") opt.settings.exhaustive_flac = true;
         else if (a == "--keep-mtime") opt.settings.keep_modification_time = true;
+        else if (a == "--gpu") opt.settings.use_gpu = true;
         else if (a == "--stats") opt.stats_file = next();
         else if (a == "--stop-on-start") opt.stop_on_start = next();
         else if (a == "--stop-after-ms") opt.stop_after_ms = std::stol(next());

@@ -138,7 +138,7 @@ Smaller files go to this folder, in the folder layout they came from.	Kleinere b
 Browse…	Bladeren…
 Copy files that didn't shrink to the output folder	Ook niet-verkleinde bestanden naar de doelmap kopiëren
 Keep the original modification date	Oorspronkelijke wijzigingsdatum behouden
-Each smaller file keeps its original's modification date instead of the date it was saved.	Elk kleiner bestand houdt de wijzigingsdatum van het origineel in plaats van de datum waarop het is opgeslagen.
+Each smaller file keeps its original's modification date instead of the date it was saved.	Elk kleiner bestand houdt de wijzigingsdatum van het origineel.
 Adding files	Bestanden toevoegen
 Include subfolders when adding a folder	Submappen meenemen bij het toevoegen van een map
 Hide unsupported files inside containers	Niet-ondersteunde bestanden in containers verbergen
@@ -160,7 +160,9 @@ Iterations	Iteraties
 Iterations on large files	Iteraties bij grote bestanden
 High values make processing much slower.	Hoge waarden maken de verwerking veel trager.
 Reset to defaults	Standaardwaarden herstellen
-JPEG and FLAC	JPEG en FLAC
+Use the GPU	De GPU gebruiken
+For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same.	Voor grote PNG-, PDF- en ZIP-bestanden en uitputtend zoeken voor FLAC. Zelfde resultaat.
+Chisel found no GPU it can use.	Chisel heeft geen bruikbare GPU gevonden.
 Keep each JPEG baseline or progressive as it is	Elke JPEG baseline of progressief laten zoals hij is
 Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Anders wordt elke JPEG baseline of progressief, wat het kleinst is. De afbeelding zelf verandert nooit.
 Exhaustive FLAC search	Uitputtend zoeken voor FLAC

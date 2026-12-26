@@ -160,7 +160,9 @@ Iterations	Итерации
 Iterations on large files	Итерации для больших файлов
 High values make processing much slower.	Большие значения сильно замедляют обработку.
 Reset to defaults	Восстановить значения по умолчанию
-JPEG and FLAC	JPEG и FLAC
+Use the GPU	Использовать GPU
+For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same.	Для больших PNG, PDF и ZIP и исчерпывающего поиска FLAC. Результат тот же.
+Chisel found no GPU it can use.	Chisel не нашёл подходящего GPU.
 Keep each JPEG baseline or progressive as it is	Оставлять каждый JPEG базовым или прогрессивным, как есть
 Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Иначе каждый JPEG становится базовым или прогрессивным — тем, что меньше. Само изображение не меняется.
 Exhaustive FLAC search	Исчерпывающий поиск FLAC

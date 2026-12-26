@@ -1041,6 +1041,7 @@ namespace chisel_app {
         plan.options.jpeg_progressive = settings.progressive_jpeg;
         plan.options.flac_exhaustive = settings.exhaustive_flac;
         plan.options.keep_modification_time = settings.keep_modification_time;
+        plan.options.use_gpu = settings.use_gpu;
         // unchanged copies are only wanted in the output folder; elsewhere they would be a wasted copy into the temp folder
         plan.options.copy_unchanged = temp_output && mode == OutputMode::OutputFolder && settings.copy_unchanged;
 

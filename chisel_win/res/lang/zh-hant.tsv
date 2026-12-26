@@ -160,7 +160,9 @@ Iterations	反覆次數
 Iterations on large files	大型檔案的反覆次數
 High values make processing much slower.	數值越大，處理速度越慢。
 Reset to defaults	還原預設值
-JPEG and FLAC	JPEG 和 FLAC
+Use the GPU	使用 GPU
+For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same.	用於較大的 PNG、PDF 和 ZIP 檔案以及 FLAC 窮舉搜尋。結果相同。
+Chisel found no GPU it can use.	Chisel 找不到可用的 GPU。
 Keep each JPEG baseline or progressive as it is	保持每個 JPEG 的基準或漸進式編碼不變
 Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	否則每個 JPEG 會變成基準或漸進式中較小的一種。影像本身不會改變。
 Exhaustive FLAC search	FLAC 窮舉搜尋
