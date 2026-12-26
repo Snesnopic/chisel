@@ -15,10 +15,12 @@
 #include "../../include/data_uri.hpp"
 #include <pugixml.hpp>
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -40,6 +42,16 @@ constexpr bool ends_name(const char c) {
     return is_space(c) || c == '/' || c == '>' || c == '=' || c == '<' || c == '"' || c == '\'';
 }
 
+// whether the ascii in it can be part of a name
+bool is_name(const std::string_view name) {
+    const auto starts = [](const char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == ':' || static_cast<unsigned char>(c) >= 0x80;
+    };
+    return !name.empty() && starts(name.front()) && std::ranges::all_of(name, [&](const char c) {
+        return starts(c) || (c >= '0' && c <= '9') || c == '-' || c == '.';
+    });
+}
+
 std::optional<std::string> read_text(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
@@ -55,33 +67,82 @@ bool write_bytes(const fs::path& path, const std::string_view data) {
     return static_cast<bool>(out);
 }
 
+bool starts_with_any(const std::string_view text, const std::span<const std::string_view> prefixes) {
+    return std::ranges::any_of(prefixes, [&](const std::string_view prefix) { return text.starts_with(prefix); });
+}
+
+constexpr std::array<std::string_view, 6> kShiftJis = {"shift_jis", "shift-jis", "sjis", "x-sjis", "windows-31j", "cp932"};
+constexpr std::array<std::string_view, 4> kChinese = {"gb2312", "gbk", "gb18030", "big5"};
+
+// encodings whose characters may end in a byte that is ascii punctuation on its own, such as [, ] or |
+bool has_ascii_trails(const std::string_view encoding) {
+    return starts_with_any(encoding, kShiftJis) || starts_with_any(encoding, kChinese);
+}
+
 // true when <, >, =, /, quotes and whitespace can't be bytes of a multibyte character
-bool ascii_compatible(std::string_view xml) {
-    if (xml.starts_with("\xEF\xBB\xBF")) {
+bool ascii_compatible(const std::string_view encoding) {
+    static constexpr std::array<std::string_view, 13> kAsciiSupersets = {
+        "utf-8", "utf8", "us-ascii", "ascii", "iso-8859-", "iso8859-", "iso_8859-", "latin",
+        "windows-125", "cp125", "euc-", "koi8-", "macintosh"
+    };
+    return starts_with_any(encoding, kAsciiSupersets) || has_ascii_trails(encoding);
+}
+
+// the encoding in the xml declaration, lower case: utf-8 when there's none, nothing when it can't be told
+std::optional<std::string> encoding_of(std::string_view xml) {
+    const bool bom = xml.starts_with("\xEF\xBB\xBF");
+    if (bom) {
         xml.remove_prefix(3);
     } else if (xml.size() >= 2 && (xml[0] == '\0' || xml[1] == '\0' ||
                                    xml.starts_with("\xFE\xFF") || xml.starts_with("\xFF\xFE"))) {
         // utf-16 and utf-32, with or without a bom
-        return false;
+        return std::nullopt;
     }
-    if (!xml.starts_with("<?xml")) return true;
+    if (!xml.starts_with("<?xml")) return "utf-8";
     const auto declaration_end = xml.find("?>");
-    if (declaration_end == npos) return false;
+    if (declaration_end == npos) return std::nullopt;
     const auto declaration = xml.substr(0, declaration_end);
     const auto key = declaration.find("encoding");
-    if (key == npos) return true;
+    if (key == npos) return "utf-8";
     const auto open = declaration.find_first_of("\"'", key);
     const auto close = open == npos ? npos : declaration.find(declaration[open], open + 1);
-    if (close == npos) return false;
-    const auto encoding = to_lower_copy(std::string(declaration.substr(open + 1, close - open - 1)));
-    static constexpr std::array<std::string_view, 20> kAsciiSupersets = {
-        "utf-8", "utf8", "us-ascii", "ascii", "iso-8859-", "iso8859-", "iso_8859-", "latin",
-        "windows-125", "cp125", "shift_jis", "shift-jis", "sjis", "euc-", "gb2312", "gbk",
-        "gb18030", "big5", "koi8-", "macintosh"
-    };
-    return std::ranges::any_of(kAsciiSupersets, [&](const std::string_view prefix) {
-        return encoding.starts_with(prefix);
-    });
+    if (close == npos) return std::nullopt;
+    auto encoding = to_lower_copy(std::string(declaration.substr(open + 1, close - open - 1)));
+    // a utf-8 bom and one of these can't both be right
+    if (bom && has_ascii_trails(encoding)) return std::nullopt;
+    return encoding;
+}
+
+// moves the last bytes that could pass for punctuation to the upper half, behind a 0xFF, which these encodings never use;
+// nothing when a character is broken
+std::optional<std::string> hide_trails(const std::string_view text, const std::string_view encoding) {
+    const bool japanese = starts_with_any(encoding, kShiftJis);
+    std::string out;
+    out.reserve(text.size() + text.size() / 4);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const auto lead = static_cast<unsigned char>(text[i]);
+        if (lead == 0xFF) return std::nullopt;
+        out += text[i];
+        // half-width katakana take one byte
+        if (lead <= 0x80 || (japanese && ((lead >= 0xA0 && lead < 0xE0) || lead > 0xFC))) continue;
+        if (++i == text.size()) return std::nullopt;
+        const auto trail = static_cast<unsigned char>(text[i]);
+        // gb18030's characters of four bytes are two pairs that end in a digit
+        const bool digit = trail >= '0' && trail <= '9' && encoding.starts_with("gb18030");
+        if (trail == 0xFF || trail == 0x7F || (trail < 0x40 && !digit)) return std::nullopt;
+        if (trail < 0x80) out += '\xFF';
+        out += static_cast<char>(trail | 0x80);
+    }
+    return out;
+}
+
+std::string restore_trails(const std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        out += text[i] == '\xFF' && i + 1 < text.size() ? static_cast<char>(text[++i] & 0x7F) : text[i];
+    }
+    return out;
 }
 
 std::size_t skip_spaces(const std::string_view in, std::size_t pos) {
@@ -152,7 +213,7 @@ std::size_t processing_instruction_end(const std::string_view in, const std::siz
     auto cursor = pos + 2;
     while (cursor < in.size() && !ends_name(in[cursor]) && in[cursor] != '?') ++cursor;
     const auto target = to_lower_copy(std::string(in.substr(pos + 2, cursor - pos - 2)));
-    if (target.empty() || target == "xml") return npos;
+    if (!is_name(target) || target == "xml") return npos;
     if (cursor >= in.size() || (!is_space(in[cursor]) && in.compare(cursor, 2, "?>") != 0)) return npos;
     const auto end = in.find("?>", cursor);
     return end == npos ? npos : end + 2;
@@ -259,7 +320,7 @@ std::optional<std::string> minify_xml(const std::string_view in) {
         } else if (in.compare(pos, 2, "</") == 0) {
             const auto name = name_at(pos + 2);
             const auto end = skip_spaces(in, pos + 2 + name.size());
-            if (name.empty() || open.empty() || open.back() != name || end >= in.size() || in[end] != '>') {
+            if (open.empty() || open.back() != name || end >= in.size() || in[end] != '>') {
                 return std::nullopt;
             }
             open.pop_back();
@@ -269,7 +330,7 @@ std::optional<std::string> minify_xml(const std::string_view in) {
             pos = end + 1;
         } else {
             const auto name = name_at(pos + 1);
-            if (name.empty() || name.front() == '!' || (root_seen && open.empty())) return std::nullopt;
+            if (!is_name(name) || (root_seen && open.empty())) return std::nullopt;
             emit("<");
             emit(name);
             auto cursor = pos + 1 + name.size();
@@ -288,7 +349,7 @@ std::optional<std::string> minify_xml(const std::string_view in) {
                 }
                 // an attribute must be preceded by whitespace
                 const auto attribute = name_at(next);
-                if (next == cursor || attribute.empty()) return std::nullopt;
+                if (next == cursor || !is_name(attribute)) return std::nullopt;
                 const auto equals = skip_spaces(in, next + attribute.size());
                 if (equals >= in.size() || in[equals] != '=') return std::nullopt;
                 const auto open_quote = skip_spaces(in, equals + 1);
@@ -351,7 +412,14 @@ void XmlProcessor::recompress(const std::filesystem::path& input_path,
     if (!text) {
         throw std::runtime_error("can't read " + input_path.string());
     }
-    const auto minified = ascii_compatible(*text) ? minify_xml(*text) : std::nullopt;
+    std::optional<std::string> minified;
+    const auto encoding = encoding_of(*text);
+    if (encoding && has_ascii_trails(*encoding)) {
+        if (const auto hidden = hide_trails(*text, *encoding)) minified = minify_xml(*hidden);
+        if (minified) minified = restore_trails(*minified);
+    } else if (encoding && ascii_compatible(*encoding)) {
+        minified = minify_xml(*text);
+    }
     if (!minified) {
         Logger::log(LogLevel::Debug, "Not a well-formed ASCII-compatible document, left as is", get_name());
     }
@@ -414,16 +482,23 @@ std::filesystem::path XmlProcessor::finalize_extraction(const ExtractedContent& 
 
 bool XmlProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
     // documents left as is may not parse at all
-    if (const auto text_a = read_text(a), text_b = read_text(b); text_a && text_b && *text_a == *text_b) return true;
+    const auto text_a = read_text(a);
+    const auto text_b = read_text(b);
+    if (!text_a || !text_b) return false;
+    if (*text_a == *text_b) return true;
 
     // values are compared as written: no escapes, line endings or attribute whitespace get normalized
     constexpr unsigned int kVerbatim = pugi::parse_cdata | pugi::parse_pi | pugi::parse_comments |
                                        pugi::parse_declaration | pugi::parse_doctype | pugi::parse_ws_pcdata;
     pugi::xml_document doc_a;
     pugi::xml_document doc_b;
-    if (!doc_a.load_file(a.c_str(), kVerbatim) || !doc_b.load_file(b.c_str(), kVerbatim)) {
-        return false;
-    }
+    const auto load = [](pugi::xml_document& doc, const std::string& text) {
+        const auto encoding = encoding_of(text);
+        if (!encoding || !has_ascii_trails(*encoding)) return static_cast<bool>(doc.load_buffer(text.data(), text.size(), kVerbatim));
+        const auto hidden = hide_trails(text, *encoding);
+        return hidden && doc.load_buffer(hidden->data(), hidden->size(), kVerbatim);
+    };
+    if (!load(doc_a, *text_a) || !load(doc_b, *text_b)) return false;
 
     const auto nodes_a = flatten(doc_a);
     const auto nodes_b = flatten(doc_b);
