@@ -16,6 +16,11 @@
 #include <FLAC/all.h>
 #include <ogg/ogg.h>
 #include <rehuff_theora.hpp>
+#include "../utils/audio_frames.hpp"
+#include "../utils/flac_check.hpp"
+#include "../utils/flac_config.hpp"
+#include "../utils/flac_frames.hpp"
+#include "../utils/ogg_writer.hpp"
 #include "../utils/opus_pages.hpp"
 #include "../utils/vorbis_reader.hpp"
 #include <map>
@@ -213,107 +218,6 @@ namespace {
         return feof(io->f_in) ? true : false;
     }
 
-    // --- Encoder Callbacks ---
-
-    // required alongside enc_seek_cb: finish() seeks back to rewrite STREAMINFO stats, which needs to read the old bytes first
-    FLAC__StreamEncoderReadStatus enc_read_cb(const FLAC__StreamEncoder*, FLAC__byte buffer[], std::size_t *bytes, void *client_data) {
-        const auto f = static_cast<FILE*>(client_data);
-        if (*bytes > 0) {
-            *bytes = fread(buffer, sizeof(FLAC__byte), *bytes, f);
-            if (*bytes == 0 && ferror(f)) return FLAC__STREAM_ENCODER_READ_STATUS_ABORT;
-            if (*bytes == 0 && feof(f)) return FLAC__STREAM_ENCODER_READ_STATUS_END_OF_STREAM;
-            return FLAC__STREAM_ENCODER_READ_STATUS_CONTINUE;
-        }
-        return FLAC__STREAM_ENCODER_READ_STATUS_ABORT;
-    }
-
-    FLAC__StreamEncoderWriteStatus write_cb(const FLAC__StreamEncoder*, const FLAC__byte buffer[], const std::size_t bytes, unsigned, unsigned, void *client_data) {
-        const auto f = static_cast<FILE*>(client_data);
-        if (fwrite(buffer, 1, bytes, f) != bytes) return FLAC__STREAM_ENCODER_WRITE_STATUS_FATAL_ERROR;
-        return FLAC__STREAM_ENCODER_WRITE_STATUS_OK;
-    }
-
-    FLAC__StreamEncoderSeekStatus enc_seek_cb(const FLAC__StreamEncoder*, const FLAC__uint64 absolute_byte_offset, void *client_data) {
-       const auto f = static_cast<FILE*>(client_data);
-        if (fseek(f, static_cast<long>(absolute_byte_offset), SEEK_SET) < 0) return FLAC__STREAM_ENCODER_SEEK_STATUS_ERROR;
-        return FLAC__STREAM_ENCODER_SEEK_STATUS_OK;
-    }
-
-    FLAC__StreamEncoderTellStatus enc_tell_cb(const FLAC__StreamEncoder*, FLAC__uint64 *absolute_byte_offset, void *client_data) {
-        const auto f = static_cast<FILE*>(client_data);
-        const long pos = ftell(f);
-        if (pos < 0) return FLAC__STREAM_ENCODER_TELL_STATUS_ERROR;
-        *absolute_byte_offset = static_cast<FLAC__uint64>(pos);
-        return FLAC__STREAM_ENCODER_TELL_STATUS_OK;
-    }
-
-    struct TranscodeContext : OggIO {
-        FLAC__StreamEncoder* encoder = nullptr;
-        FILE* f_out = nullptr;
-        bool encoder_init = false;
-        bool failed = false;
-        /// the first error libFLAC reports about the input
-        std::string decode_error;
-        std::vector<FLAC__StreamMetadata*> meta_blocks;
-
-        ~TranscodeContext() {
-            for (auto* m : meta_blocks) {
-                FLAC__metadata_object_delete(m);
-            }
-        }
-    };
-
-    // libFLAC goes on after an error, filling a missing frame with silence: the input is damaged all the same
-    void dec_error_cb(const FLAC__StreamDecoder*, const FLAC__StreamDecoderErrorStatus status, void* client_data) {
-        auto* ctx = static_cast<TranscodeContext*>(client_data);
-        Logger::log(LogLevel::Debug, "Libflac: " + std::string(FLAC__StreamDecoderErrorStatusString[status]), "OggProcessor");
-        if (ctx->decode_error.empty()) ctx->decode_error = FLAC__StreamDecoderErrorStatusString[status];
-    }
-
-    FLAC__StreamDecoderWriteStatus dec_write_cb(const FLAC__StreamDecoder*, const FLAC__Frame* frame, const FLAC__int32* const buffer[], void* client_data) {
-        auto* ctx = static_cast<TranscodeContext*>(client_data);
-
-        if (!ctx->encoder_init) {
-            FLAC__stream_encoder_set_channels(ctx->encoder, frame->header.channels);
-            FLAC__stream_encoder_set_bits_per_sample(ctx->encoder, frame->header.bits_per_sample);
-            FLAC__stream_encoder_set_sample_rate(ctx->encoder, frame->header.sample_rate);
-
-            FLAC__stream_encoder_set_compression_level(ctx->encoder, 8);
-            FLAC__stream_encoder_set_blocksize(ctx->encoder, 0);
-            FLAC__stream_encoder_set_do_exhaustive_model_search(ctx->encoder, true);
-            FLAC__stream_encoder_set_min_residual_partition_order(ctx->encoder, 0);
-            FLAC__stream_encoder_set_max_residual_partition_order(ctx->encoder, 6);
-            FLAC__stream_encoder_set_max_lpc_order(ctx->encoder, 16);
-            FLAC__stream_encoder_set_apodization(ctx->encoder, "tukey(0.5);partial_tukey(2);punchout_tukey(3);gauss(0.2)");
-            FLAC__stream_encoder_set_do_mid_side_stereo(ctx->encoder, true);
-            FLAC__stream_encoder_set_loose_mid_side_stereo(ctx->encoder, false);
-            FLAC__stream_encoder_set_streamable_subset(ctx->encoder, false);
-
-            if (!ctx->meta_blocks.empty()) {
-                FLAC__stream_encoder_set_metadata(ctx->encoder, ctx->meta_blocks.data(), static_cast<unsigned>(ctx->meta_blocks.size()));
-            }
-
-            const auto init_status = FLAC__stream_encoder_init_ogg_stream(
-                    ctx->encoder,
-                    enc_read_cb, write_cb, enc_seek_cb, enc_tell_cb, nullptr,
-                    ctx->f_out);
-            if (init_status != FLAC__STREAM_ENCODER_INIT_STATUS_OK) {
-                Logger::log(LogLevel::Error, std::string("Failed to init FLAC Ogg encoder: ") + FLAC__StreamEncoderInitStatusString[init_status], "OggProcessor");
-                ctx->failed = true;
-                return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT;
-            }
-            ctx->encoder_init = true;
-        }
-
-        if (FLAC__stream_encoder_process(ctx->encoder, buffer, frame->header.blocksize) == 0) {
-            Logger::log(LogLevel::Error, "Encoding process failed", "OggProcessor");
-            ctx->failed = true;
-            return FLAC__STREAM_DECODER_WRITE_STATUS_ABORT;
-        }
-
-        return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
-    }
-
     struct DecodeCtx : OggIO {
         std::vector<int32_t> pcm;
         unsigned channels = 0;
@@ -338,6 +242,27 @@ namespace {
         return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
     }
 
+    // the output is the input as it is
+    void copy_as_is(const fs::path& input, const fs::path& output) {
+        try {
+            fs::copy_file(input, output, fs::copy_options::overwrite_existing);
+        } catch (const fs::filesystem_error&) {
+            throw std::runtime_error("OggProcessor: direct copy failed for " + input.string());
+        }
+    }
+
+    struct TempFolder {
+        TempFolder(const fs::path& input, const std::string_view name) : path(make_temp_dir_for(input, "ogg-flac")), name_(name) {}
+        ~TempFolder() { cleanup_temp_dir(path, name_); }
+        TempFolder(const TempFolder&) = delete;
+        TempFolder& operator=(const TempFolder&) = delete;
+
+        fs::path path;
+
+    private:
+        std::string_view name_;
+    };
+
     /// The packets of a single-stream Ogg file, and the granule position at the end of each page.
     struct OggPackets {
         bool ok = false;
@@ -348,6 +273,10 @@ namespace {
         std::size_t last_page = 0;  ///< where it begins
         bool ends = false;          ///< the last page says it's the last
         bool holes = false;         ///< pages are missing
+        bool changed = false;       ///< a page doesn't match its checksum
+        bool misplaced = false;     ///< a page's version is unknown, or its flags don't fit where it is
+        bool shared = false;        ///< another logical stream comes next to this one or after it
+        std::uint32_t serial = 0;
     };
 
     OggPackets read_packets(const fs::path& p) {
@@ -363,19 +292,28 @@ namespace {
                 static_cast<unsigned long>(data[pos + 15]) << 8 | static_cast<unsigned long>(data[pos + 16]) << 16 |
                 static_cast<unsigned long>(data[pos + 17]) << 24;
             // another logical stream or a chained link: not a single stream
-            if (serial && *serial != page_serial) return result;
+            if (serial && *serial != page_serial) {
+                result.shared = true;
+                return result;
+            }
             serial = page_serial;
+            result.serial = static_cast<std::uint32_t>(page_serial);
             const unsigned long number = static_cast<unsigned long>(data[pos + 18]) | static_cast<unsigned long>(data[pos + 19]) << 8 |
                 static_cast<unsigned long>(data[pos + 20]) << 16 | static_cast<unsigned long>(data[pos + 21]) << 24;
             if (!result.granules.empty() && number != page_number + 1) result.holes = true;
             page_number = number;
+            const unsigned char flags = data[pos + 5];
+            if (data[pos + 4] != 0 || result.ends || ((flags & ogg::kFirst) != 0) != (pos == 0) || ((flags & ogg::kContinued) != 0) != !partial.empty()) {
+                result.misplaced = true;
+            }
             result.last_page = pos;
-            result.ends = (data[pos + 5] & 4) != 0;
+            result.ends = (flags & ogg::kLast) != 0;
             long long granule = 0;
             for (int i = 7; i >= 0; --i) granule = granule << 8 | data[pos + 6 + static_cast<std::size_t>(i)];
             const std::size_t segments = data[pos + 26];
             std::size_t body = pos + 27 + segments;
             if (body > data.size()) return result;
+            const std::size_t header = body;
             for (std::size_t i = 0; i < segments; ++i) {
                 const std::size_t lacing = data[pos + 27 + i];
                 if (body + lacing > data.size()) return result;
@@ -385,11 +323,223 @@ namespace {
                 if (lacing < 255) result.packets.push_back(std::exchange(partial, {}));
             }
             result.granules.emplace_back(result.packets.size(), granule);
+            std::vector<unsigned char> page(data.begin() + static_cast<std::ptrdiff_t>(pos), data.begin() + static_cast<std::ptrdiff_t>(body));
+            ogg_page og{.header = page.data(), .header_len = static_cast<long>(header - pos), .body = page.data() + (header - pos),
+                        .body_len = static_cast<long>(body - header)};
+            ogg_page_checksum_set(&og);
+            if (!std::equal(page.begin() + 22, page.begin() + 26, data.begin() + static_cast<std::ptrdiff_t>(pos) + 22)) result.changed = true;
             pos = body;
         }
         result.whole_pages = pos == data.size();
         result.ok = result.whole_pages && partial.empty();
         return result;
+    }
+
+    using Bytes = std::vector<unsigned char>;
+
+    constexpr std::size_t kFlacMagic = 9;        // 0x7F "FLAC", version, number of header packets
+    constexpr std::size_t kStreamInfo = 4 + 34;  // with the block's header
+
+    std::size_t block_length(const Bytes& block) { return static_cast<std::size_t>(block[1]) << 16 | static_cast<std::size_t>(block[2]) << 8 | block[3]; }
+
+    /// Whether every string of a VORBIS_COMMENT block is inside it.
+    bool readable_comments(const Bytes& block) {
+        std::size_t at = 4;
+        const auto number = [&](std::uint32_t& n) {
+            if (block.size() - at < 4) return false;
+            n = static_cast<std::uint32_t>(block[at]) | static_cast<std::uint32_t>(block[at + 1]) << 8 |
+                static_cast<std::uint32_t>(block[at + 2]) << 16 | static_cast<std::uint32_t>(block[at + 3]) << 24;
+            at += 4;
+            return true;
+        };
+        const auto text = [&] {
+            std::uint32_t n = 0;
+            if (!number(n) || block.size() - at < n) return false;
+            at += n;
+            return true;
+        };
+        std::uint32_t count = 0;
+        if (!text() || !number(count)) return false;
+        for (; count > 0; --count) {
+            if (!text()) return false;
+        }
+        return true;
+    }
+
+    /// The one FLAC stream of an Ogg file.
+    struct FlacStream {
+        std::uint32_t serial = 0;
+        Bytes stream_info;          ///< the block, header included
+        std::vector<Bytes> blocks;  ///< the other metadata blocks, headers included
+        std::vector<Bytes> frames;
+        std::uint64_t samples = 0;
+        std::uint32_t least = 0xFFFF, most = 0;  ///< samples in a frame
+    };
+
+    /// @param damage Set when something is missing or wrong, rather than only unusual.
+    std::optional<FlacStream> read_flac(const fs::path& path, std::string& damage) {
+        const auto broken = [&damage](std::string what) {
+            damage = std::move(what);
+            return std::nullopt;
+        };
+        OggPackets p = read_packets(path);
+        if (p.shared) return std::nullopt;
+        if (p.holes) return broken("missing pages");
+        if (p.changed) return broken("wrong page checksum");
+        if (p.misplaced) return broken("wrong page header");
+        if (!p.ok || p.packets.empty()) return broken("it stops before its end");
+        const Bytes& first = p.packets.front();
+        if (first.size() != kFlacMagic + 4 + kStreamInfo || first[5] != 1 || std::memcmp(&first[kFlacMagic], "fLaC", 4) != 0) return std::nullopt;
+        FlacStream s;
+        s.serial = p.serial;
+        s.stream_info.assign(first.begin() + kFlacMagic + 4, first.end());
+        if ((s.stream_info[0] & 0x7F) != FLAC__METADATA_TYPE_STREAMINFO || block_length(s.stream_info) != kStreamInfo - 4) return broken("no STREAMINFO");
+        std::size_t at = 1;
+        for (bool last = (s.stream_info[0] & 0x80) != 0; !last; ++at) {
+            if (at == p.packets.size() || p.packets[at].size() < 4 || p.packets[at].size() - 4 != block_length(p.packets[at])) {
+                return broken("unreadable metadata blocks");
+            }
+            last = (p.packets[at][0] & 0x80) != 0;
+            if ((p.packets[at][0] & 0x7F) == FLAC__METADATA_TYPE_VORBIS_COMMENT && !readable_comments(p.packets[at])) return broken("unreadable comments");
+            s.blocks.push_back(std::move(p.packets[at]));
+        }
+
+        const std::size_t headers = at;
+        if (headers == p.packets.size()) return broken("no audio frames");
+        const std::uint32_t rate = read_be32(&s.stream_info[14]) >> 12;
+        std::vector<std::uint64_t> clock(p.packets.size() + 1, 0);
+        for (; at < p.packets.size(); ++at) {
+            const Bytes& packet = p.packets[at];
+            const auto h = flac::parse_frame_header(packet.data(), packet.size());
+            if (!h) return broken("a packet that isn't a frame");
+            if (h->number != (h->variable ? s.samples : at - headers)) {
+                // recorded from the middle of a broadcast
+                if (at == headers) return std::nullopt;
+                return broken("missing frames");
+            }
+            if (h->sample_rate != 0 && h->sample_rate != rate) {
+                return broken("a frame at " + std::to_string(h->sample_rate) + " Hz, STREAMINFO declares " + std::to_string(rate));
+            }
+            // only the last frame can be shorter than the others, and it doesn't count
+            if (at + 1 < p.packets.size() || at == headers) s.least = std::min(s.least, h->block_size);
+            s.most = std::max(s.most, h->block_size);
+            if (!h->variable && s.least != s.most) return broken("frames of different sizes");
+            s.samples += h->block_size;
+            clock[at + 1] = s.samples;
+        }
+        // zero when the encoder couldn't tell
+        const std::uint64_t declared = static_cast<std::uint64_t>(s.stream_info[17] & 0x0F) << 32 | read_be32(&s.stream_info[18]);
+        if (declared != 0 && declared != s.samples) {
+            return broken(std::to_string(s.samples) + " samples, STREAMINFO declares " + std::to_string(declared));
+        }
+        for (const auto& [packets, granule] : p.granules) {
+            if (granule != -1 && packets > headers && granule != static_cast<long long>(clock[packets])) return std::nullopt;
+        }
+        s.frames.assign(std::make_move_iterator(p.packets.begin() + static_cast<std::ptrdiff_t>(headers)), std::make_move_iterator(p.packets.end()));
+        return s;
+    }
+
+    Bytes native_flac(const FlacStream& s) {
+        Bytes file = {'f', 'L', 'a', 'C'};
+        file.insert(file.end(), s.stream_info.begin(), s.stream_info.end());
+        file[4] = 0x80;
+        write_be16(&file[8], static_cast<std::uint16_t>(std::max(s.least, 16u)));
+        write_be16(&file[10], static_cast<std::uint16_t>(std::max(s.most, 16u)));
+        file[21] = static_cast<unsigned char>((file[21] & 0xF0) | (s.samples >> 32 & 0x0F));
+        write_be32(&file[22], static_cast<std::uint32_t>(s.samples));
+        for (const Bytes& frame : s.frames) file.insert(file.end(), frame.begin(), frame.end());
+        return file;
+    }
+
+    /// Takes the frames of a file without other metadata than STREAMINFO.
+    bool take_native_flac(const Bytes& file, FlacStream& s) {
+        constexpr std::size_t start = 4 + kStreamInfo;
+        if (file.size() < start || (file[4] & 0x80) == 0) return false;
+        s.stream_info.assign(file.begin() + 4, file.begin() + start);
+        s.frames.clear();
+        const auto decoder = AudioFrames::for_track("A_FLAC", Bytes(file.begin(), file.begin() + start));
+        std::uint64_t samples = 0;
+        for (std::size_t at = start; at < file.size();) {
+            check_stop();
+            const auto h = flac::parse_frame_header(&file[at], file.size() - at);
+            const std::size_t size = h ? decoder->decode(&file[at], file.size() - at) : 0;
+            if (size == 0) return false;
+            s.frames.emplace_back(file.begin() + static_cast<std::ptrdiff_t>(at), file.begin() + static_cast<std::ptrdiff_t>(at + size));
+            samples += h->block_size;
+            at += size;
+        }
+        return samples == s.samples;
+    }
+
+    /// The stream in as few pages as its packets fit in.
+    Bytes write_flac(const FlacStream& s) {
+        ogg::Writer out(s.serial);
+        const auto count = static_cast<std::uint16_t>(std::min<std::size_t>(s.blocks.size(), 0xFFFF));
+        Bytes first = {0x7F, 'F', 'L', 'A', 'C', 1, 0, static_cast<unsigned char>(count >> 8), static_cast<unsigned char>(count), 'f', 'L', 'a', 'C'};
+        first.insert(first.end(), s.stream_info.begin(), s.stream_info.end());
+        first[kFlacMagic + 4] = 0;
+        out.add(first);
+        out.flush(0);
+        const auto add = [&out](const Bytes& packet, const std::uint64_t clock) {
+            if (!out.empty() && !out.fits(packet.size())) out.flush(static_cast<std::int64_t>(clock));
+            out.add(packet);
+        };
+        for (std::size_t i = 0; i < s.blocks.size(); ++i) {
+            Bytes block = s.blocks[i];
+            block[0] = static_cast<unsigned char>((block[0] & 0x7F) | (i + 1 == s.blocks.size() ? 0x80 : 0));
+            add(block, 0);
+        }
+        // the audio starts on a page of its own
+        out.flush(0);
+        std::uint64_t clock = 0;
+        for (const Bytes& frame : s.frames) {
+            add(frame, clock);
+            clock += flac::parse_frame_header(frame.data(), frame.size())->block_size;
+        }
+        out.flush(static_cast<std::int64_t>(clock), true);
+        return out.take();
+    }
+
+    void recompress_flac(const fs::path& input, const fs::path& output, const ProcessingOptions& options, const std::string_view name) {
+        const auto leave = [&](const LogLevel level, const std::string& why) {
+            Logger::log(level, why + ", left as is: " + input.string(), name);
+            copy_as_is(input, output);
+        };
+        std::string damage;
+        auto stream = read_flac(input, damage);
+        if (!damage.empty()) return leave(LogLevel::Warning, "Damaged Ogg FLAC (" + damage + ")");
+        if (!stream) return leave(LogLevel::Debug, "Ogg FLAC with other streams, or that doesn't start at zero");
+
+        std::erase_if(stream->blocks, [&options](const Bytes& b) {
+            const int type = b[0] & 0x7F;
+            // without metadata the pictures stay, as in native FLAC files
+            if (!options.preserve_metadata) return type != FLAC__METADATA_TYPE_PICTURE;
+            return type == FLAC__METADATA_TYPE_PADDING || type == FLAC__METADATA_TYPE_SEEKTABLE;
+        });
+        // the mapping wants the comments, and wants them first
+        const auto comments = [](const Bytes& b) { return (b[0] & 0x7F) == FLAC__METADATA_TYPE_VORBIS_COMMENT; };
+        std::ranges::stable_partition(stream->blocks, comments);
+        if (stream->blocks.empty() || !comments(stream->blocks.front())) {
+            stream->blocks.insert(stream->blocks.begin(), Bytes{FLAC__METADATA_TYPE_VORBIS_COMMENT, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0});
+        }
+
+        const TempFolder folder(input, name);
+        const fs::path source = folder.path / "stream.flac", result = folder.path / "smaller.flac";
+        if (!write_file(source, native_flac(*stream))) throw std::runtime_error("OggProcessor: cannot write " + source.string());
+        stream->frames.clear();
+        flacoutcpp::Config cfg = flac_config(options);
+        cfg.copy_metadata = false;
+        std::string failure = "optimise failed";
+        cfg.on_message = [&](const flacoutcpp::MessageLevel level, const std::string_view text) {
+            if (level == flacoutcpp::MessageLevel::error) failure = text;
+            Logger::log(level == flacoutcpp::MessageLevel::warning ? LogLevel::Warning : LogLevel::Debug, std::string(text), name);
+        };
+        if (!flacoutcpp::optimise(source.string(), result.string(), cfg)) {
+            if (const auto problem = flac::input_problem(source)) return leave(LogLevel::Warning, *problem);
+            throw std::runtime_error("flacoutcpp: " + failure);
+        }
+        if (!take_native_flac(read_file(result), *stream)) throw std::runtime_error("OggProcessor: unexpected frames from flacoutcpp");
+        if (!write_file(output, write_flac(*stream))) throw std::runtime_error("OggProcessor: cannot write " + output.string());
     }
 
     /// The audio of two single-stream Opus files is the same when every packet but the comment header is, and
@@ -546,15 +696,6 @@ namespace {
         return chained;
     }
 
-    // the output is the input as it is
-    void copy_as_is(const fs::path& input, const fs::path& output) {
-        try {
-            fs::copy_file(input, output, fs::copy_options::overwrite_existing);
-        } catch (const fs::filesystem_error&) {
-            throw std::runtime_error("OggProcessor: direct copy failed for " + input.string());
-        }
-    }
-
 } // namespace
 
 void OggProcessor::recompress(const fs::path& input,
@@ -705,7 +846,7 @@ void OggProcessor::recompress(const fs::path& input,
         return;
     }
 
-    // Speex and the other codecs have no recompressor here: libFLAC would only fail on them
+    // Speex and the other codecs have no recompressor here
     if (!codecs.flac) {
         fclose(f_in);
         Logger::log(LogLevel::Debug, "No FLAC stream, left as is: " + input.string(), get_name());
@@ -713,136 +854,8 @@ void OggProcessor::recompress(const fs::path& input,
         return;
     }
 
-    // libFLAC decodes the first link only: the others would be lost
-    if (is_chained(f_in)) {
-        fclose(f_in);
-        Logger::log(LogLevel::Debug, "Chained Ogg, left as is: " + input.string(), get_name());
-        copy_as_is(input, output);
-        return;
-    }
-
-    // libFLAC keeps only STREAMINFO and rewrites what it's given: its placeholders make room for the input's blocks
-    auto stored = AudioMetadataUtil::oggFlacMetadata(input);
-    if (!stored) {
-        fclose(f_in);
-        Logger::log(LogLevel::Warning, "Unreadable metadata blocks, left as is: " + input.string(), get_name());
-        copy_as_is(input, output);
-        return;
-    }
-    std::erase_if(*stored, [&options](const std::vector<uint8_t>& b) {
-        const int type = b[0] & 0x7f;
-        // without metadata the pictures stay, as in native FLAC files
-        if (!options.preserve_metadata) return type != FLAC__METADATA_TYPE_PICTURE;
-        return type == FLAC__METADATA_TYPE_PADDING || type == FLAC__METADATA_TYPE_SEEKTABLE;
-    });
-    // the mapping puts the comments first
-    std::ranges::stable_partition(*stored, [](const std::vector<uint8_t>& b) {
-        return (b[0] & 0x7f) == FLAC__METADATA_TYPE_VORBIS_COMMENT;
-    });
-    const std::vector<std::vector<uint8_t>> blocks = std::move(*stored);
-
-    // fallback to flac context setup
-    FLAC__StreamDecoder* decoder = FLAC__stream_decoder_new();
-    if (decoder == nullptr) {
-        fclose(f_in);
-        throw std::runtime_error("OggProcessor: failed to create decoder");
-    }
-
-    FLAC__StreamEncoder* encoder = FLAC__stream_encoder_new();
-    if (encoder == nullptr) {
-        FLAC__stream_decoder_delete(decoder);
-        fclose(f_in);
-        throw std::runtime_error("OggProcessor: failed to create encoder");
-    }
-
-    // prepare context
-    TranscodeContext ctx;
-    ctx.f_in = f_in;
-    ctx.encoder = encoder;
-    // the Ogg mapping header counts only the blocks libFLAC is given, so the comment block is given too
-    const auto add = [&ctx](const FLAC__MetadataType type) {
-        FLAC__StreamMetadata* block = FLAC__metadata_object_new(type);
-        if (block != nullptr) ctx.meta_blocks.push_back(block);
-        return block != nullptr;
-    };
-    bool allocated = add(FLAC__METADATA_TYPE_VORBIS_COMMENT);
-    for (const auto& b : blocks) {
-        if ((b[0] & 0x7f) != FLAC__METADATA_TYPE_VORBIS_COMMENT) {
-            allocated = allocated && add(FLAC__METADATA_TYPE_APPLICATION);
-        }
-    }
-    if (!allocated) {
-        FLAC__stream_decoder_delete(decoder);
-        FLAC__stream_encoder_delete(encoder);
-        fclose(f_in);
-        throw std::runtime_error("OggProcessor: out of memory");
-    }
-
-    const FLAC__StreamDecoderInitStatus init_stat = FLAC__stream_decoder_init_ogg_stream(
-        decoder,
-        read_cb, seek_cb, tell_cb, length_cb, eof_cb,
-        dec_write_cb, nullptr, dec_error_cb,
-        &ctx
-    );
-
-    if (init_stat != FLAC__STREAM_DECODER_INIT_STATUS_OK) {
-        // cleanup to avoid handle leaks on abort
-        FLAC__stream_decoder_delete(decoder);
-        FLAC__stream_encoder_delete(encoder);
-        fclose(f_in);
-        throw std::runtime_error("OggProcessor: recompression failed or aborted");
-    }
-
-    // read+write: enc_seek_cb/enc_read_cb need to seek back and re-read bytes to rewrite STREAMINFO stats on finish()
-    FILE* f_out = chisel::open_file(output, "w+b");
-    if (f_out == nullptr) {
-        FLAC__stream_decoder_delete(decoder);
-        FLAC__stream_encoder_delete(encoder);
-        fclose(f_in);
-        throw std::runtime_error("OggProcessor: cannot open output");
-    }
-    ctx.f_out = f_out;
-
-    Logger::log(LogLevel::Info, "Recompressing ogg-flac stream...", get_name());
-    const bool success = FLAC__stream_decoder_process_until_end_of_stream(decoder) != 0;
-    const FLAC__StreamDecoderState state = FLAC__stream_decoder_get_state(decoder);
-
-    if (ctx.encoder_init) {
-        FLAC__stream_encoder_finish(encoder);
-    }
-
-    FLAC__stream_encoder_delete(encoder);
-    FLAC__stream_decoder_delete(decoder);
     fclose(f_in);
-    const bool write_error = std::ferror(f_out) != 0;
-    const bool written = fclose(f_out) == 0 && !write_error;
-
-    // what libFLAC reports about the input, as opposed to the encoder or the disk, is damage
-    std::string damage = ctx.decode_error;
-    // aborted means a callback of chisel's gave up; memory and seek errors aren't the input's either
-    const bool input_state = state != FLAC__STREAM_DECODER_ABORTED && state != FLAC__STREAM_DECODER_MEMORY_ALLOCATION_ERROR &&
-                             state != FLAC__STREAM_DECODER_SEEK_ERROR && state != FLAC__STREAM_DECODER_UNINITIALIZED;
-    if (damage.empty() && !ctx.failed && written && input_state && (!success || !ctx.encoder_init)) {
-        damage = ctx.encoder_init ? std::string("decoding stops at ") + FLAC__StreamDecoderStateString[state]
-                                  : "no audio frames";
-    }
-    if (!damage.empty()) {
-        std::error_code ec;
-        fs::remove(output, ec);
-        Logger::log(LogLevel::Warning, "Damaged Ogg FLAC (" + damage + "), left as is: " + input.string(), get_name());
-        copy_as_is(input, output);
-        return;
-    }
-    if (!success || ctx.failed || !written) {
-        std::error_code ec;
-        fs::remove(output, ec);
-        throw std::runtime_error("OggProcessor: recompression failed or aborted");
-    }
-    if (!AudioMetadataUtil::putOggFlacMetadata(output, blocks)) {
-        Logger::log(LogLevel::Warning, "Metadata blocks not put back, left as is: " + input.string(), get_name());
-        copy_as_is(input, output);
-        return;
-    }
+    recompress_flac(input, output, options, get_name());
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
 }
 

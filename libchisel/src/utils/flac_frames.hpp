@@ -21,6 +21,7 @@ struct FrameHeader {
     bool variable = false;          ///< the number counts samples rather than frames
     std::uint64_t number = 0;
     std::uint32_t block_size = 0;
+    std::uint32_t sample_rate = 0;  ///< 0 for STREAMINFO's
     std::size_t number_length = 0;  ///< bytes the number takes, after the first four
     std::size_t length = 0;         ///< up to the CRC-8, left out
 };
@@ -50,6 +51,11 @@ inline std::optional<FrameHeader> parse_frame_header(const std::uint8_t* p, cons
     else if (size_code == 6) h.block_size = extra[0] + 1u;
     else if (size_code == 7) h.block_size = static_cast<unsigned>(extra[0] << 8 | extra[1]) + 1u;
     else h.block_size = 256u << (size_code - 8);
+    static constexpr std::array<std::uint32_t, 12> rates = {0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000};
+    if (size_code == 6 || size_code == 7) extra += size_code - 5;
+    if (rate_code < 12) h.sample_rate = rates[rate_code];
+    else if (rate_code == 12) h.sample_rate = extra[0] * 1000u;
+    else h.sample_rate = static_cast<unsigned>(extra[0] << 8 | extra[1]) * (rate_code == 14 ? 10u : 1u);
     return h;
 }
 

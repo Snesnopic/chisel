@@ -99,6 +99,9 @@ set(LIBCHISEL_SOURCES
         src/utils/vorbis_stream.hpp
         src/utils/vorbis_stream.cpp
         src/utils/vorbis_reader.hpp
+        src/utils/flac_check.hpp
+        src/utils/flac_check.cpp
+        src/utils/ogg_writer.hpp
         src/utils/opus_pages.cpp
         src/utils/vorbis_reader.cpp
         src/utils/stream_search.hpp

@@ -3,9 +3,9 @@
 //
 
 #include "opus_pages.hpp"
+#include "ogg_writer.hpp"
 #include <algorithm>
 #include <cstring>
-#include <ogg/ogg.h>
 #include <string_view>
 #include <utility>
 
@@ -13,9 +13,7 @@ namespace chisel::opus {
 
 namespace {
 
-constexpr size_t kPageHeader = 27;
-constexpr size_t kMaxSegments = 255;
-constexpr uint8_t kContinued = 1, kFirst = 2, kLast = 4;
+using ogg::kContinued, ogg::kFirst, ogg::kLast, ogg::kPageHeader;
 
 uint64_t little_endian(const uint8_t* p, const size_t n) {
     uint64_t v = 0;
@@ -47,55 +45,6 @@ size_t used_part(const std::vector<uint8_t>& tags) {
     const bool zeros = std::all_of(tags.begin() + static_cast<std::ptrdiff_t>(at), tags.end(), [](const uint8_t b) { return b == 0; });
     return zeros ? at : tags.size();
 }
-
-class Writer {
-public:
-    explicit Writer(const uint32_t serial) : serial_(serial) {}
-
-    [[nodiscard]] bool empty() const { return lacing_.empty(); }
-    [[nodiscard]] bool fits(const size_t packet) const { return lacing_.size() + packet / 255 + 1 <= kMaxSegments; }
-
-    // a packet that needs more than a page goes on in the next one
-    void add(const std::span<const uint8_t> packet) {
-        size_t at = 0;
-        for (size_t left = packet.size() / 255 + 1; left > 0; --left) {
-            if (lacing_.size() == kMaxSegments) {
-                flush(-1);
-                flags_ = kContinued;
-            }
-            const size_t n = std::min<size_t>(packet.size() - at, 255);
-            lacing_.push_back(static_cast<uint8_t>(n));
-            body_.insert(body_.end(), packet.begin() + static_cast<std::ptrdiff_t>(at), packet.begin() + static_cast<std::ptrdiff_t>(at + n));
-            at += n;
-        }
-    }
-
-    void flush(const int64_t position, const bool last = false) {
-        std::vector<uint8_t> header(kPageHeader, 0);
-        std::memcpy(header.data(), "OggS", 4);
-        header[5] = static_cast<uint8_t>(flags_ | (number_ == 0 ? kFirst : 0) | (last ? kLast : 0));
-        for (unsigned i = 0; i < 8; ++i) header[6 + i] = static_cast<uint8_t>(static_cast<uint64_t>(position) >> 8 * i);
-        for (unsigned i = 0; i < 4; ++i) header[14 + i] = static_cast<uint8_t>(serial_ >> 8 * i);
-        for (unsigned i = 0; i < 4; ++i) header[18 + i] = static_cast<uint8_t>(number_ >> 8 * i);
-        header[26] = static_cast<uint8_t>(lacing_.size());
-        header.insert(header.end(), lacing_.begin(), lacing_.end());
-        ogg_page page{.header = header.data(), .header_len = static_cast<long>(header.size()), .body = body_.data(), .body_len = static_cast<long>(body_.size())};
-        ogg_page_checksum_set(&page);
-        out_.insert(out_.end(), header.begin(), header.end());
-        out_.insert(out_.end(), body_.begin(), body_.end());
-        lacing_.clear();
-        body_.clear();
-        flags_ = 0;
-        ++number_;
-    }
-
-    std::vector<uint8_t> take() { return std::move(out_); }
-
-private:
-    std::vector<uint8_t> out_, lacing_, body_;
-    uint32_t serial_ = 0, number_ = 0;
-    uint8_t flags_ = 0;
-};
 
 } // namespace
 
@@ -200,7 +149,7 @@ std::optional<Stream> read(const std::span<const uint8_t> file, std::string* dam
 }
 
 std::optional<std::vector<uint8_t>> write(const Stream& stream) {
-    Writer out(stream.serial);
+    ogg::Writer out(stream.serial);
     out.add(stream.head);
     out.flush(0);
     out.add(std::span<const uint8_t>(stream.tags).first(used_part(stream.tags)));
