@@ -9,6 +9,8 @@
 #include "../../include/file_utils.hpp"
 #include "../../include/random_utils.hpp"
 #include "../../include/thread_pool.hpp"
+#include <algorithm>
+#include <span>
 #include <stdexcept>
 #include <filesystem>
 #include <fstream>
@@ -231,6 +233,12 @@ std::filesystem::path MpegProcessor::finalize_extraction(const ExtractedContent 
 
 bool MpegProcessor::raw_equal(const std::filesystem::path &a,
                               const std::filesystem::path &b) const {
+    {
+        // damaged audio stays as it is behind smaller tags, and may not decode at all
+        const mp3packer::Mp3Reader x(a.string()), y(b.string());
+        const auto audio = [](const mp3packer::Mp3Reader& r) { return std::span(r.data()).subspan(std::min(r.data().size(), r.get_start_junk().size())); };
+        if (std::ranges::equal(audio(x), audio(y))) return true;
+    }
     mp3packer::PcmAudio pcm_a, pcm_b;
     try {
         pcm_a = mp3packer::decode_pcm(a.string());
