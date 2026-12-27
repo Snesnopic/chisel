@@ -11,8 +11,26 @@
 #define CHISEL_OPTIONS_HPP
 
 #include <cstddef>
+#include <map>
+#include <string>
+#include <string_view>
 
 namespace chisel {
+
+    /// Zopfli iteration counts of one format, in place of the run's
+    struct FormatIterations {
+        size_t iterations = 0;       ///< For data under ProcessingOptions::kZopfliLargeData bytes; 0 for the run's
+        size_t iterations_large = 0; ///< For the rest; 0 for a third of iterations, or the run's when that is 0 too
+
+        /// These counts with nothing left at 0, given the run's
+        [[nodiscard]] FormatIterations over(const FormatIterations& run) const noexcept {
+            const size_t third = iterations == 0 ? run.iterations_large : iterations < 3 ? 1 : iterations / 3;
+            return {.iterations = iterations != 0 ? iterations : run.iterations,
+                    .iterations_large = iterations_large != 0 ? iterations_large : third};
+        }
+
+        bool operator==(const FormatIterations&) const = default;
+    };
 
     /**
      * @brief Run-wide and per-file configuration flags passed to processors during execution.
@@ -20,6 +38,7 @@ namespace chisel {
     struct ProcessingOptions {
         size_t iterations = 15;                  ///< Zopfli iteration count for normal-sized inputs (default: 15)
         size_t iterations_large = iterations / 3;///< Zopfli iteration count for data of kZopfliLargeData bytes or more (default: iterations / 3)
+        std::map<std::string, FormatIterations, std::less<>> format_iterations; ///< Formats with their own iteration counts, by IProcessor::zopfli_format() ("pdf", "png")
         bool verify_checksums = true;            ///< Verify decoded content equivalence via IProcessor::raw_equal() after Phase 2
         bool preserve_metadata = true;           ///< Preserve non-essential metadata chunks, tags, and comments during recompression
         bool break_signatures = false;           ///< Allow processing digitally signed files, invalidating their signatures
@@ -36,6 +55,17 @@ namespace chisel {
         /// Zopfli iteration count for @p size bytes of data
         [[nodiscard]] unsigned zopfli_iterations(const size_t size) const noexcept {
             return static_cast<unsigned>(size < kZopfliLargeData ? iterations : iterations_large);
+        }
+
+        /// These options with the iteration counts @p format has of its own, if any
+        [[nodiscard]] ProcessingOptions for_format(const std::string_view format) const {
+            ProcessingOptions options = *this;
+            if (const auto own = format_iterations.find(format); own != format_iterations.end()) {
+                const auto counts = own->second.over({.iterations = iterations, .iterations_large = iterations_large});
+                options.iterations = counts.iterations;
+                options.iterations_large = counts.iterations_large;
+            }
+            return options;
         }
     };
 

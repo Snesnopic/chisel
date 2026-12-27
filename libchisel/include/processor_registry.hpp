@@ -12,6 +12,8 @@
 
 #include "processor.hpp"
 #include <memory>
+#include <set>
+#include <string_view>
 #include <vector>
 #include <string>
 
@@ -70,6 +72,9 @@ public:
      * @return FileCategory::Unknown when no processor supports it.
      */
     [[nodiscard]] FileCategory category(std::string_view extension) const;
+
+    /// @brief The names ProcessingOptions::format_iterations takes, sorted.
+    [[nodiscard]] std::set<std::string_view> zopfli_formats() const;
 
     /**
      * @brief Returns a read-only view of all registered processor instances in registration order.

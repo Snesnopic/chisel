@@ -166,6 +166,14 @@ FileCategory ProcessorRegistry::category(const std::string_view extension) const
     return found.empty() ? FileCategory::Unknown : found.front()->get_category(ext);
 }
 
+std::set<std::string_view> ProcessorRegistry::zopfli_formats() const {
+    std::set<std::string_view> formats;
+    for (const auto& proc : processors_) {
+        if (const auto format = proc->zopfli_format(); !format.empty()) formats.insert(format);
+    }
+    return formats;
+}
+
 std::vector<IProcessor*> ProcessorRegistry::find_by_extension(const std::string& ext) const {
     std::vector<IProcessor*> result;
     if (ext.empty() || ext[0] != '.') return result;

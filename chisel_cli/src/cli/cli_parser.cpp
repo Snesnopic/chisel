@@ -4,10 +4,17 @@
 
 #include <CLI11.hpp>
 #include "cli_parser.hpp"
+#include "../../../libchisel/include/processor_registry.hpp"
 #include <thread>
 #include <algorithm>
 #include <charconv>
 #include <limits>
+#include <cctype>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace {
 
@@ -36,6 +43,35 @@ CLI::Validator thread_count() {
         }
         return std::string();
     }, "POSITIVE"};
+}
+
+// a whole number from 1 to 1,000,000; nothing for anything else
+std::optional<std::size_t> parse_iterations(const std::string_view text) {
+    std::size_t count = 0;
+    const char* end = text.data() + text.size();
+    const auto [last, ec] = std::from_chars(text.data(), end, count);
+    if (ec != std::errc() || last != end || count == 0 || count > 1000000) return std::nullopt;
+    return count;
+}
+
+// "pdf=150" or "png=35,12"; without the second number, large data gets a third of the first
+void add_format_iterations(const std::string& text, const std::set<std::string_view>& formats, chisel::ProcessingOptions& options) {
+    const auto eq = text.find('=');
+    std::string format = text.substr(0, eq);
+    std::ranges::transform(format, format.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (eq == std::string::npos || !formats.contains(format)) {
+        std::string names;
+        for (const auto name : formats) names += (names.empty() ? "" : ", ") + std::string(name);
+        throw CLI::ValidationError("--iterations-for", "'" + text + "' should be FORMAT=N or FORMAT=N,LARGE, with one of these formats: " + names);
+    }
+    const auto counts = std::string_view(text).substr(eq + 1);
+    const auto comma = counts.find(',');
+    const auto count = parse_iterations(counts.substr(0, comma));
+    const auto large = comma == std::string_view::npos ? std::optional<std::size_t>(0) : parse_iterations(counts.substr(comma + 1));
+    if (!count || !large) {
+        throw CLI::ValidationError("--iterations-for", "iterations are whole numbers from 1 to 1000000, not '" + std::string(counts) + "'");
+    }
+    options.format_iterations[format] = {.iterations = *count, .iterations_large = *large};
 }
 
 } // namespace
@@ -115,6 +151,17 @@ void setup_cli_parser(CLI::App& app, Settings& settings) {
     app.add_option("--iterations-large", settings.options.iterations_large,
                    "Number of iterations for Zopfli on large images.")
                    ->default_val(settings.options.iterations_large);
+
+    app.add_option_function<std::vector<std::string>>("--iterations-for", [&settings](const std::vector<std::string>& values) {
+        const auto formats = chisel::ProcessorRegistry().zopfli_formats();
+        for (const auto& value : values) add_format_iterations(value, formats, settings.options);
+    }, "Iterations of one format, in place of the two options above: pdf=150, or png=35,12 with\n"
+       "the second number for large data (a third of the first when it's left out).\n"
+       "Formats: cab, chd, cso, dmg, gcz, gzip, mkv, mng, pdf, png, swf, tiff, woff, zip.\n"
+       "(Can be used multiple times).")
+                   ->type_name("FORMAT=N[,LARGE]")
+                   ->type_size(1)
+                   ->allow_extra_args(false);
 
     // calculate default thread count
     settings.num_threads = std::max(1U, std::thread::hardware_concurrency() / 2);

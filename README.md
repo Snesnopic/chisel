@@ -220,6 +220,10 @@ On the Mac: fox 1.0.0 with the external tools available there, Leanify `dc557c4`
 -   `--iterations-large <N>`
     Number of iterations for Zopfli on large images (default: 5).
 
+-   `--iterations-for <FORMAT=N[,LARGE]>`
+    Iterations of one format, in place of the two options above: `pdf=150`, or `png=35,12` with the second number for large data (a third of the first when it's left out). Can be used multiple times.
+    Formats: cab, chd, cso, dmg, gcz, gzip, mkv, mng, pdf, png, swf, tiff, woff, zip (every zip-based format, such as Office documents). An image inside a container goes by its own format.
+
 
 **Examples:**
 -   `chsl file.jpg dir/ --recursive --threads 4`

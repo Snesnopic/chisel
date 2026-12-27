@@ -247,20 +247,14 @@ void set_env_var(const char* name, const char* value) {
  * environment variable again later has no effect. PdfProcessor is a single
  * shared instance across every PDF in a run (see ProcessorRegistry), so this
  * runs at most once, on whichever PDF's finalize_extraction() reaches it
- * first; iterations is a run-wide setting, so using the first file's value
- * for the whole run is correct, not just convenient.
+ * first. The iterations are the same for every PDF of a run, and set again
+ * when a later run in the same process has others.
  */
-void enable_qpdf_zopfli_once(const ProcessingOptions& options) {
+void enable_qpdf_zopfli(const ProcessingOptions& options) {
     static std::once_flag flag;
-    std::call_once(flag, [&options]() {
+    std::call_once(flag, []() {
         if (Pl_Flate::zopfli_supported()) {
             set_env_var("QPDF_ZOPFLI", "force");
-            // qpdf's own streams (object/xref streams) are structural
-            // bookkeeping, not big embedded content, so the full iterations
-            // budget is always appropriate here -- unlike the per-stream
-            // choice in finalize_extraction() for the streams chisel
-            // compresses itself.
-            Pl_Flate::setZopfliIterations(static_cast<int>(options.iterations));
             // the blocks of one stream, like the xref stream written last and alone, share the pool; same output
             Pl_Flate::setZopfliRunner([](const std::size_t n, const std::function<void(std::size_t)>& body) {
                 ThreadPool* pool = ThreadPool::current();
@@ -276,6 +270,14 @@ void enable_qpdf_zopfli_once(const ProcessingOptions& options) {
             });
         }
     });
+    static std::mutex mutex;
+    static std::size_t set = 0;
+    const std::lock_guard lock(mutex);
+    if (set == options.iterations) return;
+    set = options.iterations;
+    // qpdf's own streams (object/xref streams) are structural bookkeeping, not big embedded content,
+    // so they get the full iterations, unlike the streams chisel compresses itself
+    Pl_Flate::setZopfliIterations(static_cast<int>(set));
 }
 
 // inflates a whole zlib stream, or nothing unless it ends cleanly, checksum included
@@ -1301,7 +1303,7 @@ std::optional<ExtractedContent> PdfProcessor::prepare_extraction(const std::file
 std::filesystem::path PdfProcessor::finalize_extraction(const ExtractedContent &content, const ProcessingOptions &options) {
     Logger::log(LogLevel::Debug, "Entering finalize_extraction for " + content.original_path.string(), get_name());
 
-    enable_qpdf_zopfli_once(options);
+    enable_qpdf_zopfli(options);
 
     try {
         PdfState st;

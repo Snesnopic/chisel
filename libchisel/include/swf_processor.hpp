@@ -26,6 +26,7 @@ namespace chisel {
         [[nodiscard]] std::string_view get_name() const noexcept override {
             return "SwfProcessor";
         }
+        [[nodiscard]] std::string_view zopfli_format() const noexcept override { return "swf"; }
 
         [[nodiscard]] std::span<const std::string_view> get_supported_mime_types() const noexcept override {
             static constexpr std::array<std::string_view, 1> kMimes = {

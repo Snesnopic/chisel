@@ -92,6 +92,10 @@ public:
     /// @return Human-readable name of the processor (e.g. "PNG", "FLAC").
     [[nodiscard]] virtual std::string_view get_name() const noexcept = 0;
 
+    /// @brief Returns the format's name in ProcessingOptions::format_iterations.
+    /// @return A lowercase name (e.g. "png", "zip"), empty when the processor has no iterations of its own.
+    [[nodiscard]] virtual std::string_view zopfli_format() const noexcept { return {}; }
+
     /// @brief Returns all MIME types handled by this processor.
     /// @return List of supported MIME types (e.g. "image/png").
     [[nodiscard]] virtual std::span<const std::string_view, std::dynamic_extent>

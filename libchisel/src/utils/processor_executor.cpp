@@ -823,7 +823,7 @@ namespace chisel {
 
                 bool stage_ok;
                 try {
-                    candidates[i]->recompress(current, tmp, options);
+                    candidates[i]->recompress(current, tmp, options.for_format(candidates[i]->zopfli_format()));
                     stage_ok = safe_size(tmp) > 0;
                 } catch (const Interrupted&) {
                     throw;
@@ -1016,7 +1016,8 @@ namespace chisel {
             }
 
             auto start = std::chrono::steady_clock::now();
-            std::filesystem::path new_temp_file = procs.front()->finalize_extraction(effective_content, m_options);
+            std::filesystem::path new_temp_file = procs.front()->finalize_extraction(
+                effective_content, m_options.for_format(procs.front()->zopfli_format()));
             auto end = std::chrono::steady_clock::now();
             auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 

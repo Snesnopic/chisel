@@ -130,6 +130,16 @@ entries of zip-based files. Default: 15.
 .BI \-\-iterations\-large " n"
 Iterations of zopfli for large data, such as big images and streams. Default: 5.
 .TP
+.BI \-\-iterations\-for " format" = n [, large ]
+Iterations of zopfli for one format, in place of the two options above:
+.B pdf=150
+for PDFs, or
+.B png=35,12
+with the second number for large data, which otherwise gets a third of the first.
+The formats are cab, chd, cso, dmg, gcz, gzip, mkv, mng, pdf, png, swf, tiff,
+woff and zip (Office documents and every other zip-based format included); an
+image inside a container goes by its own format. Can be used more than once.
+.TP
 .BI \-\-threads " n"
 Number of threads, at most four times the processor's logical cores
 (64 on smaller machines).

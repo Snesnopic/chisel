@@ -29,6 +29,7 @@ public:
     [[nodiscard]] std::string_view get_name() const noexcept override {
         return "GzProcessor";
     }
+    [[nodiscard]] std::string_view zopfli_format() const noexcept override { return "gzip"; }
 
     [[nodiscard]] std::span<const std::string_view> get_supported_mime_types() const noexcept override {
         static constexpr std::array<std::string_view, 2> kMimes = {
