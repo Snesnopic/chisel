@@ -28,12 +28,24 @@ struct MkvTrackInfo {
     std::vector<std::uint8_t> codec_private;
 };
 
+/// @brief A frame as its file holds it.
+struct MkvFrame {
+    const std::uint8_t* data = nullptr;
+    std::size_t size = 0;
+    std::int64_t time = 0;       ///< its block's timestamp, in nanoseconds
+    std::int64_t tick = 0;       ///< the file's timestamp unit, in nanoseconds
+    std::size_t in_block = 0;    ///< the frames before it in its block
+    bool plain = true;           ///< its block has nothing with it but a duration
+};
+
 /// @brief New frames for a track whose audio was compressed again: they follow each other in a file.
 struct MkvTrackFrames {
     std::uint64_t number = 0;                ///< the track's number
     std::vector<std::uint8_t> codec_private;
     std::filesystem::path file;
     std::vector<std::uint32_t> sizes;
+    std::uint32_t joined = 1;                ///< how many of the track's frames each new one takes the place of
+    double frame_time = 0;                   ///< how long one of the track's plays, in nanoseconds: only for joined ones
 };
 
 /**
@@ -42,12 +54,13 @@ struct MkvTrackFrames {
  * @details Drops padding, checksums and values equal to their defaults, writes every size and number in its
  * shortest form, removes the bytes all the frames of a track start with (header removal), compresses zlib
  * tracks with Zopfli and bitmap subtitles nobody compressed. Blocks keep their order, cluster, lacing and kind.
- * WebM allows no track encodings, so its frames stay as they are.
+ * WebM allows no track encodings, so its frames stay as they are. A frame that replaces several gets a block of its
+ * own where the first of them was.
  */
 class MkvRewriter {
 public:
     using Select = std::function<bool(const MkvTrackInfo&)>;
-    using FrameSink = std::function<void(const MkvTrackInfo&, const std::uint8_t*, std::size_t)>;
+    using FrameSink = std::function<void(const MkvTrackInfo&, const MkvFrame&)>;
 
     explicit MkvRewriter(std::filesystem::path input);
     ~MkvRewriter();
@@ -60,7 +73,10 @@ public:
      */
     bool scan(const Select& select = {}, const FrameSink& sink = {});
 
-    /// @brief Gives a track new frames, one for each it has. Call it between scan() and write().
+    /// @brief Whether a track's frames can be joined, once scan() has read it.
+    [[nodiscard]] bool can_join(std::uint64_t track) const;
+
+    /// @brief Gives a track new frames, one for each it has or for each few. Call it between scan() and write().
     void replace_track(MkvTrackFrames frames);
 
     /**

@@ -17,6 +17,7 @@
 #include <fstream>
 #include <map>
 #include <memory>
+#include <cmath>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -77,6 +78,11 @@ struct Track {
     bool decodes = true;               ///< every one of them did
     std::unique_ptr<KeptFrames> kept;  ///< of an AAC track
     Digest timing;                     ///< when every block plays, its flags, frame count, duration and references
+    std::uint32_t rate = 0;            ///< of a FLAC track
+    std::int64_t first_time = 0;       ///< of its first block, in nanoseconds
+    std::vector<std::int32_t> late;    ///< for every frame, microseconds from when the samples before it end
+    bool even = true;                  ///< they're all as long as STREAMINFO says, but the last
+    double slack = 0;                  ///< microseconds its timestamps can be off
 };
 
 /**
@@ -93,6 +99,7 @@ struct Tracks {
     std::map<std::uint64_t, Track> by_number;
     std::vector<IndexEntry> index;
     std::int64_t cluster_time = 0;  ///< timestamp of the cluster being read
+    std::uint64_t scale = kUsualScale;
     std::string error;
     KeptFolder* folder = nullptr;
 };
@@ -167,6 +174,9 @@ bool parse_track_entry(const std::uint8_t* p, const std::size_t len, Tracks& tra
         return false;
     }
     track.audio = AudioFrames::for_track(track.codec, track.codec_private);
+    if (const auto& info = track.codec_private; track.codec == "A_FLAC" && info.size() >= 42) {
+        track.rate = static_cast<std::uint32_t>(info[18]) << 12 | static_cast<std::uint32_t>(info[19]) << 4 | info[20] >> 4;
+    }
     if (track.codec == "A_AAC") {
         if (const auto rate = aac_rate_index(track.codec_private)) {
             track.kept = std::make_unique<KeptFrames>();
@@ -178,6 +188,9 @@ bool parse_track_entry(const std::uint8_t* p, const std::size_t len, Tracks& tra
     tracks.by_number[number] = std::move(track);
     return true;
 }
+
+// the smallest block of a FLAC track, by its STREAMINFO
+std::uint32_t declared_block(const Track& t) { return static_cast<std::uint32_t>(t.codec_private[8] << 8 | t.codec_private[9]); }
 
 /**
  * @brief Adds the frames of a Block or SimpleBlock to their track's digest, and what it says of when they play.
@@ -195,6 +208,16 @@ bool add_block(const std::uint8_t* p, const std::size_t len, Tracks& tracks, std
     track.timing.add_number(static_cast<std::uint64_t>(tracks.cluster_time + block.timestamp));
     track.timing.add_number(kind << 8 | (block.flags & ~0x06u));
     track.timing.add_number(block.frames.size());
+    if (track.rate != 0 && track.audio) {
+        const auto tick = static_cast<std::int64_t>(tracks.scale);
+        const std::int64_t time = (tracks.cluster_time + block.timestamp) * tick;
+        if (track.frames == 0) track.first_time = time;
+        const double due = static_cast<double>(track.audio->stream().samples) * 1e9 / track.rate;
+        const double late = (static_cast<double>(time - track.first_time) - due) / 1000;
+        track.late.insert(track.late.end(), block.frames.size(), static_cast<std::int32_t>(std::clamp(late, -2e9, 2e9)));
+        // the writer of a joined frame rounds once more than the source's
+        track.slack = std::max(3.0 * static_cast<double>(tick) / 1000, 2000.0);
+    }
 
     for (const auto& [frame, size] : block.frames) {
         std::vector<std::uint8_t> plain;
@@ -218,7 +241,12 @@ bool add_block(const std::uint8_t* p, const std::size_t len, Tracks& tracks, std
                 whole.insert(whole.end(), data, data + data_size);
             }
             const std::size_t whole_size = track.header.size() + data_size;
+            const std::uint64_t before = track.audio->stream().samples;
             track.decodes = track.audio->decode(whole.empty() ? data : whole.data(), whole_size) == whole_size;
+            if (track.rate != 0) {
+                const std::uint32_t block_size = declared_block(track);
+                track.even = track.even && before == track.frames * block_size && track.audio->stream().samples - before <= block_size;
+            }
         }
         if (track.kept) {
             for (const auto& [part, n] : {std::pair{std::as_const(track.header).data(), track.header.size()}, std::pair{data, data_size}}) {
@@ -423,7 +451,7 @@ Tracks read_tracks(const fs::path& path, const bool verify_index, KeptFolder& fo
             tracks.error = "element running past the segment";
             return tracks;
         }
-        if (id == kTracks || id == kCluster || (verify_index && (id == kSeekHead || id == kCues))) {
+        if (id == kInfo || id == kTracks || id == kCluster || (verify_index && (id == kSeekHead || id == kCues))) {
             if (size > kMaxElement) {
                 tracks.error = "element too large to verify";
                 return tracks;
@@ -438,6 +466,11 @@ Tracks read_tracks(const fs::path& path, const bool verify_index, KeptFolder& fo
                 parsed = for_children(buffer.data(), buffer.size(), [&](const std::uint32_t tid, const std::uint8_t* t, const std::size_t tn) {
                     return tid != kTrackEntry || parse_track_entry(t, tn, tracks);
                 });
+            } else if (id == kInfo) {
+                parsed = for_children(buffer.data(), buffer.size(), [&](const std::uint32_t iid, const std::uint8_t* v, const std::size_t vn) {
+                    if (iid == kTimestampScale) tracks.scale = unsigned_value(v, vn);
+                    return true;
+                });
             } else if (id == kCluster) {
                 parsed = for_children(buffer.data(), buffer.size(), [&](const std::uint32_t cid, const std::uint8_t* c, const std::size_t cn) {
                     return add_cluster_child(cid, c, cn, tracks);
@@ -447,7 +480,7 @@ Tracks read_tracks(const fs::path& path, const bool verify_index, KeptFolder& fo
             }
             if (!parsed) {
                 if (tracks.error.empty()) {
-                    tracks.error = id == kTracks ? "unreadable tracks" : id == kCluster ? "unreadable cluster" : id == kSeekHead ? "unreadable SeekHead" : "unreadable cues";
+                    tracks.error = id == kInfo ? "unreadable segment information" : id == kTracks ? "unreadable tracks" : id == kCluster ? "unreadable cluster" : id == kSeekHead ? "unreadable SeekHead" : "unreadable cues";
                 }
                 return tracks;
             }
@@ -501,13 +534,13 @@ bool same_kept_frames(KeptFrames& a, KeptFrames& b) {
 }
 
 /// @brief Whether two tracks chisel recompresses declare the same stream, up to the size of its frames.
-bool same_stream(const Track& t, const Track& u) {
+bool same_stream(const Track& t, const Track& u, const bool joined = false) {
     std::vector<std::uint8_t> a = t.codec_private;
     std::vector<std::uint8_t> b = u.codec_private;
     if (t.codec == "A_FLAC" && a.size() >= 18 && b.size() >= 18) {
-        // STREAMINFO's smallest and largest frame
-        std::fill(a.begin() + 12, a.begin() + 18, std::uint8_t{0});
-        std::fill(b.begin() + 12, b.begin() + 18, std::uint8_t{0});
+        // STREAMINFO's smallest and largest frame, and block when they're joined
+        std::fill(a.begin() + (joined ? 8 : 12), a.begin() + 18, std::uint8_t{0});
+        std::fill(b.begin() + (joined ? 8 : 12), b.begin() + 18, std::uint8_t{0});
     }
     if (t.codec == "A_VORBIS") {
         // the setup header has the codebooks, and the frames were decoded with it
@@ -515,6 +548,21 @@ bool same_stream(const Track& t, const Track& u) {
         return x && y && x->identification == y->identification && x->comment == y->comment;
     }
     return a == b;
+}
+
+/// @brief Whether u is t with every few FLAC frames made one: the same samples at the same times.
+bool same_joined(const Track& t, const Track& u) {
+    if (t.rate == 0 || !t.audio || !u.audio || !t.decodes || !u.decodes || !t.even || !u.even || t.side.bytes != 0 || u.side.bytes != 0) return false;
+    const std::uint32_t from = declared_block(t), to = declared_block(u);
+    if (from == 0 || to <= from || to % from != 0 || !same_stream(t, u, true) || t.audio->stream() != u.audio->stream() || t.first_time != u.first_time) return false;
+    const std::size_t joined = to / from;
+    if (u.late.size() != (t.late.size() + joined - 1) / joined) return false;
+    const double slack = std::max(t.slack, u.slack);
+    for (std::size_t i = 0; i < t.late.size(); ++i) {
+        const std::size_t first = i / joined * joined;
+        if (std::abs(static_cast<double>(t.late[i]) - t.late[first]) > slack || std::abs(static_cast<double>(u.late[i / joined]) - t.late[first]) > slack) return false;
+    }
+    return true;
 }
 
 std::string compare(const Tracks& ta, const Tracks& tb) {
@@ -543,6 +591,8 @@ std::string compare(const Tracks& ta, const Tracks& tb) {
             same_stream(t, u) && t.timing == u.timing && t.side == u.side) {
             continue;
         }
+        // fewer and longer FLAC frames for the same samples, at the same times
+        if (t.frames > u.frames && same_joined(t, u)) continue;
         if (t.kept && u.kept && t.data != u.data && same_stream(t, u) && t.timing == u.timing && t.side == u.side && same_kept_frames(*t.kept, *u.kept)) {
             continue;
         }

@@ -18,6 +18,7 @@
 #include <vector>
 #include <system_error>
 #include <filesystem>
+#include <set>
 
 namespace chisel {
 
@@ -34,18 +35,33 @@ void MkvProcessor::recompress(const std::filesystem::path& input,
                               const std::filesystem::path& output, const ProcessingOptions& options) {
     Logger::log(LogLevel::Debug, "entering recompress for " + input.string(), get_name());
 
-    // the rewriter reads the files this makes, so it goes first
-    MkvAudio audio(input, options, get_name());
-    MkvRewriter rewriter(input);
-    bool written = rewriter.scan(MkvAudio::wants, [&](const MkvTrackInfo& track, const std::uint8_t* frame, const std::size_t size) {
-        audio.add(track, frame, size);
-    });
-    if (written) {
-        for (auto& frames : audio.finish()) rewriter.replace_track(std::move(frames));
-        written = rewriter.write(output, &options);
-    }
-    if (!written) {
-        Logger::log(LogLevel::Warning, "Matroska file left as is (" + rewriter.problem() + "): " + input.string(), get_name());
+    std::string problem;
+    std::set<std::uint64_t> unjoinable;
+    const auto pass = [&] {
+        // the rewriter reads the files this makes, so it goes first
+        MkvAudio audio(input, options, get_name(), unjoinable);
+        MkvRewriter rewriter(input);
+        bool written = rewriter.scan(MkvAudio::wants, [&](const MkvTrackInfo& track, const MkvFrame& frame) { audio.add(track, frame); });
+        if (written) {
+            std::vector<MkvTrackFrames> tracks = audio.finish();
+            std::set<std::uint64_t> refused = audio.unjoinable();
+            for (const auto& t : tracks) {
+                if (t.joined > 1 && !rewriter.can_join(t.number)) refused.insert(t.number);
+            }
+            // tracks that only turn out at the end to need their blocks as they are
+            if (refused.size() > unjoinable.size()) {
+                unjoinable = std::move(refused);
+                return false;
+            }
+            for (auto& t : tracks) rewriter.replace_track(std::move(t));
+            written = rewriter.write(output, &options);
+        }
+        if (!written) problem = rewriter.problem().empty() ? "unreadable" : rewriter.problem();
+        return true;
+    };
+    while (!pass()) Logger::log(LogLevel::Debug, "reading it again, to keep the blocks of a FLAC track: " + input.string(), get_name());
+    if (!problem.empty()) {
+        Logger::log(LogLevel::Warning, "Matroska file left as is (" + problem + "): " + input.string(), get_name());
         std::filesystem::copy_file(input, output, std::filesystem::copy_options::overwrite_existing);
         return;
     }

@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -451,12 +452,15 @@ bool pack(const fs::path& input, const fs::path& output, const ProcessingOptions
     for (const Track& t : m.tracks) tables.push_back(m.top[m.moov].start + t.offset_table);
     require(!mp4::has_fixed_offsets(in, m.top, m.file_size, {}, std::move(tables)));
 
-    MkvAudio audio(input, options, tag);
+    // joined frames would need other tables of durations and chunks
+    std::set<std::uint64_t> all;
+    for (std::size_t i = 0; i < m.tracks.size(); ++i) all.insert(i + 1);
+    MkvAudio audio(input, options, tag, std::move(all));
     FileReader reader(input);
     for (std::size_t i = 0; i < m.tracks.size(); ++i) {
         const Track& t = m.tracks[i];
         const MkvTrackInfo info{.number = i + 1, .codec = t.codec, .codec_private = t.codec_private};
-        for (std::size_t s = 0; s < t.starts.size(); ++s) audio.add(info, reader.read(t.starts[s], t.sizes[s]), t.sizes[s]);
+        for (std::size_t s = 0; s < t.starts.size(); ++s) audio.add(info, {.data = reader.read(t.starts[s], t.sizes[s]), .size = t.sizes[s]});
     }
     const std::vector<MkvTrackFrames> smaller = audio.finish();
 

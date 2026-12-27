@@ -65,6 +65,17 @@ private:
         for (unsigned c = 0; c < h.channels; ++c) {
             f.audio_.add(reinterpret_cast<const std::uint8_t*>(buffer[c]), h.blocksize * sizeof(FLAC__int32));
         }
+        Stream& s = f.stream_;
+        s.digests.resize(1 + FLAC__MAX_CHANNELS);
+        if (const std::array format{h.sample_rate, h.channels, h.bits_per_sample}; format != f.format_) {
+            f.format_ = format;
+            s.digests[0].add_number(s.samples);
+            for (const std::uint32_t v : format) s.digests[0].add_number(v);
+        }
+        for (unsigned c = 0; c < h.channels; ++c) {
+            s.digests[1 + c].add(reinterpret_cast<const std::uint8_t*>(buffer[c]), h.blocksize * sizeof(FLAC__int32));
+        }
+        s.samples += h.blocksize;
         f.written_ = true;
         return FLAC__STREAM_DECODER_WRITE_STATUS_CONTINUE;
     }
@@ -78,6 +89,7 @@ private:
     bool ready_ = false;
     bool written_ = false;
     bool failed_ = false;
+    std::array<std::uint32_t, 3> format_{};
 };
 
 class Mp3Frames final : public AudioFrames {
