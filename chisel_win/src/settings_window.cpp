@@ -123,7 +123,7 @@ namespace chisel_win {
                        0, 430, 1);
                 label(tr(L"Performance"), 0, Role::Heading, 0, {kLeft, 480, kRight, 502});
                 option(tr(L"Use the GPU"),
-                       tr(L"For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same."), ID_GPU, false,
+                       tr(L"For the exhaustive FLAC search. The result is the same."), ID_GPU, false,
                        false, 0, 510, 1);
 
                 // compression

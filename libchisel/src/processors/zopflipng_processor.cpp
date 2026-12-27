@@ -5,7 +5,6 @@
 #include "../../include/zopflipng_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/png_structure.hpp"
-#include "../../include/gpu.hpp"
 #include "../../include/thread_pool.hpp"
 #include "../utils/apng_frames.hpp"
 #include "../utils/deflate_tune.hpp"
@@ -426,8 +425,6 @@ void ZopfliPngProcessor::recompress(const fs::path& input,
         }
         // one more filter strategy, rows filtered by what a streaming deflate of the rows before them prefers
         opts.choose_filters = choose_incremental_filters;
-        // --gpu: the longest match searches of big blocks run on the GPU; the output stays the same
-        if (gpu::zopfli_enabled()) opts.fill_cache = gpu::zopfli_fill_cache;
 
         // the frames share one color type and palette, so each of them keeps it
         const bool animated = has_actl_chunk(origpng);

@@ -161,7 +161,7 @@ Iterations on large files	Iteraties bij grote bestanden
 High values make processing much slower.	Hoge waarden maken de verwerking veel trager.
 Reset to defaults	Standaardwaarden herstellen
 Use the GPU	De GPU gebruiken
-For large PNG, PDF and ZIP files and the exhaustive FLAC search. The result is the same.	Voor grote PNG-, PDF- en ZIP-bestanden en uitputtend zoeken voor FLAC. Zelfde resultaat.
+For the exhaustive FLAC search. The result is the same.	Voor uitputtend zoeken voor FLAC. Zelfde resultaat.
 Chisel found no GPU it can use.	Chisel heeft geen bruikbare GPU gevonden.
 Keep each JPEG baseline or progressive as it is	Elke JPEG baseline of progressief laten zoals hij is
 Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Anders wordt elke JPEG baseline of progressief, wat het kleinst is. De afbeelding zelf verandert nooit.
