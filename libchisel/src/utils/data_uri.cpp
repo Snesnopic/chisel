@@ -6,6 +6,7 @@
 #include "../../include/base64_utils.hpp"
 #include "../../include/file_utils.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <iterator>
 #include <unordered_map>
@@ -77,6 +78,37 @@ std::vector<DataUri> find_data_uris(const std::string_view text) {
     return found;
 }
 
+// xml elements that hold a whole file: FictionBook, flat OpenDocument, Word 2003 xml, flat Office Open XML
+constexpr std::array<std::string_view, 4> kFileElements = {"binary", "office:binary-data", "w:binData", "pkg:binaryData"};
+
+void find_file_elements(const std::string_view text, std::vector<DataUri>& found) {
+    for (const auto name : kFileElements) {
+        const std::string opening = "<" + std::string(name);
+        const std::string closing = "</" + std::string(name);
+        for (auto pos = text.find(opening); pos != npos; pos = text.find(opening, pos + 1)) {
+            const auto name_end = pos + opening.size();
+            if (name_end >= text.size() || (text[name_end] != '>' && !is_space(text[name_end]))) continue;
+            auto start = text.find('>', name_end);
+            if (start == npos) break;
+            if (text[start - 1] == '/') continue;
+            ++start;
+            auto end = start;
+            while (end < text.size() && (is_base64(text[end]) || is_space(text[end]))) ++end;
+            if (!text.substr(end).starts_with(closing)) continue;
+            while (start < end && is_space(text[start])) ++start;
+            while (end > start && is_space(text[end - 1])) --end;
+            if (end != start) found.push_back({.media_type = {}, .offset = start, .length = end - start});
+        }
+    }
+}
+
+std::vector<DataUri> find_payloads(const std::string_view text) {
+    auto found = find_data_uris(text);
+    find_file_elements(text, found);
+    std::ranges::sort(found, {}, &DataUri::offset);
+    return found;
+}
+
 std::string without_spaces(const std::string_view payload) {
     std::string compact;
     compact.reserve(payload.size());
@@ -84,8 +116,19 @@ std::string without_spaces(const std::string_view payload) {
     return compact;
 }
 
+// what an element holds; Word 2003 leaves garbage in the bits its last character doesn't need
+std::optional<std::vector<uint8_t>> decode_element(std::string compact) {
+    static constexpr std::string_view kAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const auto last = compact.find_last_not_of('=');
+    const std::size_t padding = last == npos ? 0 : compact.size() - last - 1;
+    if (padding == 1 || padding == 2) compact[last] = kAlphabet[kAlphabet.find(compact[last]) & (padding == 1 ? 0x3c : 0x30)];
+    return Base64Utils::decode_canonical(compact);
+}
+
 // extension of the extracted file, or empty for media types chisel has no use for
 std::string extension_for(const std::string_view media_type) {
+    // the content of an element tells what it is
+    if (media_type.empty()) return ".bin";
     const auto slash = media_type.find('/');
     const auto type = media_type.substr(0, slash);
     auto subtype = media_type.substr(slash + 1);
@@ -109,7 +152,7 @@ std::vector<DataUriAsset> extract_data_uris(const std::string_view text,
     using namespace data_uri_scan;
     std::vector<DataUriAsset> assets;
     std::filesystem::path dir;
-    for (const auto& uri : find_data_uris(text)) {
+    for (const auto& uri : find_payloads(text)) {
         const auto extension = extension_for(uri.media_type);
         if (extension.empty()) continue;
         const auto compact = without_spaces(text.substr(uri.offset, uri.length));
@@ -119,7 +162,7 @@ std::vector<DataUriAsset> extract_data_uris(const std::string_view text,
             })) {
             continue;
         }
-        const auto bytes = Base64Utils::decode_canonical(compact);
+        const auto bytes = uri.media_type.empty() ? decode_element(compact) : Base64Utils::decode_canonical(compact);
         if (!bytes) continue;
 
         if (dir.empty()) {
@@ -147,7 +190,7 @@ std::optional<std::string> reinsert_data_uris(const std::string_view text, const
 
     std::string rebuilt;
     std::size_t copied = 0;
-    for (const auto& uri : find_data_uris(text)) {
+    for (const auto& uri : find_payloads(text)) {
         const auto compact = without_spaces(text.substr(uri.offset, uri.length));
         const auto it = smaller.find(std::hash<std::string>{}(compact));
         if (it == smaller.end() || it->second.first != compact.size()) continue;

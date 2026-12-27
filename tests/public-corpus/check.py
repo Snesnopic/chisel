@@ -2,6 +2,7 @@
 # runs chsl over the corpus and checks every changed file with decoders that aren't chisel's own
 import argparse
 import array
+import base64
 import bz2
 import concurrent.futures
 import gzip
@@ -36,7 +37,8 @@ IMAGE_EXTS = {"png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", 
 ZIP_EXTS = {"zip", "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "pptx", "pptm", "potx", "ppsx", "vsdx",
             "odt", "ods", "odp", "odg", "odf", "ott", "epub", "jar", "apk", "xpi", "cbz", "kmz", "xps", "oxps", "3mf"}
 OLE_EXTS = {"doc", "xls", "ppt", "msg", "vsd", "pub", "msi", "dot", "xlt", "pps", "pot", "ole2"}
-XML_EXTS = {"xml", "rels", "rdf", "xhtml", "svg", "xsd", "xsl", "xslt", "kml", "gpx", "vml", "opf", "ncx", "plist"}
+XML_EXTS = {"xml", "fb2", "fodt", "fods", "fodp", "fodg", "rels", "rdf", "xhtml", "svg", "xsd", "xsl", "xslt", "kml", "gpx",
+            "vml", "opf", "ncx", "plist"}
 AUDIO_EXTS = {"mp3", "ogg", "oga", "opus", "wav", "m4a", "wma", "aif", "aiff", "ape", "wv", "mpc", "tta"}
 TOOLS = {t: shutil.which(t) for t in ("flac", "qpdf", "mutool", "djxl", "ffmpeg")}
 
@@ -131,6 +133,24 @@ def compare_gif(a, b):
             raise Mismatch(f"frame {i} is shown for {y[1]} ms instead of {x[1]}")
 
 
+def without_files(text):
+    # the files in the elements of some formats, by what they decode to
+    def digest(m):
+        try:
+            data = base64.b64decode("".join(m[2].split()))
+            if data[:2] == b"\x1f\x8b":
+                data = gzip.decompress(data)
+            elif Image is not None:
+                try:
+                    data = repr([(f[0], hashlib.sha256(f[1]).digest()) for f in pillow_frames(data)]).encode()
+                except Exception:
+                    pass
+        except Exception:
+            return m[0]
+        return m[1] + hashlib.sha256(data).hexdigest() + m[3]
+    return re.sub(r"(<(?:binary|office:binary-data|w:binData|pkg:binaryData)(?:\s[^>]*)?>)([^<]+)(</)", digest, text)
+
+
 def compare_xml(a, b):
     from xml.etree.ElementTree import canonicalize
     try:
@@ -141,7 +161,7 @@ def compare_xml(a, b):
         got = canonicalize(xml_data=b)
     except Exception as e:
         raise Mismatch(f"the output isn't well-formed XML: {e}")
-    if ref != got:
+    if ref != got and without_files(ref) != without_files(got):
         raise Mismatch("canonical XML (C14N 2.0) differs")
 
 

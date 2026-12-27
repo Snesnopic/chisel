@@ -4,7 +4,7 @@
 
 /**
  * @file data_uri.hpp
- * @brief Extraction and reinsertion of base64 image and font data URIs embedded in text files.
+ * @brief Extraction and reinsertion of the base64 files embedded in text files.
  */
 
 #ifndef CHISEL_DATA_URI_HPP
@@ -20,7 +20,7 @@
 namespace chisel {
 
 /**
- * @brief One deduplicated base64 data URI payload extracted to disk with its hash and sizes.
+ * @brief One deduplicated base64 payload extracted to disk with its hash and sizes.
  */
 struct DataUriAsset {
     std::size_t payload_hash = 0;    ///< hash of the base64 text, whitespace removed
@@ -33,7 +33,9 @@ struct DataUriAsset {
  * @brief Extracts deduplicated image and font base64 data URIs to `asset_<n>.<ext>` files via make_dir.
  *
  * A data URI is only taken when it is quoted (whitespace is then allowed in the payload) or
- * the whole argument of a CSS url(), and its payload is canonical base64.
+ * the whole argument of a CSS url(), and its payload is canonical base64. The text of the XML
+ * elements that hold a file (binary in FictionBook, office:binary-data, w:binData,
+ * pkg:binaryData) is taken the same way, whatever the file is.
  * @param make_dir Called once, before the first file is written, to get the folder for the files.
  */
 std::vector<DataUriAsset> extract_data_uris(std::string_view text,

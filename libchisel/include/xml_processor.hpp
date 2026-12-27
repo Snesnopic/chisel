@@ -20,7 +20,8 @@ namespace chisel {
  *
  * @details Minifies by dropping whitespace inside tags and around the root element,
  * leaving text, attribute values, comments, CDATA and the DOCTYPE byte-identical,
- * and extracts base64 images and fonts embedded as data URIs.
+ * and extracts the base64 images and fonts embedded as data URIs and the files held by the
+ * elements of FictionBook, flat OpenDocument, Word 2003 XML and flat Office Open XML.
  * Documents whose encoding isn't ASCII-compatible (e.g. UTF-16) are left untouched.
  * @see https://github.com/Snesnopic/chisel/wiki/XmlProcessor
  */
@@ -34,7 +35,7 @@ public:
 
     [[nodiscard]] std::span<const std::string_view, std::dynamic_extent>
     get_supported_mime_types() const noexcept override {
-        static constexpr std::array<std::string_view, 12> mimes = {
+        static constexpr std::array<std::string_view, 16> mimes = {
             "application/xml",
             "text/xml",
             "text/xsl",
@@ -46,14 +47,18 @@ public:
             "application/rss+xml",
             "application/atom+xml",
             "application/rdf+xml",
-            "application/x-fictionbook+xml"
+            "application/x-fictionbook+xml",
+            "application/vnd.oasis.opendocument.text-flat-xml",
+            "application/vnd.oasis.opendocument.spreadsheet-flat-xml",
+            "application/vnd.oasis.opendocument.presentation-flat-xml",
+            "application/vnd.oasis.opendocument.graphics-flat-xml"
         };
         return {mimes};
     }
 
     [[nodiscard]] std::span<const std::string_view, std::dynamic_extent>
     get_supported_extensions() const noexcept override {
-        static constexpr std::array<std::string_view, 12> exts = {
+        static constexpr std::array<std::string_view, 16> exts = {
             ".xml",
             ".xhtml",
             ".svg",
@@ -64,6 +69,10 @@ public:
             ".atom",
             ".xmp",
             ".fb2",
+            ".fodt",
+            ".fods",
+            ".fodp",
+            ".fodg",
             ".xsl",
             ".xslt"
         };
