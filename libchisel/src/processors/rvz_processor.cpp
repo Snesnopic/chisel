@@ -221,8 +221,9 @@ bytes encode_lzma(const uint32_t method, const uint32_t dict, const bytes& raw, 
     return out;
 }
 
-// data in words of 4 or 8 bytes, text, code, and the usual setting
-constexpr std::array<Props, 4> kProps = {{{0, 3, 3}, {4, 0, 0}, {1, 2, 2}, {3, 0, 2}}};
+// data in words of 4 or 8 bytes, text, code, the usual setting, and the ones that add most to them on a disc's groups:
+// within 0.01% of the smallest of all 75
+constexpr std::array<Props, 8> kProps = {{{0, 3, 3}, {4, 0, 0}, {1, 2, 2}, {3, 0, 2}, {1, 3, 0}, {0, 0, 0}, {4, 0, 3}, {1, 3, 3}}};
 
 // the smallest stream of raw that decodes back to it; the lzma settings of img are the ones its streams must have
 bytes encode(const Image& img, const bytes& raw, std::atomic<uint64_t>& failures) {
