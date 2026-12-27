@@ -16,6 +16,7 @@ namespace chisel_app {
         // same keys as ChiselSwift's UserDefaults
         constexpr std::string_view kIterations = "iterations";
         constexpr std::string_view kIterationsLarge = "iterationsLarge";
+        constexpr std::string_view kFormatIterations = "formatIterations"; // "pdf=150,50;png=35;zip=0,9", as in FormatIterations
         constexpr std::string_view kThreads = "threads";
         constexpr std::string_view kPreserveMetadata = "preserveMetadata";
         constexpr std::string_view kVerifyChecksums = "verifyChecksums";
@@ -37,6 +38,31 @@ namespace chisel_app {
             const auto [ptr, ec] = std::from_chars(text->data(), end, value);
             if (ec != std::errc{} || ptr != end) return std::nullopt;
             return value;
+        }
+
+        std::map<std::string, chisel::FormatIterations, std::less<>> parse_format_iterations(const std::string_view text) {
+            std::map<std::string, chisel::FormatIterations, std::less<>> formats;
+            for (std::size_t at = 0; at < text.size();) {
+                const auto end = std::min(text.find(';', at), text.size());
+                const std::string entry(text.substr(at, end - at));
+                at = end + 1;
+                const auto eq = entry.find('=');
+                if (eq == std::string::npos || eq == 0) continue;
+                const auto comma = std::min(entry.find(',', eq), entry.size());
+                const auto count = parse_unsigned(entry.substr(eq + 1, comma - eq - 1));
+                const auto large = comma < entry.size() ? parse_unsigned(entry.substr(comma + 1)) : std::optional(0u);
+                if (count && large && (*count != 0 || *large != 0)) formats[entry.substr(0, eq)] = {.iterations = *count, .iterations_large = *large};
+            }
+            return formats;
+        }
+
+        std::string format_iterations_text(const std::map<std::string, chisel::FormatIterations, std::less<>>& formats) {
+            std::string text;
+            for (const auto& [format, own] : formats) {
+                text += (text.empty() ? "" : ";") + format + '=' + std::to_string(own.iterations);
+                if (own.iterations_large != 0) text += ',' + std::to_string(own.iterations_large);
+            }
+            return text;
         }
 
         std::optional<bool> parse_bool(const std::optional<std::string>& text) {
@@ -143,6 +169,7 @@ namespace chisel_app {
         Settings s;
         if (const auto v = parse_unsigned(store.get(kIterations)); v && *v > 0) s.iterations = *v;
         if (const auto v = parse_unsigned(store.get(kIterationsLarge)); v && *v > 0) s.iterations_large = *v;
+        if (const auto v = store.get(kFormatIterations)) s.format_iterations = parse_format_iterations(*v);
         if (const auto v = parse_unsigned(store.get(kThreads)); v && *v > 0) s.threads = *v;
         if (const auto v = parse_bool(store.get(kPreserveMetadata))) s.preserve_metadata = *v;
         if (const auto v = parse_bool(store.get(kVerifyChecksums))) s.verify_checksums = *v;
@@ -165,6 +192,7 @@ namespace chisel_app {
         const auto flag = [](const bool b) { return b ? "true" : "false"; };
         store.set(kIterations, std::to_string(s.iterations));
         store.set(kIterationsLarge, std::to_string(s.iterations_large));
+        store.set(kFormatIterations, format_iterations_text(s.format_iterations));
         store.set(kThreads, std::to_string(s.threads));
         store.set(kPreserveMetadata, flag(s.preserve_metadata));
         store.set(kVerifyChecksums, flag(s.verify_checksums));

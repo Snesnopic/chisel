@@ -1030,6 +1030,7 @@ namespace chisel_app {
         Impl::Plan plan;
         plan.options.iterations = settings.iterations;
         plan.options.iterations_large = settings.iterations_large;
+        plan.options.format_iterations = settings.format_iterations;
         plan.options.preserve_metadata = settings.preserve_metadata;
         plan.options.verify_checksums = settings.verify_checksums;
         plan.options.break_signatures = settings.break_signatures;

@@ -33,6 +33,7 @@ namespace chisel_app {
     struct Settings {
         unsigned iterations = static_cast<unsigned>(chisel::ProcessingOptions{}.iterations);
         unsigned iterations_large = static_cast<unsigned>(chisel::ProcessingOptions{}.iterations_large);
+        std::map<std::string, chisel::FormatIterations, std::less<>> format_iterations; // formats with their own numbers ("pdf")
         unsigned threads = default_threads();
         bool preserve_metadata = chisel::ProcessingOptions{}.preserve_metadata;
         bool verify_checksums = chisel::ProcessingOptions{}.verify_checksums;

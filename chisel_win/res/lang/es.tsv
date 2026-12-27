@@ -158,6 +158,10 @@ Zopfli / Deflate	Zopfli / Deflate
 Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Iteraciones del algoritmo zopfli sobre datos deflate: PNG, PDF, ZIP y otros archivos comprimidos. Más iteraciones encuentran archivos más pequeños, pero despacio.
 Iterations	Iteraciones
 Iterations on large files	Iteraciones en archivos grandes
+Iterations by format	Iteraciones por formato
+An empty box uses the number in gray.	Una casilla vacía usa el número en gris.
+Large files	Archivos grandes
+ZIP and Office	ZIP y Office
 High values make processing much slower.	Los valores altos hacen el proceso mucho más lento.
 Reset to defaults	Restablecer valores predeterminados
 Use the GPU	Usar la GPU

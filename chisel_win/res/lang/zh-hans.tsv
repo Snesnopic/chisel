@@ -158,6 +158,10 @@ Zopfli / Deflate	Zopfli / Deflate
 Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	zopfli 算法在 deflate 数据上的迭代次数：PNG、PDF、ZIP 及其他压缩包。迭代越多，找到的文件越小，但速度越慢。
 Iterations	迭代次数
 Iterations on large files	大文件的迭代次数
+Iterations by format	按格式设置迭代次数
+An empty box uses the number in gray.	留空则使用灰色的数值。
+Large files	大文件
+ZIP and Office	ZIP 和 Office
 High values make processing much slower.	数值越大，处理越慢。
 Reset to defaults	恢复默认值
 Use the GPU	使用 GPU

@@ -38,7 +38,7 @@ namespace {
 
         std::cout << "settings\n";
         const Settings defaults;
-        check(defaults.iterations == 15 && defaults.iterations_large == 5, "iterations 15 / 5");
+        check(defaults.iterations == 15 && defaults.iterations_large == 5 && defaults.format_iterations.empty(), "iterations 15 / 5, for every format");
         check(defaults.threads == default_threads() && defaults.threads >= 1, "threads = half the logical cores (" + std::to_string(defaults.threads) + ")");
         check(defaults.preserve_metadata && defaults.verify_checksums && !defaults.break_signatures, "metadata on, checksums verified, signatures kept");
         check(defaults.hide_unsupported && defaults.recursive_folder_import, "hide unsupported, recursive import");
@@ -54,6 +54,7 @@ namespace {
         Settings custom;
         custom.iterations = 3;
         custom.iterations_large = 1;
+        custom.format_iterations = {{"pdf", {.iterations = 150, .iterations_large = 0}}, {"png", {.iterations = 35, .iterations_large = 12}}, {"zip", {.iterations = 0, .iterations_large = 9}}};
         custom.threads = 7;
         custom.preserve_metadata = false;
         custom.verify_checksums = false;
@@ -78,9 +79,12 @@ namespace {
             again.set("iterations", "zero");
             again.set("outputMode", "bogus");
             again.set("threads", "0");
+            again.set("formatIterations", "pdf=;=3;zip;png=x;gzip=7,y;tiff=9;woff=0");
             const auto loaded = load_settings(again);
             check(loaded.iterations == 15 && loaded.output_mode == OutputMode::KeepOriginal && loaded.threads == default_threads(),
                   "invalid values fall back to the defaults");
+            check(loaded.format_iterations == decltype(loaded.format_iterations){{"tiff", {.iterations = 9, .iterations_large = 0}}},
+                  "formats with invalid iterations are left out");
         }
 
         std::cout << "names\n";

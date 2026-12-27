@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -20,6 +21,7 @@ namespace chisel_win {
             ID_MODE_OVERWRITE = 320, ID_MODE_KEEP, ID_MODE_SIDE, ID_MODE_FOLDER,
             ID_SUBFOLDERS = 330, ID_HIDE, ID_PRESERVE, ID_VERIFY, ID_SIGNED, ID_COPY_UNCHANGED, ID_KEEP_JPEG, ID_FLAC_EXHAUSTIVE,
             ID_KEEP_MTIME, ID_GPU,
+            ID_FORMAT = 350, // two boxes per format of kFormats
             ID_LABEL_BASE = 400 // a label's id is its control's id plus this, so clicking it toggles the control
         };
 
@@ -34,6 +36,14 @@ namespace chisel_win {
             {ID_MODE_SIDE, chisel_app::OutputMode::SideBySide},
             {ID_MODE_FOLDER, chisel_app::OutputMode::OutputFolder},
         };
+
+        // the formats most zopfli time goes to; the others are only in chsl's --iterations-for
+        struct FormatRow {
+            const wchar_t* title;
+            const char* format; // as in chisel::ProcessingOptions::format_iterations
+        };
+        constexpr FormatRow kFormats[] = {{L"PNG", "png"}, {L"PDF", "pdf"}, {L"ZIP and Office", "zip"}, {L"gzip", "gzip"}};
+        constexpr int kFormatCount = 4;
 
         // an option's title has its control's id plus ID_LABEL_BASE, its description plus 50 more
         int control_of_label(const int id) {
@@ -156,16 +166,31 @@ namespace chisel_win {
                 add(WC_EDITW, L"", WS_TABSTOP | ES_NUMBER | WS_BORDER, ID_ITER_LARGE, Role::Input, 2, {kRight - 120, 172, kRight, 200});
                 add(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_ITER_LARGE_SPIN,
                     Role::Input, 2, {kRight - 20, 172, kRight, 200});
-                add(WC_STATICW, tr(L"High values make processing much slower."), SS_LEFT, ID_ITER_WARN, Role::Warn, 2, {kLeft, 210, kRight, 228});
-                add(WC_STATICW, L"", SS_LEFT, 0, Role::Line, 2, {kLeft, 242, kRight, 243});
+                label(tr(L"Iterations by format"), 0, Role::Text, 2, {kLeft, 216, kRight, 236});
+                label(tr(L"An empty box uses the number in gray."), 0, Role::Desc, 2, {kLeft, 236, kRight, 252});
+                for (int i = 0; i < kFormatCount; ++i) {
+                    const int left = i % 2 == 0 ? kLeft : kRight - 280;
+                    const int spill = i % 2 == 0 ? 28 : 12; // the wider title goes past its boxes
+                    const int top = 278 + i / 2 * 36;
+                    if (i < 2) {
+                        label(tr(L"Iterations"), 0, Role::Desc, 2, {left + 88, 260, left + 184, 276});
+                        label(tr(L"Large files"), 0, Role::Desc, 2, {left + 188, 260, left + 280 + spill, 276});
+                    }
+                    const wchar_t* title = std::string_view(kFormats[i].format) == "zip" ? tr(L"ZIP and Office") : kFormats[i].title;
+                    label(title, 0, Role::Text, 2, {left, top + 4, left + 86, top + 24});
+                    add(WC_EDITW, L"", WS_TABSTOP | ES_NUMBER | WS_BORDER, ID_FORMAT + 2 * i, Role::Input, 2, {left + 88, top, left + 180, top + 28});
+                    add(WC_EDITW, L"", WS_TABSTOP | ES_NUMBER | WS_BORDER, ID_FORMAT + 2 * i + 1, Role::Input, 2, {left + 188, top, left + 280, top + 28});
+                }
+                add(WC_STATICW, tr(L"High values make processing much slower."), SS_LEFT, ID_ITER_WARN, Role::Warn, 2, {kLeft, 352, kRight, 370});
+                add(WC_STATICW, L"", SS_LEFT, 0, Role::Line, 2, {kLeft, 380, kRight, 381});
                 option(tr(L"Keep each JPEG baseline or progressive as it is"),
                        tr(L"Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes."),
-                       ID_KEEP_JPEG, false, false, 2, 260, 1);
+                       ID_KEEP_JPEG, false, false, 2, 396, 1);
                 option(tr(L"Exhaustive FLAC search"),
                        tr(L"Slightly smaller FLAC files, at hundreds to thousands of times the encoding time."), ID_FLAC_EXHAUSTIVE, false,
-                       false, 2, 306, 1);
-                label(tr(L"Changes apply to the next run."), 0, Role::Desc, 2, {kLeft, 358, kRight, 376});
-                add(WC_BUTTONW, tr(L"Reset to defaults"), WS_TABSTOP | BS_OWNERDRAW, ID_RESET, Role::Input, 2, {kLeft, 390, kLeft + 150, 422});
+                       false, 2, 442, 1);
+                label(tr(L"Changes apply to the next run."), 0, Role::Desc, 2, {kLeft, 490, kRight, 508});
+                add(WC_BUTTONW, tr(L"Reset to defaults"), WS_TABSTOP | BS_OWNERDRAW, ID_RESET, Role::Input, 2, {kLeft, 516, kLeft + 150, 548});
 
                 // every tab
                 if (locked) {
@@ -264,6 +289,13 @@ namespace chisel_win {
                 SendMessageW(item(ID_ITER_LARGE_SPIN), UDM_SETRANGE32, 1, 1000);
                 SetWindowTextW(item(ID_ITER), std::to_wstring(working.iterations).c_str());
                 SetWindowTextW(item(ID_ITER_LARGE), std::to_wstring(working.iterations_large).c_str());
+                for (int i = 0; i < kFormatCount; ++i) {
+                    const auto own = working.format_iterations.find(kFormats[i].format);
+                    const auto counts = own != working.format_iterations.end() ? own->second : chisel::FormatIterations{};
+                    const auto text = [](const std::size_t count) { return count != 0 ? std::to_wstring(count) : std::wstring(); };
+                    SetWindowTextW(item(ID_FORMAT + 2 * i), text(counts.iterations).c_str());
+                    SetWindowTextW(item(ID_FORMAT + 2 * i + 1), text(counts.iterations_large).c_str());
+                }
                 syncing = false;
                 refresh_derived();
             }
@@ -277,7 +309,18 @@ namespace chisel_win {
                     if (c.hwnd == item(ID_THREADS_NOTE)) c.role = all ? Role::Warn : Role::Desc;
                 }
                 InvalidateRect(item(ID_THREADS_NOTE), nullptr, TRUE);
-                const bool warn = working.iterations > 50 || working.iterations_large > 50;
+                const chisel::FormatIterations run{.iterations = working.iterations, .iterations_large = working.iterations_large};
+                bool warn = run.iterations > 50 || run.iterations_large > 50;
+                for (int i = 0; i < kFormatCount; ++i) {
+                    // an empty box shows the number it stands for
+                    const auto own = working.format_iterations.find(kFormats[i].format);
+                    auto counts = own != working.format_iterations.end() ? own->second : chisel::FormatIterations{};
+                    const auto used = counts.over(run);
+                    counts.iterations_large = 0;
+                    Edit_SetCueBannerTextFocused(item(ID_FORMAT + 2 * i), std::to_wstring(run.iterations).c_str(), TRUE);
+                    Edit_SetCueBannerTextFocused(item(ID_FORMAT + 2 * i + 1), std::to_wstring(counts.over(run).iterations_large).c_str(), TRUE);
+                    warn = warn || used.iterations > 50 || used.iterations_large > 50;
+                }
                 ShowWindow(item(ID_ITER_WARN), warn && tab == 2 ? SW_SHOW : SW_HIDE);
                 const bool folder = working.output_mode == chisel_app::OutputMode::OutputFolder;
                 EnableWindow(item(ID_FOLDER), folder && !locked);
@@ -310,6 +353,14 @@ namespace chisel_win {
                 };
                 working.iterations = number(ID_ITER, working.iterations);
                 working.iterations_large = number(ID_ITER_LARGE, working.iterations_large);
+                for (int i = 0; i < kFormatCount; ++i) {
+                    const chisel::FormatIterations own{.iterations = number(ID_FORMAT + 2 * i, 0), .iterations_large = number(ID_FORMAT + 2 * i + 1, 0)};
+                    if (own == chisel::FormatIterations{}) {
+                        working.format_iterations.erase(kFormats[i].format);
+                    } else {
+                        working.format_iterations[kFormats[i].format] = own;
+                    }
+                }
                 refresh_derived();
             }
 
@@ -470,6 +521,7 @@ namespace chisel_win {
                             const chisel_app::Settings defaults;
                             SetWindowTextW(item(ID_ITER), std::to_wstring(defaults.iterations).c_str());
                             SetWindowTextW(item(ID_ITER_LARGE), std::to_wstring(defaults.iterations_large).c_str());
+                            for (int i = 0; i < 2 * kFormatCount; ++i) SetWindowTextW(item(ID_FORMAT + i), L"");
                             Button_SetCheck(item(ID_KEEP_JPEG), defaults.progressive_jpeg ? BST_UNCHECKED : BST_CHECKED);
                             Button_SetCheck(item(ID_FLAC_EXHAUSTIVE), defaults.exhaustive_flac ? BST_CHECKED : BST_UNCHECKED);
                             read_values();
