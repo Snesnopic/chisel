@@ -47,7 +47,7 @@ namespace chisel {
         bool flac_exhaustive = false;            ///< Exhaustively encode every FLAC block size and predictor in flacoutcpp
         bool use_gpu = false;                    ///< Hand work to the GPU where there is one (Metal on Apple, OpenCL elsewhere); same output, only faster
         bool keep_modification_time = false;     ///< Give every file chisel replaces or writes its original's modification time
-        bool keep_pixel_format = false;          ///< Internal flag set by ProcessorExecutor for images whose pixel format is fixed by their container
+        bool keep_pixel_format = false;          ///< Internal flag set by ProcessorExecutor for images whose pixel format or JPEG scans are fixed by their container
 
         /// zopflipng's split between iterations and iterations_large, used for every zopfli stream
         static constexpr size_t kZopfliLargeData = 200000;

@@ -40,6 +40,16 @@ namespace chisel {
 /// @brief Content of the one bzip2 stream in @p packed, of at most @p limit bytes; false when it's damaged or not alone.
 [[nodiscard]] bool decode_bzip2_stream(std::span<const uint8_t> packed, std::size_t limit, std::vector<uint8_t>& out);
 
+/**
+ * @brief The smallest LZMA stream that eight settings make of @p raw, in parallel, checked by decoding it; empty if none.
+ * @param dictionary The window's size as the stream declares it.
+ * @return The five bytes of settings that a .lzma file starts with, then the stream, with no size between them.
+ */
+[[nodiscard]] std::vector<uint8_t> smallest_lzma(std::span<const uint8_t> raw, uint32_t dictionary, bool end_marker);
+
+/// @brief The @p size bytes of a stream laid out in the same way, and whether it has an end marker; nothing when damaged or not alone.
+[[nodiscard]] std::optional<std::vector<uint8_t>> decode_lzma_stream(std::span<const uint8_t> packed, std::size_t size, bool& end_marker);
+
 /// @brief The smaller of libdeflate's and zopfli's zlib streams of @p raw, checked by decoding it; empty if none.
 [[nodiscard]] std::vector<uint8_t> smallest_zlib(std::span<const uint8_t> raw, unsigned iterations);
 

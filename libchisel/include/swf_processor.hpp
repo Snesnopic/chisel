@@ -4,7 +4,7 @@
 
 /**
  * @file swf_processor.hpp
- * @brief Declares SwfProcessor for recompressing Flash SWF files.
+ * @brief Declares SwfProcessor for Flash SWF files.
  */
 
 #ifndef CHISEL_SWF_PROCESSOR_HPP
@@ -18,10 +18,14 @@
 namespace chisel {
 
     /**
-     * @brief Recompresses FWS and CWS Flash files as CWS using Zopfli zlib; skips LZMA (ZWS) files.
+     * @brief Takes out the images and binary data of a movie and compresses it again around them.
+     * @details A movie compressed with LZMA (ZWS) stays so and the others get zlib (CWS), except an uncompressed one
+     *          (FWS) of a version before 6, which players don't take compressed. JPEGs keep their kind of scans, MP3
+     *          sounds are repacked without giving up their constant bitrate, and the zlib streams of bitmaps and alpha
+     *          channels are compressed again too. A damaged movie is left as it is.
      * @see https://github.com/Snesnopic/chisel/wiki/SwfProcessor
      */
-    class SwfProcessor final : public IProcessor {
+    class SwfProcessor final : public ContainerProcessor {
     public:
         [[nodiscard]] std::string_view get_name() const noexcept override {
             return "SwfProcessor";
@@ -44,15 +48,15 @@ namespace chisel {
             return FileCategory::Video;
         }
 
-        [[nodiscard]] bool can_recompress() const noexcept override { return true; }
-        [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
+        [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
+        /// a file may stay as it was in the movie, such as an image that has its tables elsewhere
+        [[nodiscard]] bool checks_own_rebuild() const noexcept override { return true; }
 
-        /// @brief Recompresses FWS/CWS payloads into CWS with Zopfli zlib (large-payload threshold 200000 bytes).
-        void recompress(const std::filesystem::path& input_path,
-                        const std::filesystem::path& output_path, const ProcessingOptions &options) override;
+        /// @brief Writes the images and binary data of the movie's tags to files; nullopt when it's damaged.
+        [[nodiscard]] std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
 
-        /// @brief Checks SWF version equality and compares uncompressed FWS/CWS payloads byte for byte.
-        [[nodiscard]] bool raw_equal(const std::filesystem::path &a, const std::filesystem::path &b) const override;
+        /// @brief Rebuilds the movie with the files that got smaller and compresses it; reads it back before returning.
+        [[nodiscard]] std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
     };
 
 } // namespace chisel

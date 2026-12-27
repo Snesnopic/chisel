@@ -67,7 +67,7 @@ struct ExtractedContent {
     uintmax_t rebuild_cost = 0;                         ///< Estimated bytes recompressed in finalize_extraction(); 0 falls back to original_size
     std::filesystem::path temp_dir;                     ///< Temporary directory holding extracted files
     std::vector<std::filesystem::path> extracted_files; ///< Paths to extracted child files scheduled for analysis
-    std::set<std::filesystem::path> fixed_pixel_format; ///< Extracted images whose color type and bit depth the container declares
+    std::set<std::filesystem::path> fixed_pixel_format; ///< Extracted images whose color type and bit depth, or JPEG scans, the container declares or limits
     ContainerFormat format;                             ///< Detected container format
 };
 

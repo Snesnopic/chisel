@@ -187,7 +187,7 @@ void JpegProcessor::recompress(const std::filesystem::path& input,
         throw std::runtime_error("Cannot open JPEG input");
     }
 
-    const auto scans = options.jpeg_progressive ? jpeg::ScanMode::Smallest : jpeg::ScanMode::AsSource;
+    const auto scans = options.jpeg_progressive && !options.keep_pixel_format ? jpeg::ScanMode::Smallest : jpeg::ScanMode::AsSource;
     std::vector<uint8_t> result;
     if (const auto layout = jpeg::parse_layout(data)) {
         result = rebuild(data, *layout, options.preserve_metadata, scans, input.string());

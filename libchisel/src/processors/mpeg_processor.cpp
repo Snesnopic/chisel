@@ -110,6 +110,26 @@ Frames scan_frames(const fs::path& file) {
 
 } // namespace
 
+bool MpegProcessor::repack_constant(const fs::path& input, const fs::path& output) const {
+    if (scan_frames(input) != Frames::Whole) return false;
+    mp3packer::Mp3Reader reader(input.string());
+    std::optional<std::size_t> bitrate;
+    while (const auto frame = reader.read_next_frame()) {
+        const std::size_t kbps = frame->header.bitrate.bitrate_kbps;
+        if (bitrate.value_or(kbps) != kbps) return false;
+        bitrate = kbps;
+    }
+    mp3packer::Packer packer;
+    packer.recompress_huffman = true;
+    packer.keep_crc = true;
+    packer.preserve_xing = true;
+    packer.refuse_damaged = true;
+    packer.constant_bitrate = true;
+    packer.num_threads = 1;
+    packer.process(input.string(), output.string());
+    return packer.damaged_frames == 0 && raw_equal(input, output);
+}
+
 void MpegProcessor::recompress(const fs::path& input,
                                const fs::path& output, const ProcessingOptions &options) {
     Logger::log(LogLevel::Debug, "Entering recompress for " + input.string(), get_name());

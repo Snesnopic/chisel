@@ -12,9 +12,11 @@
 #include <brotli/encode.h>
 #include <bzlib.h>
 #include <libdeflate.h>
+#include <lzma.h>
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <new>
 #include <stdexcept>
@@ -254,6 +256,81 @@ bool decode_bzip2_stream(const std::span<const uint8_t> packed, const std::size_
     const bool ok = r == BZ_STREAM_END && s.avail_in == 0 && out.size() <= limit;
     BZ2_bzDecompressEnd(&s);
     return ok;
+}
+
+namespace {
+
+constexpr std::size_t kLzmaProps = 5;
+
+struct LzmaModel {
+    uint32_t lc, lp, pb;
+};
+
+// data in words of 4 or 8 bytes, text, code and the usual setting: within 0.01% of the smallest of all 75 on a disc's data
+constexpr std::array<LzmaModel, 8> kLzmaModels = {{{3, 0, 2}, {0, 3, 3}, {4, 0, 0}, {1, 2, 2}, {1, 3, 0}, {0, 0, 0}, {4, 0, 3}, {1, 3, 3}}};
+
+lzma_options_lzma sized_stream(lzma_options_lzma o, const std::size_t size, const bool end_marker) {
+    o.ext_flags = end_marker ? LZMA_LZMA1EXT_ALLOW_EOPM : 0;
+    lzma_set_ext_size(o, end_marker ? LZMA_VLI_UNKNOWN : lzma_vli{size});
+    return o;
+}
+
+std::vector<uint8_t> encode_lzma(const std::span<const uint8_t> raw, const uint32_t dictionary, const bool end_marker, const LzmaModel& model) {
+    lzma_options_lzma o{};
+    if (lzma_lzma_preset(&o, 9 | LZMA_PRESET_EXTREME)) return {};
+    // a window larger than the content only takes memory
+    o.dict_size = std::max<uint32_t>(LZMA_DICT_SIZE_MIN, static_cast<uint32_t>(std::min<uint64_t>(dictionary, raw.size())));
+    o.lc = model.lc;
+    o.lp = model.lp;
+    o.pb = model.pb;
+    o = sized_stream(o, raw.size(), end_marker);
+    const lzma_filter f[2] = {{LZMA_FILTER_LZMA1EXT, &o}, {LZMA_VLI_UNKNOWN, nullptr}};
+    std::vector<uint8_t> out(raw.size() + raw.size() / 4 + 1024);
+    std::size_t n = kLzmaProps;
+    out[0] = static_cast<uint8_t>((model.pb * 5 + model.lp) * 9 + model.lc);
+    for (int i = 0; i < 4; ++i) out[static_cast<std::size_t>(i) + 1] = static_cast<uint8_t>(dictionary >> 8 * i);
+    if (lzma_raw_buffer_encode(f, nullptr, raw.data(), raw.size(), out.data(), &n, out.size()) != LZMA_OK) return {};
+    out.resize(n);
+    return out;
+}
+
+} // namespace
+
+std::vector<uint8_t> smallest_lzma(const std::span<const uint8_t> raw, const uint32_t dictionary, const bool end_marker) {
+    std::array<std::vector<uint8_t>, kLzmaModels.size()> all;
+    run_parallel(all.size(), [&](const std::size_t i) { all[i] = encode_lzma(raw, dictionary, end_marker, kLzmaModels[i]); });
+    std::vector<uint8_t> best;
+    for (auto& t : all) {
+        if (t.empty() || (!best.empty() && t.size() >= best.size())) continue;
+        bool marked = false;
+        const auto check = decode_lzma_stream(t, raw.size(), marked);
+        if (check && marked == end_marker && std::ranges::equal(*check, raw)) best = std::move(t);
+    }
+    return best;
+}
+
+std::optional<std::vector<uint8_t>> decode_lzma_stream(const std::span<const uint8_t> packed, const std::size_t size, bool& end_marker) {
+    if (packed.size() <= kLzmaProps) return std::nullopt;
+    lzma_filter f[2] = {{LZMA_FILTER_LZMA1, nullptr}, {LZMA_VLI_UNKNOWN, nullptr}};
+    if (lzma_properties_decode(&f[0], nullptr, packed.data(), kLzmaProps) != LZMA_OK) return std::nullopt;
+    auto o = *static_cast<lzma_options_lzma*>(f[0].options);
+    std::free(f[0].options);
+    // no larger window than there is to look back at
+    o.dict_size = std::max<uint32_t>(LZMA_DICT_SIZE_MIN, static_cast<uint32_t>(std::min<uint64_t>(o.dict_size, size)));
+    // read to its end marker first, then as a stream that only its size ends
+    for (const bool marked : {true, false}) {
+        lzma_options_lzma sized = sized_stream(o, size, marked);
+        const lzma_filter g[2] = {{LZMA_FILTER_LZMA1EXT, &sized}, {LZMA_VLI_UNKNOWN, nullptr}};
+        std::vector<uint8_t> out(size);
+        std::size_t in_pos = kLzmaProps;
+        std::size_t out_pos = 0;
+        const lzma_ret ret = lzma_raw_buffer_decode(g, nullptr, packed.data(), &in_pos, packed.size(), out.data(), &out_pos, out.size());
+        if (ret == LZMA_OK && in_pos == packed.size() && out_pos == size) {
+            end_marker = marked;
+            return out;
+        }
+    }
+    return std::nullopt;
 }
 
 std::vector<uint8_t> smallest_zlib(const std::span<const uint8_t> raw, const unsigned iterations) {

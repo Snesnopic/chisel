@@ -68,6 +68,12 @@ namespace chisel {
                         const std::filesystem::path& output, const ProcessingOptions &options) override;
 
         /**
+         * @brief Repacks a sound whose frames all have one bitrate into frames of one bitrate again, for players that need it.
+         * @return False when they don't, when some are damaged or when the result sounds different: output is then to be ignored.
+         */
+        [[nodiscard]] bool repack_constant(const std::filesystem::path& input, const std::filesystem::path& output) const;
+
+        /**
          * @brief Extracts embedded cover art into a temp dir via AudioMetadataUtil::extractCovers().
          * @param input_path Path to the MP3 file.
          * @return ExtractedContent struct with cover art files, or nullopt.
