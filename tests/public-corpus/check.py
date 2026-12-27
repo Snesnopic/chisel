@@ -32,6 +32,8 @@ try:
 except ImportError:
     olefile = None
 
+import ole_pictures
+
 IMAGE_EXTS = {"png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", "tga", "pnm", "ppm", "pgm", "pbm",
               "pcx", "ico", "cur", "tif", "tiff", "webp", "jp2", "j2k", "jpf", "jpx", "psd"}
 ZIP_EXTS = {"zip", "docx", "docm", "dotx", "dotm", "xlsx", "xlsm", "xltx", "pptx", "pptm", "potx", "ppsx", "vsdx",
@@ -372,7 +374,7 @@ def compare_stream(name, a, b, depth, decode):
     compare(inner, da, db, depth + 1)
 
 
-def compare_ole(a, b):
+def compare_ole(a, b, depth):
     if olefile is None:
         raise Unchecked("olefile missing")
 
@@ -390,9 +392,10 @@ def compare_ole(a, b):
     if sa.keys() != sb.keys():
         only_a, only_b = sorted(sa.keys() - sb.keys()), sorted(sb.keys() - sa.keys())
         raise Mismatch(f"stream names differ: only in the original {only_a!r:.150}, only in the output {only_b!r:.150}")
-    for k in sa:
-        if sa[k] != sb[k]:
-            raise Mismatch(f"stream {k} differs")
+    try:
+        ole_pictures.compare_streams(sa, sb, compare_image, lambda x, y: compare_zip(x, y, depth + 1))
+    except ole_pictures.Different as e:
+        raise Mismatch(str(e))
 
 
 def compare_jxl(a, b):
@@ -439,7 +442,7 @@ def compare(name, a, b, depth=0):
     if ext in ("xz", "lzma", "txz"):
         return compare_stream(name, a, b, depth, lzma.decompress)
     if ext in OLE_EXTS:
-        return compare_ole(a, b)
+        return compare_ole(a, b, depth)
     if ext in XML_EXTS:
         return compare_xml(a, b)
     if ext == "jxl":

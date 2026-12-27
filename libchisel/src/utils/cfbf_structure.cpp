@@ -325,9 +325,29 @@ std::vector<Entry> read_directory(const std::filesystem::path& file) {
     return entries;
 }
 
-static void write_compact(const std::filesystem::path& source, const std::filesystem::path& dest) {
+Streams read_streams(const std::filesystem::path& file,
+                     const std::function<bool(const Entry&, std::span<const std::uint8_t>)>& wanted) {
+    CompoundFile compound(file);
+    Streams streams;
+    for (const auto& element : compound.elements()) {
+        if (element.index == 0 || element.type != kStream) continue;
+        Element start = element;
+        // a short one is in the mini stream, which its size tells
+        if (element.size > kMiniCutoff) start.size = kMiniCutoff;
+        const auto head = compound.stream(start);
+        if (!wanted({element.path, false, element.size}, std::span(head).first(std::min<std::size_t>(head.size(), 64)))) continue;
+        streams.emplace(element.path, compound.stream(element));
+    }
+    return streams;
+}
+
+static void write_compact(const std::filesystem::path& source, const std::filesystem::path& dest, const Streams& replaced) {
     CompoundFile in(source);
-    const auto& elements = in.elements();
+    auto elements = in.elements();
+    for (auto& e : elements) {
+        if (e.index == 0 || e.type != kStream) continue;
+        if (const auto r = replaced.find(e.path); r != replaced.end()) e.size = r->second.size();
+    }
     std::unordered_map<std::uint32_t, std::uint32_t> renumbered;
     for (std::size_t i = 0; i < elements.size(); ++i) renumbered[elements[i].index] = static_cast<std::uint32_t>(i);
 
@@ -454,10 +474,15 @@ static void write_compact(const std::filesystem::path& source, const std::filesy
         out.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
         const auto copy = [&](const Element& e, const std::uint64_t unit) {
             std::uint64_t written = 0;
-            in.read_stream(e, [&](const std::span<const std::uint8_t> piece) {
+            const auto write = [&](const std::span<const std::uint8_t> piece) {
                 out.write(reinterpret_cast<const char*>(piece.data()), static_cast<std::streamsize>(piece.size()));
                 written += piece.size();
-            });
+            };
+            if (const auto r = replaced.find(e.path); r != replaced.end()) {
+                write(r->second);
+            } else {
+                in.read_stream(e, write);
+            }
             if (written != e.size) damaged("stream shorter than its size");
             pad(out, written, unit);
         };
@@ -477,10 +502,10 @@ static void write_compact(const std::filesystem::path& source, const std::filesy
     }
 }
 
-void rewrite(const std::filesystem::path& source, const std::filesystem::path& dest) {
+void rewrite(const std::filesystem::path& source, const std::filesystem::path& dest, const Streams& replaced) {
     try {
-        write_compact(source, dest);
-        if (!same_content(source, dest)) throw std::runtime_error("cfbf: the rewritten file reads back differently");
+        write_compact(source, dest, replaced);
+        if (!same_content(source, dest, replaced)) throw std::runtime_error("cfbf: the rewritten file reads back differently");
     } catch (...) {
         std::error_code ec;
         std::filesystem::remove(dest, ec);
@@ -488,7 +513,7 @@ void rewrite(const std::filesystem::path& source, const std::filesystem::path& d
     }
 }
 
-bool same_content(const std::filesystem::path& a, const std::filesystem::path& b) {
+bool same_content(const std::filesystem::path& a, const std::filesystem::path& b, const Streams& replaced) {
     try {
         CompoundFile left(a);
         CompoundFile right(b);
@@ -506,7 +531,12 @@ bool same_content(const std::filesystem::path& a, const std::filesystem::path& b
             const auto found = by_path.find(e.path);
             if (found == by_path.end()) return false;
             const Element& other = *found->second;
-            if (e.type != other.type || e.size != other.size || !same_metadata(e, other)) return false;
+            if (e.type != other.type || !same_metadata(e, other)) return false;
+            if (const auto r = replaced.find(e.path); e.type == kStream && r != replaced.end()) {
+                if (other.size != r->second.size() || right.stream(other) != r->second) return false;
+                continue;
+            }
+            if (e.size != other.size) return false;
             if (e.type == kStream && left.stream(e) != right.stream(other)) return false;
         }
         return true;

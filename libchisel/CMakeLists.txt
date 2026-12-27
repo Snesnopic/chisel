@@ -145,6 +145,8 @@ set(LIBCHISEL_SOURCES
         src/utils/png_structure.cpp
         include/cfbf_structure.hpp
         src/utils/cfbf_structure.cpp
+        src/utils/office_pictures.hpp
+        src/utils/office_pictures.cpp
         include/mpeg_processor.hpp
         src/processors/mpeg_processor.cpp
         include/ogg_processor.hpp
