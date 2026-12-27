@@ -352,6 +352,8 @@ std::optional<Bytes> only_pictures(Bytes data) {
         tag->erase(tag->begin() + kHeader, tag->begin() + static_cast<std::ptrdiff_t>(kHeader + size));
         (*tag)[5] &= static_cast<std::uint8_t>(~0x40);
     }
+    // the footer goes too
+    if ((*tag)[3] == 4) (*tag)[5] &= static_cast<std::uint8_t>(~0x10);
     // nothing but padding
     if (std::ranges::all_of(View(*tag).subspan(kHeader), [](const std::uint8_t c) { return c == 0; })) return Bytes{};
     const auto frames = read_frames(*tag, true);

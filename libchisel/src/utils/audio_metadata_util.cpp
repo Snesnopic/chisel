@@ -1223,8 +1223,15 @@ bool AudioMetadataUtil::removeTextTags(const std::filesystem::path& file) {
     }
     TagLib::MPEG::File mpeg(file.c_str());
     if (!mpeg.isValid()) return false;
-    if (!mpeg.hasID3v1Tag() && !mpeg.hasAPETag()) return true;
-    return mpeg.strip(TagLib::MPEG::File::ID3v1 | TagLib::MPEG::File::APE);
+    if (mpeg.hasID3v1Tag() && !mpeg.strip(TagLib::MPEG::File::ID3v1)) return false;
+    if (!mpeg.hasAPETag()) return true;
+    TagLib::APE::Tag* ape = mpeg.APETag();
+    const auto items = ape->itemListMap();
+    for (const auto& item : items) {
+        if (!item.first.upper().startsWith("COVER ART ")) ape->removeItem(item.first);
+    }
+    if (ape->isEmpty()) return mpeg.strip(TagLib::MPEG::File::APE);
+    return mpeg.save(TagLib::MPEG::File::APE, TagLib::File::StripNone, TagLib::ID3v2::v4, TagLib::File::DoNotDuplicate);
 }
 
 void AudioMetadataUtil::writeWithHead(const std::filesystem::path& src, const std::filesystem::path& dst,
