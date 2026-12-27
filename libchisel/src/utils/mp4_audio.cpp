@@ -452,7 +452,7 @@ bool pack(const fs::path& input, const fs::path& output, const ProcessingOptions
     for (const Track& t : m.tracks) tables.push_back(m.top[m.moov].start + t.offset_table);
     require(!mp4::has_fixed_offsets(in, m.top, m.file_size, {}, std::move(tables)));
 
-    // joined frames would need other tables of durations and chunks
+    // frames of other lengths would need other tables of durations and chunks
     std::set<std::uint64_t> all;
     for (std::size_t i = 0; i < m.tracks.size(); ++i) all.insert(i + 1);
     MkvAudio audio(input, options, tag, std::move(all));

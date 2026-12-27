@@ -44,8 +44,9 @@ struct MkvTrackFrames {
     std::vector<std::uint8_t> codec_private;
     std::filesystem::path file;
     std::vector<std::uint32_t> sizes;
-    std::uint32_t joined = 1;                ///< how many of the track's frames each new one takes the place of
-    double frame_time = 0;                   ///< how long one of the track's plays, in nanoseconds: only for joined ones
+    std::vector<std::uint32_t> lengths;      ///< the samples in each, when they don't match the track's own frames
+    std::uint32_t source_length = 0;         ///< with lengths, the samples in each of the track's own but the last
+    double sample_time = 0;                  ///< with lengths, how long a sample plays, in nanoseconds
 };
 
 /**
@@ -54,8 +55,8 @@ struct MkvTrackFrames {
  * @details Drops padding, checksums and values equal to their defaults, writes every size and number in its
  * shortest form, removes the bytes all the frames of a track start with (header removal), compresses zlib
  * tracks with Zopfli and bitmap subtitles nobody compressed. Blocks keep their order, cluster, lacing and kind.
- * WebM allows no track encodings, so its frames stay as they are. A frame that replaces several gets a block of its
- * own where the first of them was.
+ * WebM allows no track encodings, so its frames stay as they are. Frames that divide the audio in another way get a
+ * block each, where the frame of the source they start in was.
  */
 class MkvRewriter {
 public:
@@ -73,10 +74,10 @@ public:
      */
     bool scan(const Select& select = {}, const FrameSink& sink = {});
 
-    /// @brief Whether a track's frames can be joined, once scan() has read it.
-    [[nodiscard]] bool can_join(std::uint64_t track) const;
+    /// @brief Whether a track's audio can be divided into other frames, once scan() has read it.
+    [[nodiscard]] bool can_redivide(std::uint64_t track) const;
 
-    /// @brief Gives a track new frames, one for each it has or for each few. Call it between scan() and write().
+    /// @brief Gives a track new frames, one for each it has or with their lengths. Call it between scan() and write().
     void replace_track(MkvTrackFrames frames);
 
     /**

@@ -13,6 +13,7 @@
 #include <fstream>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -305,11 +306,11 @@ struct CuePosition {
 struct Cue {
     std::uint64_t time = 0;
     std::vector<CuePosition> positions;
-    bool joined = false;       ///< for a track whose frames are joined: placed once they're written
+    bool redivided = false;    ///< for a track with frames of other lengths: placed once they're written
     unsigned time_length = 0;  ///< in bytes, when it can't change
 };
 
-/// @brief A block a joined frame was written to.
+/// @brief A block one of those frames was written to.
 struct Placed {
     std::int64_t time = 0;
     std::uint64_t cluster = 0;  ///< the source's
@@ -335,10 +336,11 @@ struct TrackState {
     bool new_zlib = false;
     std::ifstream source;         ///< the replacement's file
     std::size_t next = 0;
-    std::uint64_t passed = 0;     ///< frames of the source whose block was reached, when new ones replace several each
-    std::vector<Placed> placed;   ///< the blocks of those new ones, which the cues have to point at
+    std::uint64_t passed = 0;     ///< frames of the source whose block was reached, when the new ones have other lengths
+    std::uint64_t next_start = 0; ///< the samples before the next of those new ones
+    std::vector<Placed> placed;   ///< their blocks, which the cues have to point at
 
-    [[nodiscard]] bool joins() const { return replacement && replacement->joined > 1; }
+    [[nodiscard]] bool redivided() const { return replacement && !replacement->lengths.empty(); }
     [[nodiscard]] std::uint64_t frames_out() const { return replacement ? replacement->sizes.size() : frames; }
 
     void add_common(const std::uint8_t* p, const std::size_t n) {
@@ -420,6 +422,8 @@ struct MkvRewriter::Impl {
     std::vector<Cue> cues;
     std::map<std::uint64_t, TrackState> tracks;
     std::map<std::uint64_t, Bytes> attachments;  ///< new data, by the attached file's place among them
+    Bytes extra;                    ///< a cluster for the new frames that start too late for the one being written
+    std::int64_t extra_time = 0;
 
     explicit Impl(fs::path path) : input(std::move(path)), file(input) {}
 
@@ -436,7 +440,7 @@ struct MkvRewriter::Impl {
     bool scan_cluster(const Bytes& data, const FrameSink& sink);
     bool scan_block(const std::uint8_t* p, std::size_t n, const FrameSink& sink, bool plain);
     void read_info(const Level1& element);
-    bool can_join(std::uint64_t track) const;
+    bool can_redivide(std::uint64_t track) const;
     bool zlib_frames_inflate() const;
     bool scan(const Select& select, const FrameSink& sink);
 
@@ -446,9 +450,9 @@ struct MkvRewriter::Impl {
     bool put_tracks(Bytes& out, const Level1& element);
     void put_tags(Bytes& out, const Level1& element);
     void put_block(Bytes& out, std::uint32_t id, const BlockView& block, Bytes& scratch);
-    bool put_joined(Bytes& out, std::uint32_t id, const BlockView& block, std::uint64_t cluster, Bytes& scratch);
-    void split_joined_cues();
-    void place_joined_cues(bool fixed);
+    bool put_redivided(Bytes& out, std::uint32_t id, const BlockView& block, std::uint64_t cluster, Bytes& scratch);
+    void split_redivided_cues();
+    void place_redivided_cues(bool fixed);
     bool put_cluster(Bytes& out, const Bytes& data, std::uint64_t position,
                      std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t>& blocks);
     void put_attachments(Bytes& out, const Level1& element);
@@ -612,7 +616,7 @@ void MkvRewriter::Impl::read_info(const Level1& element) {
     });
 }
 
-bool MkvRewriter::Impl::can_join(const std::uint64_t track) const {
+bool MkvRewriter::Impl::can_redivide(const std::uint64_t track) const {
     // a scale this large is no scale, and would overflow the times
     if (scale == 0 || scale > 1000000000 || tracks.at(track).own_time) return false;
     return std::ranges::none_of(cues, [&](const Cue& cue) {
@@ -814,10 +818,8 @@ bool MkvRewriter::Impl::put_tracks(Bytes& out, const Level1& element) {
                 put_element(entry, kCodecPrivate, t.replacement->codec_private);
                 return true;
             }
-            if (cid == kDefaultDuration && t.joins()) {
-                put_uint(entry, cid, static_cast<std::uint64_t>(t.replacement->frame_time * t.replacement->joined + 0.5));
-                return true;
-            }
+            // no single duration fits frames of different lengths
+            if (cid == kDefaultDuration && t.redivided()) return true;
             return cid == kContentEncodings || (cid == kCodecPrivate && cn == 0) || implied.covers(cid, c, cn);
         });
         const Bytes encodings = t.new_zlib ? zlib_encoding() : t.new_header.empty() ? Bytes{} : header_removal(t.new_header);
@@ -1029,24 +1031,36 @@ void MkvRewriter::Impl::put_block(Bytes& out, const std::uint32_t id, const Bloc
 
 /**
  * @brief Writes a block for each new frame that starts in this one of the source: none when they started before it.
+ * @details A cluster can be as long as the times of its blocks allow, and the last new frame start after that.
  */
-bool MkvRewriter::Impl::put_joined(Bytes& out, const std::uint32_t id, const BlockView& block, const std::uint64_t cluster, Bytes& scratch) {
+bool MkvRewriter::Impl::put_redivided(Bytes& out, const std::uint32_t id, const BlockView& block, const std::uint64_t cluster, Bytes& scratch) {
     TrackState& t = tracks.at(block.track);
     const MkvTrackFrames& r = *t.replacement;
-    const std::uint64_t first = t.passed;
+    const std::uint64_t first = t.passed * r.source_length;
     t.passed += block.frames.size();
-    for (std::uint64_t from = t.next * std::uint64_t{r.joined}; t.next < r.sizes.size() && from < t.passed; from += r.joined) {
-        const double late = static_cast<double>(from - first) * r.frame_time / static_cast<double>(scale);
-        const auto time = block.timestamp + static_cast<std::int64_t>(late + 0.5);
-        if (time > std::numeric_limits<std::int16_t>::max()) return fail("a joined frame too far from its cluster");
-        t.placed.push_back({.time = cluster_time + time, .cluster = cluster, .at = out.size()});
+    while (t.next < r.sizes.size() && t.next_start < t.passed * r.source_length) {
+        const double late = static_cast<double>(t.next_start - first) * r.sample_time / static_cast<double>(scale);
+        auto time = block.timestamp + static_cast<std::int64_t>(late + 0.5);
+        // rounded times of very short frames could go back
+        if (!t.placed.empty()) time = std::max(time, t.placed.back().time - cluster_time);
+        const bool beyond = time > std::numeric_limits<std::int16_t>::max();
+        Bytes& to = beyond ? extra : out;
+        if (beyond && extra.empty()) {
+            extra_time = cluster_time + time;
+            put_uint(extra, kTimestamp, static_cast<std::uint64_t>(extra_time));
+        }
+        t.next_start += r.lengths[t.next];
+        // no cluster of the source starts one byte after another
+        t.placed.push_back({.time = cluster_time + time, .cluster = cluster + (beyond ? 1 : 0), .at = to.size()});
+        if (beyond) time += cluster_time - extra_time;
+        if (time != static_cast<std::int16_t>(time)) return fail("a new frame too far from its cluster");
         BlockView one{.track = block.track, .timestamp = static_cast<std::int16_t>(time), .flags = block.flags, .frames = {{nullptr, 0}}};
         if (id == kSimpleBlock) {
-            put_block(out, id, one, scratch);
+            put_block(to, id, one, scratch);
         } else {
             Bytes group;
             put_block(group, kBlock, one, scratch);
-            put_element(out, id, group);
+            put_element(to, id, group);
         }
     }
     return true;
@@ -1064,18 +1078,18 @@ bool MkvRewriter::Impl::put_cluster(Bytes& out, const Bytes& data, const std::ui
             cluster_time = static_cast<std::int64_t>(unsigned_value(d, n));
         } else if (id == kSimpleBlock) {
             if (!split_block(d, n, block)) return false;
-            if (tracks.at(block.track).joins()) return put_joined(out, id, block, position, scratch);
+            if (tracks.at(block.track).redivided()) return put_redivided(out, id, block, position, scratch);
             put_block(out, id, block, scratch);
         } else if (id == kBlockGroup) {
-            bool joined = false;
+            bool redivided = false;
             const bool found = for_children(d, n, [&](const std::uint32_t gid, const std::uint8_t* g, const std::size_t gn) {
                 if (gid != kBlock) return true;
                 if (!split_block(g, gn, block)) return false;
-                joined = tracks.at(block.track).joins();
+                redivided = tracks.at(block.track).redivided();
                 return true;
             });
             if (!found) return false;
-            if (joined) return put_joined(out, id, block, position, scratch);
+            if (redivided) return put_redivided(out, id, block, position, scratch);
             Bytes group;
             const bool read = for_children(d, n, [&](const std::uint32_t gid, const std::uint8_t* g, const std::size_t gn) {
                 if (gid == kVoid || gid == kCrc32) return true;
@@ -1118,13 +1132,13 @@ bool MkvRewriter::Impl::put_cluster(Bytes& out, const Bytes& data, const std::ui
     });
 }
 
-/// @brief Gives the tracks whose frames are joined cues of their own, since their times change.
-void MkvRewriter::Impl::split_joined_cues() {
+/// @brief Gives the tracks with frames of other lengths cues of their own, since their times change.
+void MkvRewriter::Impl::split_redivided_cues() {
     std::vector<Cue> split;
     for (auto& cue : cues) {
         std::vector<CuePosition> others;
         for (auto& p : cue.positions) {
-            if (tracks.at(p.track).joins()) split.push_back({.time = cue.time, .positions = {std::move(p)}, .joined = true});
+            if (tracks.at(p.track).redivided()) split.push_back({.time = cue.time, .positions = {std::move(p)}, .redivided = true});
             else others.push_back(std::move(p));
         }
         if (!others.empty()) split.push_back({.time = cue.time, .positions = std::move(others)});
@@ -1136,9 +1150,9 @@ void MkvRewriter::Impl::split_joined_cues() {
  * @brief Points those cues at the block that now holds what they pointed at, and gives them its time.
  * @param fixed Keeps the ones that end up equal, as the space for all of them is taken.
  */
-void MkvRewriter::Impl::place_joined_cues(const bool fixed) {
+void MkvRewriter::Impl::place_redivided_cues(const bool fixed) {
     for (auto& cue : cues) {
-        if (!cue.joined) continue;
+        if (!cue.redivided) continue;
         CuePosition& p = cue.positions.front();
         const std::vector<Placed>& placed = tracks.at(p.track).placed;
         auto to = std::ranges::upper_bound(placed, static_cast<std::int64_t>(cue.time), {}, &Placed::time);
@@ -1150,7 +1164,7 @@ void MkvRewriter::Impl::place_joined_cues(const bool fixed) {
     if (fixed) return;
     std::ranges::stable_sort(cues, {}, &Cue::time);
     std::set<std::pair<std::uint64_t, std::uint64_t>> seen;
-    std::erase_if(cues, [&](const Cue& cue) { return cue.joined && !seen.emplace(cue.positions.front().track, cue.time).second; });
+    std::erase_if(cues, [&](const Cue& cue) { return cue.redivided && !seen.emplace(cue.positions.front().track, cue.time).second; });
 }
 
 bool MkvRewriter::Impl::write(const fs::path& output, const ProcessingOptions* options) {
@@ -1197,11 +1211,11 @@ bool MkvRewriter::Impl::write(const fs::path& output, const ProcessingOptions* o
         std::erase_if(cue.positions, [&](const CuePosition& p) { return !moved.contains(p.cluster) || !tracks.contains(p.track); });
     }
     std::erase_if(cues, [](const Cue& cue) { return cue.positions.empty(); });
-    split_joined_cues();
+    split_redivided_cues();
     for (auto& cue : cues) {
         cue.time_length = uint_length(cue.time);
         for (const auto& p : cue.positions) {
-            if (p.block && !cue.joined) blocks[{p.cluster, *p.block}] = kUnknownSize;
+            if (p.block && !cue.redivided) blocks[{p.cluster, *p.block}] = kUnknownSize;
         }
     }
 
@@ -1220,7 +1234,7 @@ bool MkvRewriter::Impl::write(const fs::path& output, const ProcessingOptions* o
                 const std::uint64_t cluster = moved.at(p.cluster);
                 put_uint(position, kCueClusterPosition, cluster, fixed ? position_length : uint_length(cluster));
                 if (p.block) {
-                    const std::uint64_t block = cue.joined ? *p.block : blocks.at({p.cluster, *p.block});
+                    const std::uint64_t block = cue.redivided ? *p.block : blocks.at({p.cluster, *p.block});
                     if (fixed && block == kUnknownSize) {
                         // as long as the position would be
                         put_element(position, kVoid, Bytes(block_length));
@@ -1299,18 +1313,22 @@ bool MkvRewriter::Impl::write(const fs::path& output, const ProcessingOptions* o
         if (!file.read(c.data, buffer.data(), buffer.size())) return fail("truncated file");
         cluster.clear();
         if (!put_cluster(cluster, buffer, c.position, blocks)) return fail("unreadable cluster");
-        moved[c.position] = at;
-        Bytes head;
-        put_id(head, kCluster);
-        put_vint(head, cluster.size());
-        save(head);
-        save(cluster);
-        at += head.size() + cluster.size();
+        for (const auto& [from, data] : {std::pair{c.position, &cluster}, std::pair{c.position + 1, &extra}}) {
+            if (data == &extra && extra.empty()) continue;
+            moved[from] = at;
+            Bytes head;
+            put_id(head, kCluster);
+            put_vint(head, data->size());
+            save(head);
+            save(*data);
+            at += head.size() + data->size();
+        }
+        extra.clear();
     }
 
     const std::size_t reserved = cue_bytes.size();
     if (!cues.empty()) {
-        place_joined_cues(cues_first);
+        place_redivided_cues(cues_first);
         cue_bytes.clear();
         if (!put_cues(cue_bytes, cues_first)) return false;
         if (!cues_first) {
@@ -1344,12 +1362,18 @@ MkvRewriter::~MkvRewriter() = default;
 
 bool MkvRewriter::scan(const Select& select, const FrameSink& sink) { return impl_->scan(select, sink); }
 
-bool MkvRewriter::can_join(const std::uint64_t track) const { return impl_->can_join(track); }
+bool MkvRewriter::can_redivide(const std::uint64_t track) const { return impl_->can_redivide(track); }
 
 void MkvRewriter::replace_track(MkvTrackFrames frames) {
     TrackState& t = impl_->tracks.at(frames.number);
-    if (frames.joined == 0 || frames.sizes.size() != (t.frames + frames.joined - 1) / frames.joined || t.zlib) {
-        throw std::runtime_error("a track can only get as many frames as it has");
+    if (t.zlib || (frames.lengths.empty() && frames.sizes.size() != t.frames)) throw std::runtime_error("a track can only get as many frames as it has");
+    if (!frames.lengths.empty()) {
+        // every one of them has to start in a frame of the source
+        const std::uint64_t samples = std::accumulate(frames.lengths.begin(), frames.lengths.end(), std::uint64_t{0});
+        const std::uint64_t whole = t.frames * frames.source_length;
+        if (frames.lengths.size() != frames.sizes.size() || samples > whole || samples + frames.source_length <= whole) {
+            throw std::runtime_error("new frames of a track don't last as long as its own");
+        }
     }
     t.replacement = std::move(frames);
 }

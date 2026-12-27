@@ -36,21 +36,21 @@ void MkvProcessor::recompress(const std::filesystem::path& input,
     Logger::log(LogLevel::Debug, "entering recompress for " + input.string(), get_name());
 
     std::string problem;
-    std::set<std::uint64_t> unjoinable;
+    std::set<std::uint64_t> undividable;
     const auto pass = [&] {
         // the rewriter reads the files this makes, so it goes first
-        MkvAudio audio(input, options, get_name(), unjoinable);
+        MkvAudio audio(input, options, get_name(), undividable);
         MkvRewriter rewriter(input);
         bool written = rewriter.scan(MkvAudio::wants, [&](const MkvTrackInfo& track, const MkvFrame& frame) { audio.add(track, frame); });
         if (written) {
             std::vector<MkvTrackFrames> tracks = audio.finish();
-            std::set<std::uint64_t> refused = audio.unjoinable();
+            std::set<std::uint64_t> refused = audio.undividable();
             for (const auto& t : tracks) {
-                if (t.joined > 1 && !rewriter.can_join(t.number)) refused.insert(t.number);
+                if (!t.lengths.empty() && !rewriter.can_redivide(t.number)) refused.insert(t.number);
             }
             // tracks that only turn out at the end to need their blocks as they are
-            if (refused.size() > unjoinable.size()) {
-                unjoinable = std::move(refused);
+            if (refused.size() > undividable.size()) {
+                undividable = std::move(refused);
                 return false;
             }
             for (auto& t : tracks) rewriter.replace_track(std::move(t));

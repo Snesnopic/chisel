@@ -18,6 +18,7 @@
 #include <cmath>
 #include <fstream>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -34,7 +35,8 @@ using Bytes = std::vector<std::uint8_t>;
 constexpr std::uint64_t kChunkSamples = 64ull << 20;
 constexpr std::size_t kChunkPackets = 1024;  ///< ALAC or AAC packets worked on at a time
 constexpr std::size_t kStreamInfo = 42;  ///< "fLaC", the STREAMINFO block's header and its data
-constexpr std::uint32_t kUsualBlock = 4096;  ///< FLAC blocks are joined up to this many samples
+constexpr std::uint32_t kShortestBlock = 1024;  ///< of the ones flacoutcpp divides the audio into
+constexpr std::uint64_t kBlockHead = 7;  ///< bytes a Matroska block takes besides its frame
 
 struct AudioTrack {
     MkvTrackInfo info;
@@ -52,12 +54,17 @@ struct AudioTrack {
     std::uint64_t chunk_blocks = 0;
     std::unique_ptr<AudioFrames> chunk_audio;
 
-    // a FLAC track whose blocks are being joined, this many into one
-    std::uint32_t joined = 1;
-    double frame_time = 0;             ///< nanoseconds a block of the source plays
+    // a FLAC track whose audio is being divided into other blocks
+    bool redivided = false;
+    std::uint32_t own_block = 0;       ///< of the source, in samples
+    double sample_time = 0;            ///< nanoseconds a sample plays
     std::uint64_t frames_in = 0;
-    double group_time = 0;             ///< when the first of the ones being joined plays
     std::uint64_t first_number = 0;
+    double first_time = 0;
+    std::vector<double> late;          ///< for every frame of the chunk, nanoseconds from when the samples before it end
+    double last_late = 0;
+    double tolerance = 0;              ///< how far apart those can be
+    std::vector<std::uint32_t> lengths;  ///< of the frames written to file, in samples
 
     // a Vorbis track is read twice: all of it decides its codebooks
     vorbis::Headers headers_in;
@@ -105,24 +112,17 @@ Bytes chunk_header(const Bytes& codec_private, const std::uint32_t block_size, c
     return h;
 }
 
-/// @brief How many blocks of @p block samples make the largest one that flacoutcpp takes, up to the usual size.
-std::uint32_t blocks_to_join(const std::uint32_t block) {
-    for (std::uint32_t n = kUsualBlock / block; n > 1; --n) {
-        if (n * block % 16 == 0) return n;
-    }
-    return 1;
-}
-
-/// @brief The STREAMINFO of the track's new frames: their size in bytes can differ, and in samples when they're joined.
+/// @brief The STREAMINFO of the track's new frames, whose sizes in bytes and samples can differ.
 Bytes renewed_private(const AudioTrack& t) {
     Bytes p = t.info.codec_private;
     const auto [least, most] = std::ranges::minmax(t.sizes);
     if (p[12] | p[13] | p[14]) put_big_endian(&p[12], least, 3);
     if (p[15] | p[16] | p[17]) put_big_endian(&p[15], most, 3);
-    if (t.joined > 1) {
-        const std::uint32_t block = t.joined * static_cast<std::uint32_t>(p[8] << 8 | p[9]);
-        put_big_endian(&p[8], block, 2);
-        put_big_endian(&p[10], block, 2);
+    if (t.redivided) {
+        const auto [shortest, longest] = std::ranges::minmax(t.lengths);
+        // the last one can be shorter than the format lets STREAMINFO say
+        put_big_endian(&p[8], std::max(shortest, 16u), 2);
+        put_big_endian(&p[10], std::max(longest, 16u), 2);
     }
     return p;
 }
@@ -133,12 +133,12 @@ struct MkvAudio::Impl {
     fs::path input;
     ProcessingOptions options;
     std::string tag;
-    std::set<std::uint64_t> unjoinable;
+    std::set<std::uint64_t> undividable;
     fs::path folder;
     std::map<std::uint64_t, AudioTrack> tracks;
 
     Impl(fs::path path, const ProcessingOptions& o, const std::string_view t, std::set<std::uint64_t> u)
-        : input(std::move(path)), options(o), tag(t), unjoinable(std::move(u)) {}
+        : input(std::move(path)), options(o), tag(t), undividable(std::move(u)) {}
     ~Impl() {
         tracks.clear();
         if (!folder.empty()) cleanup_temp_dir(folder, tag);
@@ -232,35 +232,54 @@ struct MkvAudio::Impl {
         return true;
     }
 
-    // the frames join only when they follow each other without gaps, as their timestamps say
-    void start_joining(AudioTrack& t, const flac::FrameHeader& h) {
+    // the audio is divided again only when its frames follow each other without gaps, as their timestamps say
+    void start_redividing(AudioTrack& t, const flac::FrameHeader& h, const MkvFrame& frame) {
         const Bytes& p = t.info.codec_private;
         const std::uint32_t rate = static_cast<std::uint32_t>(p[18]) << 12 | static_cast<std::uint32_t>(p[19]) << 4 | p[20] >> 4;
         const auto declared = [&](const std::size_t at) { return static_cast<std::uint32_t>(p[at] << 8 | p[at + 1]); };
-        if (rate == 0 || declared(8) != h.block_size || declared(10) != h.block_size || unjoinable.contains(t.info.number)) return;
-        t.joined = blocks_to_join(h.block_size);
-        t.frame_time = h.block_size * 1e9 / rate;
+        t.own_block = h.block_size;
+        if (rate == 0 || declared(8) != h.block_size || declared(10) != h.block_size || undividable.contains(t.info.number)) return;
+        // a chunk has to end where both its own blocks and the new ones do
+        if (std::lcm<std::uint64_t>(h.block_size, kShortestBlock) > chunk_limit(t)) return;
+        t.redivided = true;
+        t.sample_time = 1e9 / rate;
         t.first_number = h.number;
+        t.first_time = static_cast<double>(frame.time);
+        t.tolerance = std::max(2.0 * static_cast<double>(frame.tick), 1e6);
     }
 
-    // each joined frame starts at a time of the source's, so only the ones inside it have to be on time
+    [[nodiscard]] static std::uint64_t chunk_limit(const AudioTrack& t) {
+        const unsigned channels = (t.info.codec_private[20] >> 1 & 7) + 1u;
+        return kChunkSamples / channels;
+    }
+
+    // a gap shows between two frames, a clock that drifts only over all the ones a new block takes
     [[nodiscard]] static bool follows(AudioTrack& t, const flac::FrameHeader& h, const MkvFrame& frame) {
-        const double time = static_cast<double>(frame.time) + static_cast<double>(frame.in_block) * t.frame_time;
-        const std::uint64_t inside = t.frames_in % t.joined;
-        if (inside == 0) t.group_time = time;
-        const double late = time - t.group_time - static_cast<double>(inside) * t.frame_time;
+        const double samples = static_cast<double>(t.frames_in - frame.in_block) * t.own_block;
+        const double late = static_cast<double>(frame.time) - t.first_time - samples * t.sample_time;
+        const double jump = std::abs(late - t.last_late);
+        t.last_late = late;
         // only the last block can be shorter
-        return frame.plain && std::abs(late) <= std::max(2.0 * static_cast<double>(frame.tick), 1e6) && h.number == t.first_number + t.frames_in &&
-               (t.headers.empty() || t.headers.back().block_size * t.joined == joined_block(t)) && h.block_size * t.joined <= joined_block(t);
+        return frame.plain && jump <= t.tolerance && h.number == t.first_number + t.frames_in && h.block_size <= t.own_block &&
+               (t.headers.empty() || t.headers.back().block_size == t.own_block);
     }
 
-    [[nodiscard]] static std::uint32_t joined_block(const AudioTrack& t) {
-        return t.joined * static_cast<std::uint32_t>(t.info.codec_private[8] << 8 | t.info.codec_private[9]);
+    /// @brief Whether all the frames of the chunk that start in one of these new ones play when they would in it.
+    [[nodiscard]] static bool on_time(const AudioTrack& t, const std::vector<std::uint32_t>& lengths) {
+        std::uint64_t start = 0;
+        for (const std::uint32_t length : lengths) {
+            const double late = t.late[static_cast<std::size_t>(start / t.own_block)];
+            for (std::uint64_t i = start / t.own_block; i * t.own_block < start + length; ++i) {
+                if (std::abs(t.late[static_cast<std::size_t>(i)] - late) > t.tolerance) return false;
+            }
+            start += length;
+        }
+        return true;
     }
 
-    void stop_joining(AudioTrack& t, const std::string& why) {
-        unjoinable.insert(t.info.number);
-        give_up(t, "its blocks can't be joined, " + why);
+    void stop_redividing(AudioTrack& t, const std::string& why) {
+        undividable.insert(t.info.number);
+        give_up(t, "its blocks have to stay, " + why);
     }
 
     void add_flac(AudioTrack& t, const MkvFrame& view) {
@@ -270,13 +289,13 @@ struct MkvAudio::Impl {
         if (!h) return give_up(t, "it has a damaged frame");
         // written by an encoder that picks the size of every block, such as flacoutcpp
         if (h->variable) return give_up(t, "its blocks already vary in size");
-        const unsigned channels = (t.info.codec_private[20] >> 1 & 7) + 1u;
-        if (t.frames_in == 0) start_joining(t, *h);
-        if (t.joined > 1 && !follows(t, *h, view)) return stop_joining(t, "they have gaps");
+        if (t.frames_in == 0) start_redividing(t, *h, view);
+        if (t.redivided && !follows(t, *h, view)) return stop_redividing(t, "they have gaps");
         ++t.frames_in;
         if (!t.headers.empty()) {
             const std::uint32_t block = t.headers.front().block_size;
-            const std::uint64_t whole = kChunkSamples / channels / (std::uint64_t{t.joined} * block) * (std::uint64_t{t.joined} * block);
+            const std::uint64_t unit = t.redivided ? std::lcm<std::uint64_t>(block, kShortestBlock) : block;
+            const std::uint64_t whole = chunk_limit(t) / unit * unit;
             // only the last block of a stream can be shorter
             if (h->block_size > block || t.headers.back().block_size != block || t.chunk_blocks + h->block_size > whole) {
                 encode_chunk(t);
@@ -286,6 +305,7 @@ struct MkvAudio::Impl {
         if (!t.chunk_audio) t.chunk_audio = AudioFrames::for_track(t.info.codec, t.info.codec_private);
         if (t.chunk_audio->decode(frame, size) != size) return give_up(t, "it has a damaged frame");
         t.headers.push_back(*h);
+        t.late.push_back(t.last_late);
         t.chunk_blocks += h->block_size;
         t.chunk.insert(t.chunk.end(), frame, frame + size);
         t.chunk_sizes.push_back(static_cast<std::uint32_t>(size));
@@ -296,10 +316,13 @@ struct MkvAudio::Impl {
      */
     void encode_chunk(AudioTrack& t) {
         if (t.headers.empty()) return;
-        const std::vector<Bytes> fresh = encode_flac(t);
-        if (t.joined > 1) {
-            if (fresh.empty()) return stop_joining(t, "the longer ones don't encode");
+        std::vector<std::uint32_t> lengths;
+        const std::vector<Bytes> fresh = encode_flac(t, lengths);
+        if (t.redivided) {
+            if (fresh.empty()) return stop_redividing(t, "others don't encode");
+            if (!on_time(t, lengths)) return stop_redividing(t, "they drift");
             for (const Bytes& frame : fresh) t.put(frame.data(), frame.size());
+            t.lengths.insert(t.lengths.end(), lengths.begin(), lengths.end());
             return clear_chunk(t);
         }
         std::size_t at = 0;
@@ -317,24 +340,25 @@ struct MkvAudio::Impl {
         t.chunk.clear();
         t.chunk_sizes.clear();
         t.headers.clear();
+        t.late.clear();
         t.chunk_audio.reset();
         t.chunk_blocks = 0;
     }
 
     /**
      * @brief Encodes the chunk again.
-     * @return A frame for each of its own, with the same number, or for each few when they're joined; nothing when it
-     * can't be done.
+     * @param lengths Gets the samples in each new frame.
+     * @return A frame for each of its own, with the same number, or others when the track is divided again; nothing when
+     * it can't be done.
      */
-    std::vector<Bytes> encode_flac(const AudioTrack& t) {
-        const std::uint32_t own_block = t.headers.front().block_size;
-        const std::uint32_t block = own_block * t.joined;
+    std::vector<Bytes> encode_flac(const AudioTrack& t, std::vector<std::uint32_t>& lengths) {
+        const std::uint32_t block = t.headers.front().block_size;
         // what flacoutcpp takes for a block size
-        if (block % 16 != 0 || block < 16 || block > 65520) return {};
+        if (!t.redivided && (block % 16 != 0 || block < 16 || block > 65520)) return {};
 
         const fs::path source = folder / ("chunk_" + std::to_string(t.info.number) + ".flac");
         const fs::path result = folder / ("chunk_" + std::to_string(t.info.number) + "_new.flac");
-        const Bytes header = chunk_header(t.info.codec_private, own_block, t.chunk_blocks);
+        const Bytes header = chunk_header(t.info.codec_private, block, t.chunk_blocks);
         {
             std::ofstream out(source, std::ios::binary | std::ios::trunc);
             out.write(reinterpret_cast<const char*>(header.data()), static_cast<std::streamsize>(header.size()));
@@ -350,9 +374,10 @@ struct MkvAudio::Impl {
 
         flacoutcpp::Config cfg = flac_config(options);
         cfg.copy_metadata = false;
-        cfg.reuse_frames = false;
-        // the container says when each frame plays, so they keep their length or a multiple of it
-        cfg.dp_candidates = {block};
+        if (!t.redivided) {
+            cfg.reuse_frames = false;
+            cfg.dp_candidates = {block};
+        }
         cfg.on_message = [&](const flacoutcpp::MessageLevel level, const std::string_view text) {
             Logger::log(level == flacoutcpp::MessageLevel::error ? LogLevel::Warning : LogLevel::Debug, std::string(text), tag);
         };
@@ -364,20 +389,21 @@ struct MkvAudio::Impl {
         fs::remove(result, ec);
         const auto audio = AudioFrames::for_track(t.info.codec, t.info.codec_private);
         std::vector<Bytes> frames;
-        const std::size_t count = (t.headers.size() + t.joined - 1) / t.joined;
-        frames.reserve(count);
+        // blocks that vary are numbered by their first sample
+        std::uint64_t sample = t.headers.front().number * block;
         std::size_t at = kStreamInfo;
-        for (std::size_t i = 0; i < count; ++i) {
+        while (at < encoded.size()) {
             check_stop();
-            const std::uint64_t samples = t.joined == 1 ? t.headers[i].block_size : std::min<std::uint64_t>(block, t.chunk_blocks - i * std::uint64_t{block});
-            const std::uint64_t number = t.joined == 1 ? t.headers[i].number : t.headers.front().number / t.joined + i;
-            const auto h = at < encoded.size() ? flac::parse_frame_header(encoded.data() + at, encoded.size() - at) : std::nullopt;
+            const std::size_t i = frames.size();
+            const auto h = flac::parse_frame_header(encoded.data() + at, encoded.size() - at);
             const std::size_t size = h ? audio->decode(encoded.data() + at, encoded.size() - at) : 0;
-            if (size == 0 || h->block_size != samples) return unusable(t);
-            frames.push_back(flac::renumber_frame(encoded.data() + at, size, *h, false, number));
+            if (size == 0 || (!t.redivided && (i == t.headers.size() || h->block_size != t.headers[i].block_size))) return unusable(t);
+            frames.push_back(flac::renumber_frame(encoded.data() + at, size, *h, t.redivided, t.redivided ? sample : t.headers[i].number));
+            lengths.push_back(h->block_size);
+            sample += h->block_size;
             at += size;
         }
-        if (at != encoded.size() || (t.joined == 1 ? t.chunk_audio->audio() != audio->audio() : t.chunk_audio->stream() != audio->stream())) return unusable(t);
+        if (t.redivided ? t.chunk_audio->stream() != audio->stream() : t.chunk_audio->audio() != audio->audio()) return unusable(t);
         return frames;
     }
 
@@ -494,10 +520,10 @@ struct MkvAudio::Impl {
     }
 };
 
-MkvAudio::MkvAudio(fs::path input, const ProcessingOptions& options, const std::string_view tag, std::set<std::uint64_t> unjoinable)
-    : impl_(std::make_unique<Impl>(std::move(input), options, tag, std::move(unjoinable))) {}
+MkvAudio::MkvAudio(fs::path input, const ProcessingOptions& options, const std::string_view tag, std::set<std::uint64_t> undividable)
+    : impl_(std::make_unique<Impl>(std::move(input), options, tag, std::move(undividable))) {}
 
-const std::set<std::uint64_t>& MkvAudio::unjoinable() const { return impl_->unjoinable; }
+const std::set<std::uint64_t>& MkvAudio::undividable() const { return impl_->undividable; }
 
 MkvAudio::~MkvAudio() = default;
 
@@ -534,9 +560,9 @@ std::vector<MkvTrackFrames> MkvAudio::finish() {
         }
         Logger::log(LogLevel::Info, "Track " + std::to_string(number) + " (" + t.info.codec + "): " + std::to_string(t.before) + " -> " +
                     std::to_string(t.after) + " bytes", impl_->tag);
-        if (t.after >= t.before) continue;
+        if (t.after + (t.redivided ? t.sizes.size() * kBlockHead : 0) >= t.before + (t.redivided ? t.frames_in * kBlockHead : 0)) continue;
         smaller.push_back({.number = number, .codec_private = flac ? renewed_private(t) : t.info.codec_private, .file = t.file, .sizes = t.sizes,
-                           .joined = t.joined, .frame_time = t.frame_time});
+                           .lengths = std::move(t.lengths), .source_length = t.own_block, .sample_time = t.sample_time});
     }
     return smaller;
 }
