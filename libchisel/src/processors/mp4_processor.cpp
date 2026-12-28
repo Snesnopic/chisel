@@ -415,7 +415,7 @@ std::vector<LosslessStep> mp4_steps(const ProcessingOptions& options, const std:
                                      std::to_string(stats.frames_skipped) + " of " + std::to_string(stats.frames_total) + " frames not read: " + input.string(), tag);
                          return true;
                      },
-                     .same = [tag](const fs::path& a, const fs::path& b) { return aacpacker::verify_equal(a, b, aac_config(tag).on_message); }});
+                     .same = [tag](const fs::path& a, const fs::path& b) { return aacpacker::verify_equal(a, b, aac_config(tag)); }});
     steps.push_back({.run = [tag](const fs::path& input, const fs::path& output) {
                          alacout::Stats stats;
                          if (!alacout::pack_file(input, output, alac_config(tag), &stats) || stats.packets_shrunk == 0) return false;

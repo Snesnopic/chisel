@@ -69,7 +69,7 @@ inline LosslessStep video_cabac_step(const std::string_view tag) {
                 return true;
             },
             .same = [tag](const std::filesystem::path& a, const std::filesystem::path& b) {
-                return cavlc2cabac::verify_equal(a, b, video_config<cavlc2cabac::Config>(tag).on_message);
+                return cavlc2cabac::verify_equal(a, b, video_config<cavlc2cabac::Config>(tag));
             }};
 }
 

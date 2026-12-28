@@ -46,8 +46,8 @@ fs::path AacProcessor::finalize_extraction(const ExtractedContent& content, cons
 }
 
 bool AacProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
-    const auto messages = aac_config(get_name()).on_message;
-    if (aacpacker::verify_equal(a, b, messages)) return true;
+    const auto config = aac_config(get_name());
+    if (aacpacker::verify_equal(a, b, config)) return true;
 
     // the new file may have lost its tag's padding, and its text tags: take them away from the old one and look again
     struct TempDir {
@@ -58,10 +58,10 @@ bool AacProcessor::raw_equal(const fs::path& a, const fs::path& b) const {
     const fs::path plain = dir.path / "plain.aac";
     fs::copy_file(a, plain, fs::copy_options::overwrite_existing);
     id3v2::trim_padding(plain);
-    if (aacpacker::verify_equal(plain, b, messages)) return true;
+    if (aacpacker::verify_equal(plain, b, config)) return true;
     if (!AudioMetadataUtil::removeTextTags(plain)) return false;
     id3v2::trim_padding(plain);
-    return aacpacker::verify_equal(plain, b, messages);
+    return aacpacker::verify_equal(plain, b, config);
 }
 
 bool AacProcessor::is_signed(const fs::path& file_path) const {
