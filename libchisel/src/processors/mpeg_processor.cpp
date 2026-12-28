@@ -166,6 +166,7 @@ void MpegProcessor::recompress(const fs::path& input,
         packer.keep_crc = true;
         packer.preserve_xing = true;
         packer.refuse_damaged = true;
+        packer.add_xing = true;
         // mp3packer would otherwise start a thread per core for every file, whatever --threads says
         packer.num_threads = 1;
         if (ThreadPool* pool = ThreadPool::current()) {
