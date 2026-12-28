@@ -2,7 +2,7 @@
 
 **chisel** is a tool that losslessly optimizes files.
 
-It recursively explores folders, files inside ZIPs or **cover arts inside music files** (ID3, APE tags etc.), and supports **more than 80 file formats (260+ extensions)** by integrating many specialized encoders.
+It recursively explores folders, files inside ZIPs or **cover arts inside music files** (ID3, APE tags etc.), and supports **more than 90 file formats (280+ extensions)** by integrating many specialized encoders.
 It does NOT change the format of files, checks that each result decodes to the same content before it replaces the original, and doesn't discard metadata or break signatures by default.
 
 It is by default statically linked into a single binary, and it doesn't call any external binaries or use scripts.
@@ -60,12 +60,12 @@ The Linux binaries, Homebrew's included, need glibc 2.38 or later (Ubuntu 24.04,
 
 ## Benchmarks
 
-47 public files (39.88 MiB) in 12 categories, compressed by chisel 2.3.0 and other optimizers with 4 threads each, on a Mac and on a Windows PC (Leanify on Windows has only one thread). Times are the fastest of three runs. Every output was decoded and compared with its original: "altered files" counts those whose content isn't exactly the same any more (see the notes).
+47 public files (39.88 MiB) in 12 categories, compressed by chisel 2.4.0 (development build of 28 December 2026) and other optimizers with 4 threads each, on a Mac and on a Windows PC (Leanify on Windows has only one thread). Times are the fastest of three runs. Every output was decoded and compared with its original: "altered files" counts those whose content isn't exactly the same any more (see the notes).
 
 | Tool | Metadata | Final size | Saved | Altered files | Time (Apple M2 Pro, macOS) | Time (Intel Core i5-13600KF, Windows 11) |
 |---|---|---:|---:|---:|---:|---:|
-| `chisel (default)` | keep | 36,117,866 B | 13.62% | **0** | 163.9 s | 185.3 s |
-| `chisel --no-meta` | strip | **35,939,847 B** | **14.04%** | **0** | 162.8 s | 184.0 s |
+| `chisel (default)` | keep | 36,025,001 B | 13.84% | **0** | 163.9 s (2.3.0) | 95.3 s |
+| `chisel --no-meta` | strip | **35,847,514 B** | **14.27%** | **0** | 162.8 s (2.3.0) | 94.7 s |
 | `fox -keep-metadata (recurse)` | keep | 40,618,955 B | 2.85% | 3 | **25.2 s** | **62.9 s** |
 | `fox (default)` | strip | 38,808,604 B | 7.18% | 3 | 188.7 s | 183.8 s |
 | `fox (recurse)` | strip | 38,196,096 B | 8.65% | 9 | 189.0 s | 183.2 s |
@@ -76,18 +76,18 @@ The Linux binaries, Homebrew's included, need glibc 2.38 or later (Ubuntu 24.04,
 
 | Category (files) | `chisel (default)` | `chisel --no-meta` | `fox -keep-metadata (recurse)` | `fox (default)` | `fox (recurse)` | `Leanify -p` |
 |---|---:|---:|---:|---:|---:|---:|
-| PNG (7) | 7.25% | 7.27% | 7.82% | **7.83%** | **7.83%** | 7.21% |
+| PNG (7) | 7.72% | 7.73% | 7.82% | **7.83%** | **7.83%** | 7.21% |
 | JPEG (5) | 3.74% | **5.21%** | 2.39% | 2.91% | 2.91% | 3.89% |
-| ZIP / Office / EPUB (6) | 19.03% | **19.46%** | 0.15% | 13.99% | 19.26% | 18.03% |
-| GZip (2) | 3.77% | 3.77% | 3.77% | 4.05% | **4.30%** | 4.01% |
-| PDF (3) | 16.52% | **16.53%** | 0.80% | 0.80% | 0.80% | 0.00% |
+| ZIP / Office / EPUB (6) | 19.45% | **19.88%** | 0.15% | 13.99% | 19.26% | 18.03% |
+| GZip (2) | 4.26% | 4.26% | 3.77% | 4.05% | **4.30%** | 4.01% |
+| PDF (3) | 16.62% | **16.63%** | 0.80% | 0.80% | 0.80% | 0.00% |
 | GIF (2) | 41.29% | **41.30%** | 39.73% | 39.73% | 39.73% | 0.00% |
 | WebP (2) | **12.54%** | **12.54%** | 0.12% | 0.12% | 0.12% | 0.00% |
-| ICO / ICNS (2) | 15.97% | **15.98%** | 0.00% | 0.00% | 0.00% | 0.00% |
-| TIFF / JPEG XL (4) | **6.76%** | **6.76%** | 0.00% | 5.62% | 5.62% | 0.00% |
+| ICO / ICNS (2) | 16.16% | **16.17%** | 0.00% | 0.00% | 0.00% | 0.00% |
+| TIFF / JPEG XL (4) | **6.79%** | **6.79%** | 0.00% | 5.62% | 5.62% | 0.00% |
 | SVG / JSON (3) | **34.53%** | **34.53%** | 0.01% | 0.01% | 0.01% | 0.00% |
-| FLAC / MP3 (6) | 17.27% | **18.22%** | 17.11% | 17.11% | 17.11% | 0.00% |
-| XZ / SQLite / WOFF / WOFF2 (5) | **2.40%** | **2.40%** | 2.34% | 2.34% | 2.34% | 0.00% |
+| FLAC / MP3 (6) | 17.57% | **18.52%** | 17.11% | 17.11% | 17.11% | 0.00% |
+| XZ / SQLite / WOFF / WOFF2 (5) | **2.45%** | **2.45%** | 2.34% | 2.34% | 2.34% | 0.00% |
 
 The 15 files ECT reads:
 
@@ -95,8 +95,8 @@ The 15 files ECT reads:
 |---|---:|
 | `ECT -3 -progressive` | 3.40% |
 | `ECT -9 -strip -progressive` | 4.85% |
-| `chisel (default)` | 4.97% |
-| `chisel --no-meta` | **5.72%** |
+| `chisel (default)` | 5.19% |
+| `chisel --no-meta` | **5.94%** |
 | `fox -keep-metadata (recurse)` | 3.68% |
 | `fox (default)` | 4.37% |
 | `fox (recurse)` | 4.45% |
@@ -111,7 +111,7 @@ Most of the altered content can't be seen: fox and Leanify change the color of f
 
 `keep` leaves metadata in place, `strip` removes it.
 
-chisel's sizes are the same on both computers. fox and Leanify come out slightly different, since their versions or helper programs do: the tables have the better of the two runs (fox's on Windows, Leanify's on the Mac); the other saves at most 0.14 points less overall.
+chisel's times on the Mac are still those of 2.3.0, which took 185.3 s (184.0 with `--no-meta`) on Windows. fox and Leanify come out slightly different, since their versions or helper programs do: the tables have the better of the two runs (fox's on Windows, Leanify's on the Mac); the other saves at most 0.14 points less overall.
 
 **ECT** reads PNG, JPEG, ZIP and GZip only, so it has its own table. It ran with `--strict`: 2.6 s with `-3` and 31.1 s with `-9` on the Mac, 2.4 s and 29.3 s on Windows.
 
@@ -435,10 +435,12 @@ Extending `chisel` with a new encoder or format requires just a few operations:
 Chisel works because it makes use of so many libraries. Here is a list of the incredible open-source projects that power its processors:
 
 - **[TagLib](https://github.com/taglib/taglib)**: Audio metadata and cover art extraction.
+- **[libdeflate](https://github.com/ebiggers/libdeflate)** and **[zlib](https://github.com/madler/zlib)**: DEFLATE compression and decompression.
 - **[libarchive](https://github.com/libarchive/libarchive)**: Multi-format archive reading and writing (ZIP, Tar, GZip, etc.).
 - **[mozjpeg](https://github.com/mozilla/mozjpeg)**: High-performance JPEG recompression.
 - **[libwebp](https://github.com/webmproject/libwebp)**: WebP image encoding and decoding.
 - **[libpng](http://www.libpng.org/pub/png/libpng.html)**: PNG image handling.
+- **[bmplib](https://github.com/Snesnopic/bmplib)**: BMP image handling, fork of [bmplib](https://github.com/rupertwh/bmplib).
 - **[zopfli](https://github.com/google/zopfli)**: Deflate/PNG optimization.
 - **[libflac](https://github.com/xiph/flac)**: Free Lossless Audio Codec handling.
 - **[libogg](https://github.com/xiph/ogg)**: Ogg container support.
@@ -448,7 +450,9 @@ Chisel works because it makes use of so many libraries. Here is a list of the in
 - **[zstd](https://github.com/facebook/zstd)**: ZSTD compression.
 - **[xz](https://tukaani.org/xz/)**: LZMA compression.
 - **[lz4](https://lz4.org/)**: LZ4 frame compression.
+- **[bzip2](https://github.com/libarchive/bzip2)**: bzip2 compression.
 - **[brotli](https://github.com/google/brotli)**: Generic-purpose lossless compression.
+- **[woff2](https://github.com/google/woff2)**: WOFF 2.0 fonts.
 - **[sqlite3](https://www.sqlite.org/)**: SQLite database engine.
 - **[OptiVorbis](https://github.com/OptiVorbis/OptiVorbis)**: Ogg Vorbis recompression (Rust-based).
 - **[lastpng](https://github.com/homm/lastpng)**: PNG recompression (Rust-based).
