@@ -146,7 +146,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	파일 메타데이터 유지
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	EXIF, XMP, 색 프로필을 유지합니다. 끄면 파일이 조금 더 작아지지만 필수가 아닌 데이터 대부분이 제거됩니다.
 Verify data integrity	데이터 무결성 확인
-After each compression, checks that the content matches the original exactly.	압축할 때마다 내용이 원본과 정확히 일치하는지 확인합니다.
+After each compression, runs an extra check to make sure the content matches the original exactly.	압축할 때마다 내용이 원본과 정확히 일치하는지 추가로 확인합니다.
 Optimize signed files	서명된 파일 최적화
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	서명된 PDF와 Office 문서, 실행 파일, 콘텐츠 자격 증명이 있는 사진은 서명이 유효하도록 그대로 둡니다. 이 옵션을 켜면 서명이 무효가 됩니다.
 Performance	성능
@@ -155,22 +155,21 @@ Files processed at the same time	동시에 처리할 파일 수
 Using every thread will make the system unresponsive while Chisel runs.	모든 스레드를 사용하면 Chisel이 실행되는 동안 시스템이 잘 반응하지 않습니다.
 More files at once is faster but uses more CPU and memory. The default is half of your cores.	한 번에 더 많은 파일을 처리하면 빠르지만 CPU와 메모리를 더 많이 사용합니다. 기본값은 코어 수의 절반입니다.
 Zopfli / Deflate	Zopfli / Deflate
-Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	deflate 데이터에 대한 zopfli 알고리즘 반복 횟수입니다: PNG, PDF, ZIP 및 기타 압축 파일. 반복이 많을수록 더 작은 파일을 찾지만 느립니다.
+Iterations of the zopfli algorithm on deflate data. This covers formats such as PNG, PDF and ZIP. A higher number generally means smaller files but a longer processing time.	deflate 데이터에 대한 zopfli 알고리즘 반복 횟수입니다. PNG, PDF, ZIP 같은 형식이 해당됩니다. 숫자가 클수록 대체로 파일이 작아지지만 처리 시간이 길어집니다.
 Iterations	반복 횟수
 Iterations on large files	큰 파일의 반복 횟수
 Iterations by format	형식별 반복 횟수
-An empty box uses the number in gray.	빈 칸에는 회색 숫자가 사용됩니다.
 Large files	큰 파일
 ZIP and Office	ZIP 및 Office
 High values make processing much slower.	값이 크면 처리가 훨씬 느려집니다.
 Reset to defaults	기본값으로 재설정
-Use the GPU	GPU 사용
-For the exhaustive FLAC search. The result is the same.	FLAC 전체 탐색에 사용됩니다. 결과는 같습니다.
+Use the GPU (experimental)	GPU 사용(실험적)
+Speeds up FLAC compression in exhaustive mode.	전체 탐색 모드의 FLAC 압축 속도를 높입니다.
 Chisel found no GPU it can use.	Chisel이 사용할 수 있는 GPU를 찾지 못했습니다.
-Keep each JPEG baseline or progressive as it is	각 JPEG의 기본/프로그레시브 방식을 그대로 유지
-Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	그렇지 않으면 각 JPEG는 기본과 프로그레시브 중 더 작은 쪽이 됩니다. 이미지 자체는 바뀌지 않습니다.
+Convert JPEGs between baseline and progressive	JPEG를 기본과 프로그레시브 간에 변환
+When selected, tries both baseline and progressive and keeps the smaller one. Leave it unselected to guarantee maximum compatibility.	선택하면 기본과 프로그레시브를 모두 시도해 더 작은 쪽을 사용합니다. 최대 호환성을 보장하려면 선택하지 마세요.
 Exhaustive FLAC search	FLAC 전체 탐색
-Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	FLAC 파일이 조금 더 작아지지만 인코딩 시간이 수백에서 수천 배 걸립니다.
+The smallest possible FLAC files, but compression takes thousands of times longer.	FLAC 파일을 가능한 한 가장 작게 만들지만 압축 시간이 수천 배 길어집니다.
 Changes apply to the next run.	변경 사항은 다음 처리부터 적용됩니다.
 Files are being processed: settings can't be changed until the run ends.	파일을 처리하는 중입니다: 처리가 끝날 때까지 설정을 바꿀 수 없습니다.
 Cancel	취소

@@ -146,7 +146,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	保留檔案中繼資料
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	保留 EXIF、XMP 和色彩設定檔。關閉後檔案會稍小，但會移除大部分非必要資料。
 Verify data integrity	驗證資料完整性
-After each compression, checks that the content matches the original exactly.	每次壓縮後檢查內容是否與原始檔案完全相同。
+After each compression, runs an extra check to make sure the content matches the original exactly.	每次壓縮後進行額外檢查，確保內容與原始檔案完全相同。
 Optimize signed files	最佳化已簽署的檔案
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	已簽署的 PDF 和 Office 文件、執行檔，以及含內容認證的相片會保持不變，讓簽章維持有效。開啟此選項會使簽章失效。
 Performance	效能
@@ -155,22 +155,21 @@ Files processed at the same time	同時處理的檔案數
 Using every thread will make the system unresponsive while Chisel runs.	使用所有執行緒會讓系統在 Chisel 執行時反應遲緩。
 More files at once is faster but uses more CPU and memory. The default is half of your cores.	同時處理更多檔案速度較快，但會使用更多 CPU 和記憶體。預設值為核心數的一半。
 Zopfli / Deflate	Zopfli / Deflate
-Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	zopfli 演算法在 deflate 資料上的反覆次數：PNG、PDF、ZIP 及其他壓縮檔。次數越多，找到的檔案越小，但速度越慢。
+Iterations of the zopfli algorithm on deflate data. This covers formats such as PNG, PDF and ZIP. A higher number generally means smaller files but a longer processing time.	zopfli 演算法在 deflate 資料上的反覆次數，適用於 PNG、PDF 和 ZIP 等格式。數值越大，檔案通常越小，但處理時間越長。
 Iterations	反覆次數
 Iterations on large files	大型檔案的反覆次數
 Iterations by format	依格式設定反覆次數
-An empty box uses the number in gray.	留空則使用灰色的數值。
 Large files	大型檔案
 ZIP and Office	ZIP 和 Office
 High values make processing much slower.	數值越大，處理速度越慢。
 Reset to defaults	還原預設值
-Use the GPU	使用 GPU
-For the exhaustive FLAC search. The result is the same.	用於 FLAC 窮舉搜尋。結果相同。
+Use the GPU (experimental)	使用 GPU（實驗性）
+Speeds up FLAC compression in exhaustive mode.	加快窮舉模式下的 FLAC 壓縮。
 Chisel found no GPU it can use.	Chisel 找不到可用的 GPU。
-Keep each JPEG baseline or progressive as it is	保持每個 JPEG 的基準或漸進式編碼不變
-Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	否則每個 JPEG 會變成基準或漸進式中較小的一種。影像本身不會改變。
+Convert JPEGs between baseline and progressive	在基準與漸進式之間轉換 JPEG
+When selected, tries both baseline and progressive and keeps the smaller one. Leave it unselected to guarantee maximum compatibility.	選取後，會同時嘗試基準與漸進式，並保留較小的一種。若要確保最大相容性，請不要選取。
 Exhaustive FLAC search	FLAC 窮舉搜尋
-Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	FLAC 檔案稍小，但編碼時間會增加數百到數千倍。
+The smallest possible FLAC files, but compression takes thousands of times longer.	產生盡可能小的 FLAC 檔案，但壓縮時間會增加數千倍。
 Changes apply to the next run.	變更會在下次處理時生效。
 Files are being processed: settings can't be changed until the run ends.	正在處理檔案：處理結束前無法變更設定。
 Cancel	取消

@@ -146,7 +146,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	Behåll metadata
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Behåller EXIF, XMP och färgprofiler. Avstängt ger det något mindre filer, men det mesta av den icke väsentliga informationen tas bort.
 Verify data integrity	Kontrollera dataintegriteten
-After each compression, checks that the content matches the original exactly.	Kontrollerar efter varje komprimering att innehållet exakt motsvarar originalet.
+After each compression, runs an extra check to make sure the content matches the original exactly.	Gör en extra kontroll efter varje komprimering för att säkerställa att innehållet exakt motsvarar originalet.
 Optimize signed files	Optimera signerade filer
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Signerade PDF-filer och Office-dokument, körbara filer och foton med innehållsuppgifter lämnas orörda så att signaturen förblir giltig. Om du slår på detta blir signaturen ogiltig.
 Performance	Prestanda
@@ -155,22 +155,21 @@ Files processed at the same time	Filer som bearbetas samtidigt
 Using every thread will make the system unresponsive while Chisel runs.	Med alla trådar svarar systemet dåligt medan Chisel arbetar.
 More files at once is faster but uses more CPU and memory. The default is half of your cores.	Fler filer samtidigt går snabbare men använder mer processor och minne. Standard är hälften av dina kärnor.
 Zopfli / Deflate	Zopfli / Deflate
-Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Iterationer av zopfli-algoritmen på deflate-data: PNG, PDF, ZIP och andra arkiv. Fler iterationer hittar mindre filer, långsamt.
+Iterations of the zopfli algorithm on deflate data. This covers formats such as PNG, PDF and ZIP. A higher number generally means smaller files but a longer processing time.	Iterationer av zopfli-algoritmen på deflate-data. Det omfattar format som PNG, PDF och ZIP. Ett högre tal ger oftast mindre filer men längre bearbetningstid.
 Iterations	Iterationer
 Iterations on large files	Iterationer för stora filer
 Iterations by format	Iterationer per format
-An empty box uses the number in gray.	En tom ruta använder det grå talet.
 Large files	Stora filer
 ZIP and Office	ZIP och Office
 High values make processing much slower.	Höga värden gör bearbetningen mycket långsammare.
 Reset to defaults	Återställ standardvärden
-Use the GPU	Använd GPU:n
-For the exhaustive FLAC search. The result is the same.	För uttömmande FLAC-sökning. Resultatet blir detsamma.
+Use the GPU (experimental)	Använd GPU:n (experimentellt)
+Speeds up FLAC compression in exhaustive mode.	Snabbar upp FLAC-komprimeringen i uttömmande läge.
 Chisel found no GPU it can use.	Chisel hittade ingen användbar GPU.
-Keep each JPEG baseline or progressive as it is	Behåll varje JPEG som baseline eller progressiv som den är
-Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Annars blir varje JPEG baseline eller progressiv, beroende på vad som är minst. Själva bilden ändras aldrig.
+Convert JPEGs between baseline and progressive	Konvertera JPEG mellan baseline och progressiv
+When selected, tries both baseline and progressive and keeps the smaller one. Leave it unselected to guarantee maximum compatibility.	När det är markerat provas både baseline och progressiv och den minsta behålls. Lämna omarkerat för att garantera maximal kompatibilitet.
 Exhaustive FLAC search	Uttömmande FLAC-sökning
-Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Något mindre FLAC-filer, till hundra- till tusenfalt längre kodningstid.
+The smallest possible FLAC files, but compression takes thousands of times longer.	Minsta möjliga FLAC-filer, men komprimeringen tar tusentals gånger längre tid.
 Changes apply to the next run.	Ändringarna gäller från nästa bearbetning.
 Files are being processed: settings can't be changed until the run ends.	Filer bearbetas: inställningarna kan inte ändras förrän bearbetningen är klar.
 Cancel	Avbryt

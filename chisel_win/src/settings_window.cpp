@@ -19,7 +19,7 @@ namespace chisel_win {
             ID_APPLY = 3, ID_BROWSE = 300, ID_RESET, ID_FOLDER, ID_ITER, ID_ITER_LARGE, ID_ITER_SPIN, ID_ITER_LARGE_SPIN,
             ID_THREADS, ID_THREADS_VALUE, ID_THREADS_NOTE, ID_ITER_WARN,
             ID_MODE_OVERWRITE = 320, ID_MODE_KEEP, ID_MODE_SIDE, ID_MODE_FOLDER,
-            ID_SUBFOLDERS = 330, ID_HIDE, ID_PRESERVE, ID_VERIFY, ID_SIGNED, ID_COPY_UNCHANGED, ID_KEEP_JPEG, ID_FLAC_EXHAUSTIVE,
+            ID_SUBFOLDERS = 330, ID_HIDE, ID_PRESERVE, ID_VERIFY, ID_SIGNED, ID_COPY_UNCHANGED, ID_JPEG_SCAN, ID_FLAC_EXHAUSTIVE,
             ID_KEEP_MTIME, ID_GPU,
             ID_FORMAT = 350, // two boxes per format of kFormats
             ID_LABEL_BASE = 400 // a label's id is its control's id plus this, so clicking it toggles the control
@@ -132,9 +132,8 @@ namespace chisel_win {
                        tr(L"PDFs, archives and Office documents often hold many files that can't be recompressed."), ID_HIDE, false, false,
                        0, 430, 1);
                 label(tr(L"Performance"), 0, Role::Heading, 0, {kLeft, 480, kRight, 502});
-                option(tr(L"Use the GPU"),
-                       tr(L"For the exhaustive FLAC search. The result is the same."), ID_GPU, false,
-                       false, 0, 510, 1);
+                option(tr(L"Use the GPU (experimental)"),
+                       tr(L"Speeds up FLAC compression in exhaustive mode."), ID_GPU, false, false, 0, 510, 1);
 
                 // compression
                 label(tr(L"Compression"), 0, Role::Heading, 1, {kLeft, 62, kRight, 84});
@@ -142,8 +141,8 @@ namespace chisel_win {
                        tr(L"Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data."),
                        ID_PRESERVE, false, false, 1, 94, 2);
                 option(tr(L"Verify data integrity"),
-                       tr(L"After each compression, checks that the content matches the original exactly."), ID_VERIFY, false,
-                       false, 1, 156, 1);
+                       tr(L"After each compression, runs an extra check to make sure the content matches the original exactly."), ID_VERIFY,
+                       false, false, 1, 156, 1);
                 option(tr(L"Optimize signed files"),
                        tr(L"Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their "
                        L"signature stays valid. Turning this on breaks the signature."),
@@ -156,8 +155,8 @@ namespace chisel_win {
 
                 // advanced
                 label(tr(L"Zopfli / Deflate"), 0, Role::Heading, 2, {kLeft, 62, kRight, 84});
-                label(tr(L"Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller "
-                      L"files, slowly."), 0, Role::Desc, 2, {kLeft, 88, kRight, 120});
+                label(tr(L"Iterations of the zopfli algorithm on deflate data. This covers formats such as PNG, PDF and ZIP. A higher number "
+                      L"generally means smaller files but a longer processing time."), 0, Role::Desc, 2, {kLeft, 88, kRight, 120});
                 label(tr(L"Iterations"), 0, Role::Text, 2, {kLeft, 136, kRight - 136, 156});
                 add(WC_EDITW, L"", WS_TABSTOP | ES_NUMBER | WS_BORDER, ID_ITER, Role::Input, 2, {kRight - 120, 132, kRight, 160});
                 add(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_ITER_SPIN, Role::Input, 2,
@@ -167,27 +166,27 @@ namespace chisel_win {
                 add(UPDOWN_CLASSW, L"", UDS_SETBUDDYINT | UDS_ALIGNRIGHT | UDS_ARROWKEYS | UDS_NOTHOUSANDS, ID_ITER_LARGE_SPIN,
                     Role::Input, 2, {kRight - 20, 172, kRight, 200});
                 label(tr(L"Iterations by format"), 0, Role::Text, 2, {kLeft, 216, kRight, 236});
-                label(tr(L"An empty box uses the number in gray."), 0, Role::Desc, 2, {kLeft, 236, kRight, 252});
                 for (int i = 0; i < kFormatCount; ++i) {
                     const int left = i % 2 == 0 ? kLeft : kRight - 280;
                     const int spill = i % 2 == 0 ? 28 : 12; // the wider title goes past its boxes
-                    const int top = 278 + i / 2 * 36;
+                    const int top = 262 + i / 2 * 36;
                     if (i < 2) {
-                        label(tr(L"Iterations"), 0, Role::Desc, 2, {left + 88, 260, left + 184, 276});
-                        label(tr(L"Large files"), 0, Role::Desc, 2, {left + 188, 260, left + 280 + spill, 276});
+                        label(tr(L"Iterations"), 0, Role::Desc, 2, {left + 88, 244, left + 184, 260});
+                        label(tr(L"Large files"), 0, Role::Desc, 2, {left + 188, 244, left + 280 + spill, 260});
                     }
                     const wchar_t* title = std::string_view(kFormats[i].format) == "zip" ? tr(L"ZIP and Office") : kFormats[i].title;
                     label(title, 0, Role::Text, 2, {left, top + 4, left + 86, top + 24});
                     add(WC_EDITW, L"", WS_TABSTOP | ES_NUMBER | WS_BORDER, ID_FORMAT + 2 * i, Role::Input, 2, {left + 88, top, left + 180, top + 28});
                     add(WC_EDITW, L"", WS_TABSTOP | ES_NUMBER | WS_BORDER, ID_FORMAT + 2 * i + 1, Role::Input, 2, {left + 188, top, left + 280, top + 28});
                 }
-                add(WC_STATICW, tr(L"High values make processing much slower."), SS_LEFT, ID_ITER_WARN, Role::Warn, 2, {kLeft, 352, kRight, 370});
-                add(WC_STATICW, L"", SS_LEFT, 0, Role::Line, 2, {kLeft, 380, kRight, 381});
-                option(tr(L"Keep each JPEG baseline or progressive as it is"),
-                       tr(L"Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes."),
-                       ID_KEEP_JPEG, false, false, 2, 396, 1);
+                add(WC_STATICW, tr(L"High values make processing much slower."), SS_LEFT, ID_ITER_WARN, Role::Warn, 2, {kLeft, 336, kRight, 354});
+                add(WC_STATICW, L"", SS_LEFT, 0, Role::Line, 2, {kLeft, 364, kRight, 365});
+                option(tr(L"Convert JPEGs between baseline and progressive"),
+                       tr(L"When selected, tries both baseline and progressive and keeps the smaller one. Leave it unselected to guarantee "
+                       L"maximum compatibility."),
+                       ID_JPEG_SCAN, false, false, 2, 380, 2);
                 option(tr(L"Exhaustive FLAC search"),
-                       tr(L"Slightly smaller FLAC files, at hundreds to thousands of times the encoding time."), ID_FLAC_EXHAUSTIVE, false,
+                       tr(L"The smallest possible FLAC files, but compression takes thousands of times longer."), ID_FLAC_EXHAUSTIVE, false,
                        false, 2, 442, 1);
                 label(tr(L"Changes apply to the next run."), 0, Role::Desc, 2, {kLeft, 490, kRight, 508});
                 add(WC_BUTTONW, tr(L"Reset to defaults"), WS_TABSTOP | BS_OWNERDRAW, ID_RESET, Role::Input, 2, {kLeft, 516, kLeft + 150, 548});
@@ -279,7 +278,7 @@ namespace chisel_win {
                 Button_SetCheck(item(ID_VERIFY), working.verify_checksums ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_SIGNED), working.break_signatures ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_COPY_UNCHANGED), working.copy_unchanged ? BST_CHECKED : BST_UNCHECKED);
-                Button_SetCheck(item(ID_KEEP_JPEG), working.progressive_jpeg ? BST_UNCHECKED : BST_CHECKED);
+                Button_SetCheck(item(ID_JPEG_SCAN), working.progressive_jpeg ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_FLAC_EXHAUSTIVE), working.exhaustive_flac ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_KEEP_MTIME), working.keep_modification_time ? BST_CHECKED : BST_UNCHECKED);
                 Button_SetCheck(item(ID_GPU), working.use_gpu ? BST_CHECKED : BST_UNCHECKED);
@@ -341,7 +340,7 @@ namespace chisel_win {
                 working.verify_checksums = Button_GetCheck(item(ID_VERIFY)) == BST_CHECKED;
                 working.break_signatures = Button_GetCheck(item(ID_SIGNED)) == BST_CHECKED;
                 working.copy_unchanged = Button_GetCheck(item(ID_COPY_UNCHANGED)) == BST_CHECKED;
-                working.progressive_jpeg = Button_GetCheck(item(ID_KEEP_JPEG)) != BST_CHECKED;
+                working.progressive_jpeg = Button_GetCheck(item(ID_JPEG_SCAN)) == BST_CHECKED;
                 working.exhaustive_flac = Button_GetCheck(item(ID_FLAC_EXHAUSTIVE)) == BST_CHECKED;
                 working.keep_modification_time = Button_GetCheck(item(ID_KEEP_MTIME)) == BST_CHECKED;
                 working.use_gpu = Button_GetCheck(item(ID_GPU)) == BST_CHECKED;
@@ -522,7 +521,7 @@ namespace chisel_win {
                             SetWindowTextW(item(ID_ITER), std::to_wstring(defaults.iterations).c_str());
                             SetWindowTextW(item(ID_ITER_LARGE), std::to_wstring(defaults.iterations_large).c_str());
                             for (int i = 0; i < 2 * kFormatCount; ++i) SetWindowTextW(item(ID_FORMAT + i), L"");
-                            Button_SetCheck(item(ID_KEEP_JPEG), defaults.progressive_jpeg ? BST_UNCHECKED : BST_CHECKED);
+                            Button_SetCheck(item(ID_JPEG_SCAN), defaults.progressive_jpeg ? BST_CHECKED : BST_UNCHECKED);
                             Button_SetCheck(item(ID_FLAC_EXHAUSTIVE), defaults.exhaustive_flac ? BST_CHECKED : BST_UNCHECKED);
                             read_values();
                         } else if (id >= ID_LABEL_BASE && code == STN_CLICKED) {

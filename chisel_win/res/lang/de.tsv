@@ -146,7 +146,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	Metadaten beibehalten
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Behält EXIF, XMP und Farbprofile. Ausgeschaltet entstehen etwas kleinere Dateien, aber die meisten nicht wesentlichen Daten gehen verloren.
 Verify data integrity	Datenintegrität prüfen
-After each compression, checks that the content matches the original exactly.	Prüft nach jeder Komprimierung, ob der Inhalt genau dem Original entspricht.
+After each compression, runs an extra check to make sure the content matches the original exactly.	Führt nach jeder Komprimierung eine zusätzliche Prüfung durch, um sicherzustellen, dass der Inhalt genau dem Original entspricht.
 Optimize signed files	Signierte Dateien optimieren
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Signierte PDFs und Office-Dokumente, ausführbare Dateien und Fotos mit Content Credentials bleiben unverändert, damit ihre Signatur gültig bleibt. Eingeschaltet wird die Signatur ungültig.
 Performance	Leistung
@@ -155,22 +155,21 @@ Files processed at the same time	Gleichzeitig verarbeitete Dateien
 Using every thread will make the system unresponsive while Chisel runs.	Mit allen Threads reagiert das System kaum, solange Chisel arbeitet.
 More files at once is faster but uses more CPU and memory. The default is half of your cores.	Mehr Dateien gleichzeitig ist schneller, braucht aber mehr CPU und Arbeitsspeicher. Standard ist die Hälfte deiner Kerne.
 Zopfli / Deflate	Zopfli / Deflate
-Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Iterationen des Zopfli-Algorithmus für Deflate-Daten: PNG, PDF, ZIP und andere Archive. Mehr Iterationen finden kleinere Dateien, aber langsam.
+Iterations of the zopfli algorithm on deflate data. This covers formats such as PNG, PDF and ZIP. A higher number generally means smaller files but a longer processing time.	Iterationen des Zopfli-Algorithmus für Deflate-Daten. Das betrifft Formate wie PNG, PDF und ZIP. Eine höhere Zahl bedeutet meist kleinere Dateien, aber eine längere Verarbeitungszeit.
 Iterations	Iterationen
 Iterations on large files	Iterationen bei großen Dateien
 Iterations by format	Iterationen nach Format
-An empty box uses the number in gray.	Ein leeres Feld verwendet die graue Zahl.
 Large files	Große Dateien
 ZIP and Office	ZIP und Office
 High values make processing much slower.	Hohe Werte machen die Verarbeitung deutlich langsamer.
 Reset to defaults	Standardwerte wiederherstellen
-Use the GPU	GPU verwenden
-For the exhaustive FLAC search. The result is the same.	Für die erschöpfende FLAC-Suche. Gleiches Ergebnis.
+Use the GPU (experimental)	GPU verwenden (experimentell)
+Speeds up FLAC compression in exhaustive mode.	Beschleunigt die FLAC-Komprimierung im erschöpfenden Modus.
 Chisel found no GPU it can use.	Chisel hat keine nutzbare GPU gefunden.
-Keep each JPEG baseline or progressive as it is	Jedes JPEG als Baseline oder progressiv belassen, wie es ist
-Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Sonst wird jedes JPEG Baseline oder progressiv, je nachdem, was kleiner ist. Das Bild selbst ändert sich nie.
+Convert JPEGs between baseline and progressive	JPEGs zwischen Baseline und progressiv umwandeln
+When selected, tries both baseline and progressive and keeps the smaller one. Leave it unselected to guarantee maximum compatibility.	Wenn ausgewählt, werden Baseline und progressiv ausprobiert und die kleinere Variante behalten. Für maximale Kompatibilität nicht auswählen.
 Exhaustive FLAC search	Erschöpfende FLAC-Suche
-Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Etwas kleinere FLAC-Dateien, bei hundert- bis tausendfacher Kodierzeit.
+The smallest possible FLAC files, but compression takes thousands of times longer.	Die kleinstmöglichen FLAC-Dateien, aber die Komprimierung dauert tausende Male länger.
 Changes apply to the next run.	Änderungen gelten ab der nächsten Verarbeitung.
 Files are being processed: settings can't be changed until the run ends.	Dateien werden verarbeitet: Die Einstellungen können erst danach geändert werden.
 Cancel	Abbrechen

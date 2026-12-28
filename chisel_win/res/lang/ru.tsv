@@ -146,7 +146,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	Сохранять метаданные
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Сохраняет EXIF, XMP и цветовые профили. Если отключить, файлы станут немного меньше, но большинство необязательных данных будет удалено.
 Verify data integrity	Проверять целостность данных
-After each compression, checks that the content matches the original exactly.	После каждого сжатия проверяет, что содержимое точно совпадает с оригиналом.
+After each compression, runs an extra check to make sure the content matches the original exactly.	После каждого сжатия выполняет дополнительную проверку, чтобы убедиться, что содержимое точно совпадает с оригиналом.
 Optimize signed files	Оптимизировать подписанные файлы
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Подписанные PDF и документы Office, исполняемые файлы и фотографии с учётными данными контента остаются без изменений, чтобы подпись оставалась действительной. Если включить, подпись станет недействительной.
 Performance	Производительность
@@ -155,22 +155,21 @@ Files processed at the same time	Файлов обрабатывается од�
 Using every thread will make the system unresponsive while Chisel runs.	Если использовать все потоки, система будет плохо отзываться, пока работает Chisel.
 More files at once is faster but uses more CPU and memory. The default is half of your cores.	Больше файлов одновременно — быстрее, но нужно больше процессора и памяти. По умолчанию — половина ядер.
 Zopfli / Deflate	Zopfli / Deflate
-Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Итерации алгоритма zopfli для данных deflate: PNG, PDF, ZIP и другие архивы. Больше итераций дают файлы меньше, но медленно.
+Iterations of the zopfli algorithm on deflate data. This covers formats such as PNG, PDF and ZIP. A higher number generally means smaller files but a longer processing time.	Итерации алгоритма zopfli для данных deflate. Это касается таких форматов, как PNG, PDF и ZIP. Большее число обычно даёт файлы меньшего размера, но увеличивает время обработки.
 Iterations	Итерации
 Iterations on large files	Итерации для больших файлов
 Iterations by format	Итерации по форматам
-An empty box uses the number in gray.	Пустое поле использует серое число.
 Large files	Большие файлы
 ZIP and Office	ZIP и Office
 High values make processing much slower.	Большие значения сильно замедляют обработку.
 Reset to defaults	Восстановить значения по умолчанию
-Use the GPU	Использовать GPU
-For the exhaustive FLAC search. The result is the same.	Для исчерпывающего поиска FLAC. Результат тот же.
+Use the GPU (experimental)	Использовать GPU (экспериментально)
+Speeds up FLAC compression in exhaustive mode.	Ускоряет сжатие FLAC в режиме исчерпывающего поиска.
 Chisel found no GPU it can use.	Chisel не нашёл подходящего GPU.
-Keep each JPEG baseline or progressive as it is	Оставлять каждый JPEG базовым или прогрессивным, как есть
-Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Иначе каждый JPEG становится базовым или прогрессивным — тем, что меньше. Само изображение не меняется.
+Convert JPEGs between baseline and progressive	Преобразовывать JPEG между базовым и прогрессивным
+When selected, tries both baseline and progressive and keeps the smaller one. Leave it unselected to guarantee maximum compatibility.	Если выбрано, пробует и базовый, и прогрессивный вариант и оставляет меньший. Не выбирайте, если нужна максимальная совместимость.
 Exhaustive FLAC search	Исчерпывающий поиск FLAC
-Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Немного меньшие файлы FLAC ценой кодирования в сотни и тысячи раз дольше.
+The smallest possible FLAC files, but compression takes thousands of times longer.	Минимально возможные файлы FLAC, но сжатие занимает в тысячи раз больше времени.
 Changes apply to the next run.	Изменения применятся при следующей обработке.
 Files are being processed: settings can't be changed until the run ends.	Идёт обработка файлов: настройки нельзя изменить до её окончания.
 Cancel	Отмена

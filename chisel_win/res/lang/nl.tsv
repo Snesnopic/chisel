@@ -146,7 +146,7 @@ PDFs, archives and Office documents often hold many files that can't be recompre
 Preserve file metadata	Metagegevens behouden
 Keeps EXIF, XMP and color profiles. Turning it off gives slightly smaller files but strips most non-essential data.	Behoudt EXIF, XMP en kleurprofielen. Uitgeschakeld geeft iets kleinere bestanden, maar de meeste niet-essentiële gegevens gaan verloren.
 Verify data integrity	Gegevensintegriteit controleren
-After each compression, checks that the content matches the original exactly.	Controleert na elke compressie of de inhoud precies overeenkomt met het origineel.
+After each compression, runs an extra check to make sure the content matches the original exactly.	Voert na elke compressie een extra controle uit om zeker te zijn dat de inhoud precies overeenkomt met het origineel.
 Optimize signed files	Ondertekende bestanden optimaliseren
 Signed PDFs and Office documents, executables and photos with content credentials are left untouched so their signature stays valid. Turning this on breaks the signature.	Ondertekende PDF's en Office-documenten, uitvoerbare bestanden en foto's met inhoudsreferenties blijven ongewijzigd, zodat hun handtekening geldig blijft. Ingeschakeld wordt de handtekening ongeldig.
 Performance	Prestaties
@@ -155,22 +155,21 @@ Files processed at the same time	Gelijktijdig verwerkte bestanden
 Using every thread will make the system unresponsive while Chisel runs.	Met alle threads reageert het systeem nauwelijks zolang Chisel bezig is.
 More files at once is faster but uses more CPU and memory. The default is half of your cores.	Meer bestanden tegelijk is sneller, maar gebruikt meer CPU en geheugen. Standaard is de helft van je kernen.
 Zopfli / Deflate	Zopfli / Deflate
-Iterations of the zopfli algorithm on deflate data: PNG, PDF, ZIP and other archives. More iterations find smaller files, slowly.	Iteraties van het zopfli-algoritme op deflate-gegevens: PNG, PDF, ZIP en andere archieven. Meer iteraties vinden kleinere bestanden, maar langzaam.
+Iterations of the zopfli algorithm on deflate data. This covers formats such as PNG, PDF and ZIP. A higher number generally means smaller files but a longer processing time.	Iteraties van het zopfli-algoritme op deflate-gegevens. Dit omvat indelingen als PNG, PDF en ZIP. Een hoger getal betekent meestal kleinere bestanden, maar een langere verwerkingstijd.
 Iterations	Iteraties
 Iterations on large files	Iteraties bij grote bestanden
 Iterations by format	Iteraties per formaat
-An empty box uses the number in gray.	Een leeg vak gebruikt het grijze getal.
 Large files	Grote bestanden
 ZIP and Office	ZIP en Office
 High values make processing much slower.	Hoge waarden maken de verwerking veel trager.
 Reset to defaults	Standaardwaarden herstellen
-Use the GPU	De GPU gebruiken
-For the exhaustive FLAC search. The result is the same.	Voor uitputtend zoeken voor FLAC. Zelfde resultaat.
+Use the GPU (experimental)	De GPU gebruiken (experimenteel)
+Speeds up FLAC compression in exhaustive mode.	Versnelt de FLAC-compressie in de uitputtende modus.
 Chisel found no GPU it can use.	Chisel heeft geen bruikbare GPU gevonden.
-Keep each JPEG baseline or progressive as it is	Elke JPEG baseline of progressief laten zoals hij is
-Otherwise each JPEG becomes baseline or progressive, whichever is smaller. The image itself never changes.	Anders wordt elke JPEG baseline of progressief, wat het kleinst is. De afbeelding zelf verandert nooit.
+Convert JPEGs between baseline and progressive	JPEG's omzetten tussen baseline en progressief
+When selected, tries both baseline and progressive and keeps the smaller one. Leave it unselected to guarantee maximum compatibility.	Indien ingeschakeld, worden zowel baseline als progressief geprobeerd en blijft de kleinste over. Laat dit uitgeschakeld voor maximale compatibiliteit.
 Exhaustive FLAC search	Uitputtend zoeken voor FLAC
-Slightly smaller FLAC files, at hundreds to thousands of times the encoding time.	Iets kleinere FLAC-bestanden, tegen honderd- tot duizendmaal de coderingstijd.
+The smallest possible FLAC files, but compression takes thousands of times longer.	De kleinst mogelijke FLAC-bestanden, maar de compressie duurt duizenden keren langer.
 Changes apply to the next run.	Wijzigingen gelden vanaf de volgende verwerking.
 Files are being processed: settings can't be changed until the run ends.	Er worden bestanden verwerkt: de instellingen kunnen pas daarna worden gewijzigd.
 Cancel	Annuleren
