@@ -6,6 +6,8 @@
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
 #include <algorithm>
+#include <array>
+#include <fstream>
 #include <stdexcept>
 #include <vector>
 #include <cstdio>
@@ -53,6 +55,16 @@ namespace {
             if (data[i] != first) return true;
         }
         return false;
+    }
+
+    // bmplib only knows whole dots per inch: the source's pixels per meter go back as they were
+    void copy_resolution(const std::filesystem::path& from, FILE* to) {
+        std::array<char, 46> head{};
+        std::ifstream in(from, std::ios::binary);
+        if (!in.read(head.data(), head.size()) || chisel::read_le32(reinterpret_cast<const uint8_t*>(head.data()) + 14) < 40) return;
+        if (std::fseek(to, 38, SEEK_SET) != 0 || std::fwrite(head.data() + 38, 1, 8, to) != 8) {
+            throw std::runtime_error("BmpProcessor: failed to write the resolution");
+        }
     }
 
     // RAII wrapper for bmphandle to ensure free
@@ -179,13 +191,6 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
          }
     }
 
-    // Get Resolution (DPI) - Metadata
-    int xdpi = 0, ydpi = 0;
-    if (options.preserve_metadata) {
-        xdpi = bmpread_resolution_xdpi(in.h);
-        ydpi = bmpread_resolution_ydpi(in.h);
-    }
-
     // Allocate image buffer
     const size_t buf_size = bmpread_buffersize(in.h);
     img_buffer = static_cast<unsigned char*>(malloc(buf_size));
@@ -241,11 +246,6 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
         Logger::log(LogLevel::Debug, "Encoding as 64-bit BMP", get_name());
     }
 
-    // Metadata: Resolution
-    if (options.preserve_metadata && (xdpi > 0 || ydpi > 0)) {
-        bmpwrite_set_resolution(out.h, xdpi, ydpi);
-    }
-
     if (icc_size > 0 && icc_profile) {
         bmpwrite_set_iccprofile(out.h, icc_size, icc_profile);
     }
@@ -280,6 +280,7 @@ void BmpProcessor::recompress(const std::filesystem::path& input,
     }
 
     free_resources();
+    if (options.preserve_metadata) copy_resolution(input, out.f);
     Logger::log(LogLevel::Debug, "Exiting recompress for " + output.string(), get_name());
 }
 
