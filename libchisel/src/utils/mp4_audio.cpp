@@ -70,7 +70,7 @@ std::vector<Node> children(const Bytes& data, const std::size_t from, const std:
     return nodes;
 }
 
-struct Track {
+struct Mp4Track {
     std::string codec;    ///< as Matroska names it, empty for the tracks that stay as they are
     Bytes codec_private;
     std::size_t streaminfo = 0;   ///< where a FLAC track's begins
@@ -95,12 +95,12 @@ struct Movie {
     std::vector<mp4::Box> top;
     std::size_t moov = 0;  ///< in top
     Bytes data;            ///< the moov box
-    std::vector<Track> tracks;
+    std::vector<Mp4Track> tracks;
 
-    [[nodiscard]] std::uint32_t sample_size(const Track& t, const std::uint32_t i) const {
+    [[nodiscard]] std::uint32_t sample_size(const Mp4Track& t, const std::uint32_t i) const {
         return t.fixed_size != 0 ? t.fixed_size : read_be32(&data[t.size_table + std::size_t{i} * 4]);
     }
-    [[nodiscard]] std::uint64_t chunk_offset(const Track& t, const std::uint32_t i) const {
+    [[nodiscard]] std::uint64_t chunk_offset(const Mp4Track& t, const std::uint32_t i) const {
         return t.wide ? read_be64(&data[t.offset_table + std::size_t{i} * 8]) : read_be32(&data[t.offset_table + std::size_t{i} * 4]);
     }
 };
@@ -135,7 +135,7 @@ bool is_mp3_esds(const Bytes& d, const Node& esds) {
     return d[at] == 0x69 || d[at] == 0x6b;
 }
 
-void read_description(const Bytes& d, const Node& stsd, Track& t) {
+void read_description(const Bytes& d, const Node& stsd, Mp4Track& t) {
     if (stsd.size < 8 + 8 + 36 || read_be32(&d[stsd.payload() + 4]) != 1) return;
     const std::size_t entry = stsd.payload() + 8;
     const std::size_t size = read_be32(&d[entry]);
@@ -167,8 +167,8 @@ void read_description(const Bytes& d, const Node& stsd, Track& t) {
     }
 }
 
-Track read_track(const Bytes& d, const Node& trak, const std::uint64_t file_size) {
-    Track t;
+Mp4Track read_track(const Bytes& d, const Node& trak, const std::uint64_t file_size) {
+    Mp4Track t;
     std::optional<Node> description;
     std::vector<Node> pending = children(d, trak.payload(), trak.end());
     for (std::size_t i = 0; i < pending.size(); ++i) {
@@ -244,11 +244,11 @@ std::optional<Movie> read_movie(std::ifstream& in) {
         if (box.type == "mvex") return std::nullopt;
         if (box.type == "trak") m.tracks.push_back(read_track(m.data, box, m.file_size));
     }
-    if (std::ranges::all_of(m.tracks, [](const Track& t) { return t.codec.empty(); })) return std::nullopt;
+    if (std::ranges::all_of(m.tracks, [](const Mp4Track& t) { return t.codec.empty(); })) return std::nullopt;
 
     // where every sample of those tracks is, and that nothing else is there
     std::vector<std::pair<std::uint64_t, std::uint64_t>> used;
-    for (Track& t : m.tracks) {
+    for (Mp4Track& t : m.tracks) {
         std::uint32_t sample = 0;
         for (std::uint32_t c = 0; c < t.chunk_count; ++c) {
             const std::uint64_t start = m.chunk_offset(t, c);
@@ -289,7 +289,7 @@ class MoovWriter {
 public:
     MoovWriter(const Movie& movie, const std::map<std::size_t, const MkvTrackFrames*>& fresh, const std::vector<Moved>& moved) : m_(movie), moved_(moved) {
         for (std::size_t i = 0; i < m_.tracks.size(); ++i) {
-            const Track& t = m_.tracks[i];
+            const Mp4Track& t = m_.tracks[i];
             offsets_[t.offsets_box->start] = &t;
             const auto it = fresh.find(i);
             if (it == fresh.end()) continue;
@@ -350,7 +350,7 @@ private:
         }
         copy(box.start, box.end());
         if (const auto it = offsets_.find(box.start); it != offsets_.end()) {
-            const Track& t = *it->second;
+            const Mp4Track& t = *it->second;
             std::uint8_t* const table = &out_[start + t.offset_table - box.start];
             for (std::uint32_t i = 0; i < t.chunk_count; ++i) {
                 const std::uint64_t to = moved_to(m_.chunk_offset(t, i));
@@ -369,7 +369,7 @@ private:
     const std::vector<Moved>& moved_;
     std::vector<std::int64_t> shifts_;
     std::map<std::size_t, const std::vector<std::uint32_t>*> sizes_;
-    std::map<std::size_t, const Track*> offsets_;
+    std::map<std::size_t, const Mp4Track*> offsets_;
     std::vector<std::pair<std::size_t, const Bytes*>> headers_;
     std::int64_t growth_ = 0;
     Bytes out_;
@@ -449,7 +449,7 @@ bool pack(const fs::path& input, const fs::path& output, const ProcessingOptions
     if (!movie) return false;
     const Movie& m = *movie;
     std::vector<std::uint64_t> tables;
-    for (const Track& t : m.tracks) tables.push_back(m.top[m.moov].start + t.offset_table);
+    for (const Mp4Track& t : m.tracks) tables.push_back(m.top[m.moov].start + t.offset_table);
     require(!mp4::has_fixed_offsets(in, m.top, m.file_size, {}, std::move(tables)));
 
     // frames of other lengths would need other tables of durations and chunks
@@ -458,7 +458,7 @@ bool pack(const fs::path& input, const fs::path& output, const ProcessingOptions
     MkvAudio audio(input, options, tag, std::move(all));
     FileReader reader(input);
     for (std::size_t i = 0; i < m.tracks.size(); ++i) {
-        const Track& t = m.tracks[i];
+        const Mp4Track& t = m.tracks[i];
         const MkvTrackInfo info{.number = i + 1, .codec = t.codec, .codec_private = t.codec_private};
         for (std::size_t s = 0; s < t.starts.size(); ++s) audio.add(info, {.data = reader.read(t.starts[s], t.sizes[s]), .size = t.sizes[s]});
     }
@@ -468,7 +468,7 @@ bool pack(const fs::path& input, const fs::path& output, const ProcessingOptions
     std::vector<Moved> moved;
     for (const MkvTrackFrames& f : smaller) {
         const std::size_t i = static_cast<std::size_t>(f.number - 1);
-        const Track& t = m.tracks[i];
+        const Mp4Track& t = m.tracks[i];
         require(f.sizes.size() == t.sizes.size());
         // a table of sizes may be needed where one number was enough
         std::int64_t gain = static_cast<std::int64_t>(t.sizes_box->size) - static_cast<std::int64_t>(kSampleSizeHeader + f.sizes.size() * 4);
@@ -506,7 +506,7 @@ class SameMovie {
 public:
     SameMovie(const Movie& a, const Movie& b) : a_(a), b_(b) {
         for (const auto& [m, skip] : {std::pair{&a_, &skip_a_}, std::pair{&b_, &skip_b_}}) {
-            for (const Track& t : m->tracks) {
+            for (const Mp4Track& t : m->tracks) {
                 skip->push_back(t.offsets_box->start);
                 if (!t.codec.empty()) skip->push_back(t.sizes_box->start);
             }
@@ -569,7 +569,7 @@ struct Layout {
 
     explicit Layout(const Movie& m) {
         for (std::size_t t = 0; t < m.tracks.size(); ++t) {
-            const Track& track = m.tracks[t];
+            const Mp4Track& track = m.tracks[t];
             for (std::size_t s = 0; s < track.starts.size(); ++s) samples.emplace_back(track.starts[s], track.starts[s] + track.sizes[s], t, s);
         }
         std::ranges::sort(samples);
@@ -585,8 +585,8 @@ struct Layout {
     }
 };
 
-bool same_audio(FileReader& a, FileReader& b, const Track& x, const Track& y) {
-    const auto digest = [](FileReader& file, const Track& t) -> std::optional<mkv::Digest> {
+bool same_audio(FileReader& a, FileReader& b, const Mp4Track& x, const Mp4Track& y) {
+    const auto digest = [](FileReader& file, const Mp4Track& t) -> std::optional<mkv::Digest> {
         const auto decoder = AudioFrames::for_track(t.codec, t.codec_private);
         if (!decoder) return std::nullopt;
         for (std::size_t s = 0; s < t.starts.size(); ++s) {
@@ -614,7 +614,7 @@ bool same(const fs::path& a, const fs::path& b) {
     if (x.samples.size() != y.samples.size()) return false;
     FileReader read_a(a), read_b(b);
     for (std::size_t i = 0; i < was->tracks.size(); ++i) {
-        const Track &t = was->tracks[i], &u = is->tracks[i];
+        const Mp4Track &t = was->tracks[i], &u = is->tracks[i];
         if (t.codec != u.codec || t.count != u.count || t.chunk_samples != u.chunk_samples) return false;
         for (std::uint32_t c = 0; c < t.chunk_count; ++c) {
             if (x.place(*was, was->chunk_offset(t, c)) != y.place(*is, is->chunk_offset(u, c))) return false;
