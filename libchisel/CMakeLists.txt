@@ -114,6 +114,8 @@ set(LIBCHISEL_SOURCES
         src/utils/file_utils.cpp
         include/archive_manifest.hpp
         src/utils/archive_manifest.cpp
+        src/utils/iso_image.hpp
+        src/utils/iso_image.cpp
         src/utils/zip_rewriter.cpp
         include/mkv_tracks.hpp
         include/mkv_writer.hpp

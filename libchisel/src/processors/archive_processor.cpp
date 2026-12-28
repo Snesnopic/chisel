@@ -21,6 +21,7 @@
 #include <optional>
 #include <system_error>
 #include "file_utils.hpp"
+#include "../utils/iso_image.hpp"
 
 namespace chisel {
 
@@ -129,9 +130,10 @@ static int set_cpio_format(archive* a, const int source_format) {
  * @param manifest The entries read by prepare_extraction, with their current data.
  * @param out_path The path to the output archive file.
  * @param fmt The target container format for the new archive.
+ * @param iso The kinds of names a disc image gets.
  * @return True on successful creation, false otherwise.
  */
-static bool create_with_libarchive(const ArchiveManifest& manifest, const fs::path& out_path, ContainerFormat fmt) {
+static bool create_with_libarchive(const ArchiveManifest& manifest, const fs::path& out_path, ContainerFormat fmt, const IsoImage& iso) {
     const std::unique_ptr<archive, decltype(&archive_write_free)> owner(archive_write_new(), archive_write_free);
     archive* a = owner.get();
     if (!a) return false;
@@ -192,8 +194,10 @@ static bool create_with_libarchive(const ArchiveManifest& manifest, const fs::pa
         case ContainerFormat::Iso:
             r = archive_write_set_format_iso9660(a);
             if (r == ARCHIVE_OK) {
-                archive_write_set_format_option(a, "iso9660", "joliet", "1");
-                archive_write_set_format_option(a, "iso9660", "rockridge", "1");
+                // the same kinds of names as the source, whose plain ones may be all it has
+                archive_write_set_format_option(a, "iso9660", "joliet", iso.joliet ? "long" : nullptr);
+                archive_write_set_format_option(a, "iso9660", "rockridge", manifest.format == ARCHIVE_FORMAT_ISO9660_ROCKRIDGE ? "1" : nullptr);
+                archive_write_set_format_option(a, "iso9660", "iso-level", iso.dos_names ? "1" : "3");
                 archive_write_set_format_option(a, "iso9660", "pad", "0");
             }
             break;
@@ -269,6 +273,14 @@ static std::optional<ExtractedContent> extract(ExtractedContent content, const s
         return std::nullopt;
     }
 
+    if (content.format == ContainerFormat::Iso) {
+        if (const auto iso = inspect_iso(input_path); !iso.obstacle.empty()) {
+            Logger::log(LogLevel::Info, "Disc image with " + iso.obstacle + ", left as is: " + input_path.string(), tag);
+            cleanup_temp_dir(content.temp_dir, tag);
+            return std::nullopt;
+        }
+    }
+
     auto manifest = read_archive_manifest(input_path, content.temp_dir, tag);
     if (!manifest) {
         Logger::log(LogLevel::Warning, "Extraction failed, left as it is: " + input_path.filename().string(), tag);
@@ -342,7 +354,9 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
     const auto* manifest = std::any_cast<ArchiveManifest>(&content.extras);
     bool created = false;
     try {
-        created = manifest != nullptr && create_with_libarchive(*manifest, tmp_archive, out_fmt);
+        const bool iso = out_fmt == ContainerFormat::Iso;
+        created = manifest != nullptr && create_with_libarchive(*manifest, tmp_archive, out_fmt, iso ? inspect_iso(src_path) : IsoImage{}) &&
+                  (!iso || copy_iso_labels(src_path, tmp_archive));
     } catch (const Interrupted&) {
         std::error_code rm_ec;
         fs::remove(tmp_archive, rm_ec);
@@ -376,6 +390,11 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
     if (!diff.empty()) {
         fs::remove_all(content.temp_dir);
         fs::remove(tmp_archive, ec);
+        // libarchive changes some names that an image can hold without extensions
+        if (out_fmt == ContainerFormat::Iso) {
+            Logger::log(LogLevel::Info, "Disc image that can't be written the same (" + diff + "), left as is: " + src_path.string(), get_name());
+            return {};
+        }
         throw std::runtime_error("ArchiveProcessor: the rebuilt archive differs from its source at " + diff);
     }
 
