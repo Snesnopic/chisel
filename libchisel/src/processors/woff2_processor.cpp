@@ -127,7 +127,9 @@ static std::vector<uint8_t> with_smaller_streams(const std::span<const uint8_t> 
         out.insert(out.end(), small.begin(), small.end());
         return static_cast<uint32_t>(small.size());
     };
-    write_be32(&out[20], append(font.subspan(start, packed), raw));
+    // on its own line: append moves out's bytes
+    const uint32_t font_length = append(font.subspan(start, packed), raw);
+    write_be32(&out[20], font_length);
     out.resize((out.size() + 3) / 4 * 4);
     // metadata and private data: offset and length of each, and the metadata's unpacked size
     const std::array<uint32_t, 5> extra = {read_be32(font.data() + 28), read_be32(font.data() + 32), read_be32(font.data() + 36),
