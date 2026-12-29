@@ -64,8 +64,8 @@ The Linux binaries, Homebrew's included, need glibc 2.38 or later (Ubuntu 24.04,
 
 | Tool | Metadata | Final size | Saved | Altered files | Time (Apple M2 Pro, macOS) | Time (Intel Core i5-13600KF, Windows 11) |
 |---|---|---:|---:|---:|---:|---:|
-| `chisel (default)` | keep | 36,025,001 B | 13.84% | **0** | 163.9 s (2.3.0) | 95.3 s |
-| `chisel --no-meta` | strip | **35,847,514 B** | **14.27%** | **0** | 162.8 s (2.3.0) | 94.7 s |
+| `chisel (default)` | keep | 36,025,001 B | 13.84% | **0** | 97.8 s | 95.3 s |
+| `chisel --no-meta` | strip | **35,847,514 B** | **14.27%** | **0** | 97.5 s | 94.7 s |
 | `fox -keep-metadata (recurse)` | keep | 40,618,955 B | 2.85% | 3 | **25.2 s** | **62.9 s** |
 | `fox (default)` | strip | 38,808,604 B | 7.18% | 3 | 188.7 s | 183.8 s |
 | `fox (recurse)` | strip | 38,196,096 B | 8.65% | 9 | 189.0 s | 183.2 s |
@@ -111,7 +111,7 @@ Most of the altered content can't be seen: fox and Leanify change the color of f
 
 `keep` leaves metadata in place, `strip` removes it.
 
-chisel's times on the Mac are still those of 2.3.0, which took 185.3 s (184.0 with `--no-meta`) on Windows. fox and Leanify come out slightly different, since their versions or helper programs do: the tables have the better of the two runs (fox's on Windows, Leanify's on the Mac); the other saves at most 0.14 points less overall.
+chisel writes the same files on both computers. fox and Leanify come out slightly different, since their versions or helper programs do: the tables have the better of the two runs (fox's on Windows, Leanify's on the Mac); the other saves at most 0.14 points less overall.
 
 **ECT** reads PNG, JPEG, ZIP and GZip only, so it has its own table. It ran with `--strict`: 2.6 s with `-3` and 31.1 s with `-9` on the Mac, 2.4 s and 29.3 s on Windows.
 
