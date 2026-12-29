@@ -18,6 +18,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <optional>
 #include <system_error>
 #include "file_utils.hpp"
@@ -82,6 +83,18 @@ static bool append_rmskin_footer(const fs::path& path, const char flags) {
     out.write(footer.data(), footer.size());
     out.close();
     return !out.fail();
+}
+
+// --- static libraries ---
+
+// an ar file with a symbol index or long names: libarchive drops both without a word, and linkers need them
+static bool is_static_library(const fs::path& path) {
+    constexpr std::size_t kHeader = 60;
+    std::array<char, 8 + kHeader + 9> start{};
+    std::ifstream in(path, std::ios::binary);
+    in.read(start.data(), start.size());
+    const std::string_view name(start.data() + 8, 16), after(start.data() + 8 + kHeader, 9);
+    return name.starts_with('/') || name.starts_with("__.SYMDEF") || (name.starts_with("#1/") && after == "__.SYMDEF");
 }
 
 // the formats rebuilt as zips
@@ -269,6 +282,12 @@ static std::optional<ExtractedContent> extract(ExtractedContent content, const s
         // libarchive would rebuild it from whatever entries it finds, leaving the rest out
         Logger::log(LogLevel::Warning, "Zip layout chisel can't read (damaged, split or holding records it doesn't handle), "
                                        "left as is: " + input_path.string(), tag);
+        cleanup_temp_dir(content.temp_dir, tag);
+        return std::nullopt;
+    }
+
+    if (content.format == ContainerFormat::Ar && is_static_library(input_path)) {
+        Logger::log(LogLevel::Info, "Static library, left as is: " + input_path.string(), tag);
         cleanup_temp_dir(content.temp_dir, tag);
         return std::nullopt;
     }
