@@ -11,8 +11,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
+#include <cstring>
 #include <fstream>
 #include <string>
+#include <unordered_set>
 
 namespace chisel {
 
@@ -301,6 +303,13 @@ std::optional<ArchiveManifest> read_archive_manifest(const fs::path& input, cons
             Logger::log(LogLevel::Warning, "Entry without a name, left as it is: " + input.string(), tag);
             return std::nullopt;
         }
+        // attributes that libarchive reads but can't write
+        const char* const flags = archive_entry_fflags_text(entry);
+        if (flags != nullptr && archive_format(a.get()) == ARCHIVE_FORMAT_7ZIP &&
+            (std::strstr(flags, "hidden") != nullptr || std::strstr(flags, "system") != nullptr)) {
+            Logger::log(LogLevel::Warning, "7z with hidden or system files, left as it is: " + input.string(), tag);
+            return std::nullopt;
+        }
         if (archive_entry_filetype(entry) == AE_IFREG && archive_entry_hardlink(entry) == nullptr) {
             item.data = extraction_path(entry, dest_dir, manifest.items.size());
             if (item.data.empty() || !extract_data(a.get(), entry, item.data, tag)) return std::nullopt;
@@ -333,12 +342,33 @@ std::string compare_archive_manifest(const fs::path& rebuilt, const ArchiveManif
     std::vector<char> got(64 * 1024);
     std::vector<char> want(64 * 1024);
     archive_entry* entry = nullptr;
+    int r = archive_read_next_header(a.get(), &entry);
+    // libarchive ends a 7z with the entries that hold no bytes: the empty files, then the folders in an order of its own
+    const bool sevenzip = archive_format(a.get()) == ARCHIVE_FORMAT_7ZIP;
+    std::vector<const ArchiveItem*> order;
+    std::vector<const ArchiveItem*> empty;
+    std::unordered_multiset<std::string> folders;
+    for (const auto& item : manifest.items) {
+        std::error_code ec;
+        if (sevenzip && archive_entry_filetype(item.entry.get()) == AE_IFDIR) {
+            folders.insert(text(archive_entry_pathname(item.entry.get())));
+        } else {
+            const bool bytes = !sevenzip || item.data.empty() || fs::file_size(item.data, ec) != 0;
+            (bytes ? order : empty).push_back(&item);
+        }
+    }
+    order.insert(order.end(), empty.begin(), empty.end());
     std::size_t index = 0;
-    int r = ARCHIVE_OK;
-    while ((r = archive_read_next_header(a.get(), &entry)) != ARCHIVE_EOF) {
+    for (; r != ARCHIVE_EOF; r = archive_read_next_header(a.get(), &entry)) {
         if (r < ARCHIVE_WARN) return "entry " + std::to_string(index) + ": " + text(archive_error_string(a.get()));
-        if (index >= manifest.items.size()) return text(archive_entry_pathname(entry)) + ": not in the source";
-        const ArchiveItem& item = manifest.items[index++];
+        if (sevenzip && archive_entry_filetype(entry) == AE_IFDIR) {
+            const auto folder = folders.find(text(archive_entry_pathname(entry)));
+            if (folder == folders.end()) return text(archive_entry_pathname(entry)) + ": not in the source";
+            folders.erase(folder);
+            continue;
+        }
+        if (index >= order.size()) return text(archive_entry_pathname(entry)) + ": not in the source";
+        const ArchiveItem& item = *order[index++];
         const std::string name = text(archive_entry_pathname(item.entry.get()));
         if (text(archive_entry_pathname(entry)) != name) return name + ": now named " + text(archive_entry_pathname(entry));
         if (archive_entry_filetype(entry) != archive_entry_filetype(item.entry.get())) return name + ": different type";
@@ -361,7 +391,8 @@ std::string compare_archive_manifest(const fs::path& rebuilt, const ArchiveManif
         }
         if (in.peek() != std::ifstream::traits_type::eof()) return name + ": data cut short";
     }
-    if (index != manifest.items.size()) return text(archive_entry_pathname(manifest.items[index].entry.get())) + ": missing";
+    if (index != order.size()) return text(archive_entry_pathname(order[index]->entry.get())) + ": missing";
+    if (!folders.empty()) return *folders.begin() + ": missing";
     return {};
 }
 
@@ -379,6 +410,14 @@ bool write_archive_manifest(archive* a, const ArchiveManifest& manifest, const s
         std::unique_ptr<archive_entry, decltype(&archive_entry_free)> entry(
             archive_entry_clone(item.entry.get()), archive_entry_free);
         if (!entry) return false;
+
+        // the reader ends a folder's name with a slash, which a 7z doesn't have
+        if (archive_format(a) == ARCHIVE_FORMAT_7ZIP && archive_entry_filetype(entry.get()) == AE_IFDIR) {
+            if (std::string name = archive_entry_pathname(entry.get()); name.size() > 1 && name.back() == '/') {
+                name.pop_back();
+                archive_entry_copy_pathname(entry.get(), name.c_str());
+            }
+        }
 
         std::ifstream in;
         if (!item.data.empty()) {
