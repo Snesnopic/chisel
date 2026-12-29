@@ -60,12 +60,12 @@ The Linux binaries, Homebrew's included, need glibc 2.38 or later (Ubuntu 24.04,
 
 ## Benchmarks
 
-47 public files (39.88 MiB) in 12 categories, compressed by chisel 2.4.0 (development build of 28 December 2026) and other optimizers with 4 threads each, on a Mac and on a Windows PC (Leanify on Windows has only one thread). Times are the fastest of three runs. Every output was decoded and compared with its original: "altered files" counts those whose content isn't exactly the same any more (see the notes).
+47 public files (39.88 MiB) in 12 categories, compressed by chisel 2.4.0 and other optimizers with 4 threads each, on a Mac and on a Windows PC (Leanify on Windows has only one thread). Times are the fastest of three runs. Every output was decoded and compared with its original: "altered files" counts those whose content isn't exactly the same any more (see the notes).
 
 | Tool | Metadata | Final size | Saved | Altered files | Time (Apple M2 Pro, macOS) | Time (Intel Core i5-13600KF, Windows 11) |
 |---|---|---:|---:|---:|---:|---:|
-| `chisel (default)` | keep | 36,025,001 B | 13.84% | **0** | 97.8 s | 95.3 s |
-| `chisel --no-meta` | strip | **35,847,514 B** | **14.27%** | **0** | 97.5 s | 94.7 s |
+| `chisel (default)` | keep | 36,025,001 B | 13.84% | **0** | 92.7 s | 93.7 s |
+| `chisel --no-meta` | strip | **35,847,514 B** | **14.27%** | **0** | 93.3 s | 93.4 s |
 | `fox -keep-metadata (recurse)` | keep | 40,618,955 B | 2.85% | 3 | **25.2 s** | **62.9 s** |
 | `fox (default)` | strip | 38,808,604 B | 7.18% | 3 | 188.7 s | 183.8 s |
 | `fox (recurse)` | strip | 38,196,096 B | 8.65% | 9 | 189.0 s | 183.2 s |
