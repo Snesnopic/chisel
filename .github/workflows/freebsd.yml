@@ -30,12 +30,14 @@ jobs:
             pkg install -y cmake ninja nasm llvm20 rust
 
       # the action's own copy into the VM has no retry and fails now and then: this one resumes where it stopped
+      # .git and lastpng's corpus stay out: about 2 GB the build doesn't read, which the emulated VM often corrupts
+      # the slash after .git keeps the submodules' .git files, which libjxl looks for
       - name: Copy the workspace into the VM
         run: |
           rsync_path="sh -c 'PATH=\$PATH:/usr/local/bin exec rsync \"\$@\"' rsync"
           for attempt in 1 2 3 4 5; do
             if ssh freebsd "mkdir -p '$HOME/work'" &&
-               rsync -a --rsync-path="$rsync_path" --exclude _actions --exclude _PipelineMapping \
+               rsync -a --rsync-path="$rsync_path" --exclude _actions --exclude _PipelineMapping --exclude '.git/' --exclude lastpng/corpus \
                      -e "ssh" "$HOME/work/" "freebsd:$HOME/work/"; then
               exit 0
             fi
@@ -116,12 +118,14 @@ jobs:
             pkg install -y cmake ninja llvm20 rust
 
       # the action's own copy into the VM has no retry and fails now and then: this one resumes where it stopped
+      # .git and lastpng's corpus stay out: about 2 GB the build doesn't read, which the emulated VM often corrupts
+      # the slash after .git keeps the submodules' .git files, which libjxl looks for
       - name: Copy the workspace into the VM
         run: |
           rsync_path="sh -c 'PATH=\$PATH:/usr/local/bin exec rsync \"\$@\"' rsync"
           for attempt in 1 2 3 4 5; do
             if ssh freebsd "mkdir -p '$HOME/work'" &&
-               rsync -a --timeout 1800 --rsync-path="$rsync_path" --exclude _actions --exclude _PipelineMapping \
+               rsync -a --timeout 1800 --rsync-path="$rsync_path" --exclude _actions --exclude _PipelineMapping --exclude '.git/' --exclude lastpng/corpus \
                      -e "ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=60 -o ConnectTimeout=120" "$HOME/work/" "freebsd:$HOME/work/"; then
               exit 0
             fi
