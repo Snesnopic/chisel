@@ -81,6 +81,9 @@ elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
     if (MSVC)
         add_compile_options(/O2 /GL /W0)
         add_link_options(/OPT:REF /OPT:ICF) # dead code elimination on windows
+        if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+            add_link_options(/LARGEADDRESSAWARE) # 4 GB of memory instead of 2
+        endif()
     else()
         add_compile_options(-O3 -w)
 
@@ -671,6 +674,9 @@ set(BROTLICOMMON_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/third_party/libjxl/third_part
 # disable cmake find_package for brotli to prevent homebrew leakage
 set(CMAKE_DISABLE_FIND_PACKAGE_BrotliDec ON CACHE BOOL "" FORCE)
 set(CMAKE_DISABLE_FIND_PACKAGE_BrotliEnc ON CACHE BOOL "" FORCE)
+
+# without this its encoder ends the whole program when it finds no memory
+target_compile_definitions(brotlienc PRIVATE BROTLI_ENCODER_CLEANUP_ON_OOM)
 
 # woff2
 set(WOFF2_SKIP_TESTS ON CACHE BOOL "" FORCE)
