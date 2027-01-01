@@ -18,7 +18,7 @@
 namespace chisel {
 
 /**
- * @brief Recompresses gzip members with libdeflate level 12 and Zopfli, skipping FEXTRA streams.
+ * @brief Recompresses gzip members with libdeflate level 12 and Zopfli, skipping FEXTRA streams, and opens the tar in a .tar.gz.
  * @details Strips FHCRC, and drops FNAME, FCOMMENT, and MTIME when preserve_metadata is false.
  * @see https://github.com/Snesnopic/chisel/wiki/GzProcessor
  */
@@ -53,14 +53,20 @@ public:
     // --- capabilities ---
 
     [[nodiscard]] bool can_recompress() const noexcept override { return true; }
-    [[nodiscard]] bool can_extract_contents() const noexcept override { return false; }
+    [[nodiscard]] bool can_extract_contents() const noexcept override { return true; }
 
     // --- operations ---
 
-    /// @brief Recompresses each gzip member with libdeflate 12 and conditional Zopfli; skips FEXTRA files.
+    /// @brief Recompresses each gzip member with libdeflate 12 and conditional Zopfli; copies FEXTRA files and .tar.gz as they are.
     void recompress(const std::filesystem::path& input_path,
                     const std::filesystem::path& output_path,
                     const ProcessingOptions& options) override;
+
+    /// @brief Extracts the tar a file with a single member holds; std::nullopt for anything else.
+    std::optional<ExtractedContent> prepare_extraction(const std::filesystem::path& input_path) override;
+
+    /// @brief Compresses the tar again under the member's original header.
+    std::filesystem::path finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) override;
 
     // --- integrity check ---
 

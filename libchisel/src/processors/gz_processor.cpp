@@ -5,10 +5,14 @@
 #include "../../include/gz_processor.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/file_utils.hpp"
+#include "../../include/file_type.hpp"
+#include "../../include/tar_rewriter.hpp"
 #include "../../include/thread_pool.hpp"
 #include "../../include/zopfli_compressor.hpp"
 #include <libdeflate.h>
+#include <zlib.h>
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <memory>
 #include <numeric>
@@ -70,6 +74,7 @@
  *     4. Emit a minimal header (10 bytes, FLG=0x00 if !preserve_metadata,
  *        else keep FNAME/FCOMMENT/MTIME), the new DEFLATE stream,
  *        then the original CRC32 and ISIZE trailer.
+ *   A tar that is a file's only member is extracted instead, and compressed the same way once its files are done.
  */
 
 namespace chisel {
@@ -265,23 +270,18 @@ std::size_t estimate_deflate_size(const std::vector<uint8_t>& raw) {
     return total - std::min(total, (pieces - 1) * kCutCost);
 }
 
-// ─── Process a single gz member ──────────────────────────────────────────────
+// ─── a single gz member ───────────────────────────────────────────────────────
 
-/**
- * @brief Parse one gzip member, recompress its payload, emit optimised member.
- *
- * @param r              Reader positioned at start of a gzip member.
- * @param w              Writer to append the optimised member to.
- * @param options        preserve_metadata keeps FNAME, FCOMMENT and MTIME; iterations go to zopfli.
- * @param comp           libdeflate compressor (caller owns).
- * @returns true if the member was successfully processed.
- */
-bool process_member(Reader& r, Writer& w, const ProcessingOptions& options,
-                    libdeflate_compressor* comp) {
-    const bool preserve_meta = options.preserve_metadata;
-    // ── parse header ─────────────────────────────────────────────────────────
-    if (r.remaining() < 10) return false;
+struct MemberHeader {
+    uint32_t mtime = 0;
+    uint8_t os = 0xFF;
+    std::vector<uint8_t> extra;
+    std::string name;
+    std::string comment;
+};
 
+MemberHeader read_header(Reader& r) {
+    MemberHeader h;
     const uint8_t id1 = r.u8();
     const uint8_t id2 = r.u8();
     if (id1 != kGzId1 || id2 != kGzId2)
@@ -289,44 +289,29 @@ bool process_member(Reader& r, Writer& w, const ProcessingOptions& options,
 
     const uint8_t cm  = r.u8();
     const uint8_t flg = r.u8();
-    const uint32_t mtime = r.u32_le();
+    h.mtime = r.u32_le();
     r.skip(1); // xfl, written anew
-    const uint8_t  os    = r.u8();
+    h.os = r.u8();
 
     if (cm != kGzCm) throw DamagedGzip("unsupported compression method " + std::to_string(cm));
 
-    // optional: FEXTRA
-    std::vector<uint8_t> extra_data;
     if (flg & kFlgFextra) {
         const uint16_t xlen = r.u16_le();
-        extra_data.resize(xlen);
-        for (uint16_t i = 0; i < xlen; ++i) extra_data[i] = r.u8();
+        const uint8_t* const extra = r.take(xlen);
+        h.extra.assign(extra, extra + xlen);
     }
+    if (flg & kFlgFname)    h.name = r.nul_string();
+    if (flg & kFlgFcomment) h.comment = r.nul_string();
+    // FHCRC: never written back
+    if (flg & kFlgFhcrc)    r.skip(2);
+    return h;
+}
 
-    // optional: FNAME
-    std::string fname;
-    if (flg & kFlgFname) {
-        fname = r.nul_string();
-    }
-
-    // optional: FCOMMENT
-    std::string fcomment;
-    if (flg & kFlgFcomment) {
-        fcomment = r.nul_string();
-    }
-
-    // optional: FHCRC (consume, we'll recalculate or drop it)
-    if (flg & kFlgFhcrc) {
-        r.skip(2);
-    }
-
-    // ── decompress DEFLATE payload ────────────────────────────────────────────
-    std::vector<uint8_t> raw;
-    uint32_t orig_crc32, orig_isize;
-    const std::size_t consumed = decompress_member(r, raw, orig_crc32, orig_isize);
-    r.skip(consumed);
-
-    // ── recompress with libdeflate and zopfli ─────────────────────────────────
+/**
+ * @brief The smallest DEFLATE stream of libdeflate's best level and, where it's worth it, zopfli.
+ */
+std::vector<uint8_t> compress_payload(const std::vector<uint8_t>& raw, const ProcessingOptions& options,
+                                      libdeflate_compressor* comp) {
     std::vector<uint8_t> compressed;
     const auto run_libdeflate = [&] {
         compressed.resize(libdeflate_deflate_compress_bound(comp, raw.size()));
@@ -359,46 +344,82 @@ bool process_member(Reader& r, Writer& w, const ProcessingOptions& options,
     if (worth_zopfli(compressed.size()) && !zopfli.empty() && zopfli.size() < compressed.size()) {
         compressed = std::move(zopfli);
     }
+    return compressed;
+}
 
-    // ── emit optimised member ─────────────────────────────────────────────────
-    uint8_t new_flg = 0x00;
-    if (preserve_meta) {
-        if (!fname.empty())    new_flg |= kFlgFname;
-        if (!fcomment.empty()) new_flg |= kFlgFcomment;
-        // FEXTRA: preserve as-is
-        if (!extra_data.empty()) new_flg |= kFlgFextra;
-    }
+/**
+ * @brief Writes a member: its header, only with the fields --no-meta doesn't drop, and @p raw recompressed.
+ */
+void write_member(Writer& w, const MemberHeader& h, const std::vector<uint8_t>& raw, const uint32_t crc32,
+                  const ProcessingOptions& options, libdeflate_compressor* comp) {
+    const bool keep = options.preserve_metadata;
+    uint8_t flg = 0;
+    if (keep && !h.name.empty())    flg |= kFlgFname;
+    if (keep && !h.comment.empty()) flg |= kFlgFcomment;
+    if (keep && !h.extra.empty())   flg |= kFlgFextra;
 
-    // Fixed 10-byte header
     w.u8(kGzId1);
     w.u8(kGzId2);
     w.u8(kGzCm);
-    w.u8(new_flg);
-    w.u32_le(preserve_meta ? mtime : 0);
-    // XFL: mark as maximum compression (0x02) since we used libdeflate max
-    w.u8(0x02);
-    w.u8(os);  // preserve original OS byte
-
-    // Optional fields (only when preserve_meta)
-    if (preserve_meta) {
-        if (new_flg & kFlgFextra) {
-            w.u16_le(static_cast<uint16_t>(extra_data.size()));
-            w.bytes(extra_data.data(), extra_data.size());
-        }
-        if (new_flg & kFlgFname)    w.nul_string(fname);
-        if (new_flg & kFlgFcomment) w.nul_string(fcomment);
-        // We deliberately omit FHCRC even in preserve_meta — it's almost
-        // never used and just wastes 2 bytes.
+    w.u8(flg);
+    w.u32_le(keep ? h.mtime : 0);
+    w.u8(0x02); // xfl: best compression
+    w.u8(h.os);
+    if (flg & kFlgFextra) {
+        w.u16_le(static_cast<uint16_t>(h.extra.size()));
+        w.bytes(h.extra.data(), h.extra.size());
     }
+    if (flg & kFlgFname)    w.nul_string(h.name);
+    if (flg & kFlgFcomment) w.nul_string(h.comment);
 
-    // DEFLATE stream
+    const auto compressed = compress_payload(raw, options, comp);
     w.bytes(compressed.data(), compressed.size());
+    w.u32_le(crc32);
+    w.u32_le(static_cast<uint32_t>(raw.size()));
+}
 
-    // 8-byte trailer (CRC32 + ISIZE unchanged — the raw data is identical)
-    w.u32_le(orig_crc32);
-    w.u32_le(orig_isize);
+// ─── a tar inside ─────────────────────────────────────────────────────────────
 
-    return true;
+struct TarMember {
+    MemberHeader header;
+    std::vector<uint8_t> raw;
+    std::vector<uint8_t> after; // padding or other data following the member
+};
+
+/**
+ * @brief The tar a gzip file holds, when it is its only member and can be rewritten.
+ */
+std::optional<TarMember> tar_member(const std::vector<uint8_t>& data) {
+    Reader r{ .data=data.data(), .size=data.size() };
+    if (data.size() < 18 || data[0] != kGzId1 || data[1] != kGzId2) return std::nullopt;
+    try {
+        TarMember m;
+        m.header = read_header(r);
+        // BGZF and the like: their block sizes would no longer fit
+        if (!m.header.extra.empty()) return std::nullopt;
+
+        // the first block tells whether it's a tar without inflating the rest
+        std::array<uint8_t, 512> start{};
+        z_stream z{};
+        if (inflateInit2(&z, -MAX_WBITS) != Z_OK) return std::nullopt;
+        z.next_in = const_cast<Bytef*>(r.cur());
+        z.avail_in = static_cast<uInt>(std::min<std::size_t>(r.remaining(), 1 << 16));
+        z.next_out = start.data();
+        z.avail_out = static_cast<uInt>(start.size());
+        inflate(&z, Z_SYNC_FLUSH);
+        const bool tar = z.avail_out == 0 && starts_with_tar_header(start);
+        inflateEnd(&z);
+        if (!tar) return std::nullopt;
+
+        uint32_t crc32 = 0, isize = 0;
+        r.skip(decompress_member(r, m.raw, crc32, isize));
+        if (r.remaining() >= 2 && r.cur()[0] == kGzId1 && r.cur()[1] == kGzId2) return std::nullopt;
+        m.after.assign(r.cur(), r.cur() + r.remaining());
+        return m;
+    } catch (const DamagedGzip&) {
+        // recompress() says what is wrong with it
+        return std::nullopt;
+    }
 }
 
 // ─── full-file decompression for raw_equal ────────────────────────────────────
@@ -454,6 +475,13 @@ void GzProcessor::recompress(const std::filesystem::path& input_path,
         return;
     }
 
+    // finalize_extraction compresses it, once its files are done
+    if (tar_member(in_data)) {
+        if (!write_file(output_path, in_data))
+            throw std::runtime_error("GzProcessor: failed to write output to " + output_path.string());
+        return;
+    }
+
     libdeflate_compressor* comp = libdeflate_alloc_compressor(kGzDeflateLevel);
     if (!comp) throw std::runtime_error("GzProcessor: libdeflate_alloc_compressor failed");
 
@@ -473,7 +501,11 @@ void GzProcessor::recompress(const std::filesystem::path& input_path,
                 keep_as_is = true;
                 break;
             }
-            process_member(r, w, options, comp);
+            const MemberHeader header = read_header(r);
+            std::vector<uint8_t> raw;
+            uint32_t crc32 = 0, isize = 0;
+            r.skip(decompress_member(r, raw, crc32, isize));
+            write_member(w, header, raw, crc32, options, comp);
         }
     } catch (const DamagedGzip& e) {
         damaged = e.what();
@@ -515,6 +547,49 @@ void GzProcessor::recompress(const std::filesystem::path& input_path,
         "GZ recompressed: " + std::to_string(in_data.size()) +
         " → " + std::to_string(w.buf.size()) + " bytes",
         get_name());
+}
+
+std::optional<ExtractedContent> GzProcessor::prepare_extraction(const std::filesystem::path& input_path) {
+    const auto member = tar_member(read_file(input_path));
+    if (!member) return std::nullopt;
+
+    ExtractedContent content;
+    content.original_path = input_path;
+    content.temp_dir = make_temp_dir_for(input_path, "gz");
+    content.format = ContainerFormat::GZip;
+    std::filesystem::path name = input_path.filename();
+    if (to_lower_copy(name.extension().string()) == ".gz") name.replace_extension();
+    if (to_lower_copy(name.extension().string()) != ".tar") name.replace_extension(".tar");
+    const auto tar = content.temp_dir / name;
+    if (!write_file(tar, member->raw)) {
+        cleanup_temp_dir(content.temp_dir, get_name());
+        throw std::runtime_error("GzProcessor: failed to write " + tar.string());
+    }
+    content.extracted_files.push_back(tar);
+    content.rebuild_cost = member->raw.size();
+    return content;
+}
+
+std::filesystem::path GzProcessor::finalize_extraction(const ExtractedContent& content, const ProcessingOptions& options) {
+    const auto member = tar_member(read_file(content.original_path));
+    if (!member || content.extracted_files.empty()) throw std::runtime_error("GzProcessor: the original is no longer there");
+    const auto raw = read_file(content.extracted_files.front());
+
+    const std::unique_ptr<libdeflate_compressor, decltype(&libdeflate_free_compressor)> comp(
+        libdeflate_alloc_compressor(kGzDeflateLevel), libdeflate_free_compressor);
+    if (!comp) throw std::runtime_error("GzProcessor: libdeflate_alloc_compressor failed");
+    Writer w;
+    write_member(w, member->header, raw, crc32_of(raw.data(), raw.size()), options, comp.get());
+    w.bytes(member->after.data(), member->after.size());
+
+    const auto output = std::filesystem::temp_directory_path() / temp_name(content.original_path, "_final");
+    if (!write_file(output, w.buf)) {
+        std::error_code ec;
+        std::filesystem::remove(output, ec);
+        throw std::runtime_error("GzProcessor: failed to write output to " + output.string());
+    }
+    cleanup_temp_dir(content.temp_dir, get_name());
+    return output;
 }
 
 bool GzProcessor::raw_equal(const std::filesystem::path& a, const std::filesystem::path& b) const {
