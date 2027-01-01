@@ -117,8 +117,10 @@ set(LIBCHISEL_SOURCES
         src/utils/iso_image.hpp
         src/utils/iso_image.cpp
         src/utils/zip_rewriter.cpp
+        include/tar_rewriter.hpp
         src/utils/lzma_search.hpp
         src/utils/lzma_search.cpp
+        src/utils/tar_rewriter.cpp
         include/mkv_tracks.hpp
         include/mkv_writer.hpp
         include/tiff_rewriter.hpp

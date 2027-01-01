@@ -15,6 +15,7 @@
 #include <string>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <unordered_map>
 #include <utility>
@@ -24,6 +25,14 @@ struct archive;
 struct archive_entry;
 
 namespace chisel {
+
+/**
+ * @brief An archive whose source turned out damaged while it was rewritten: it stays as it is.
+ */
+class DamagedArchive final : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 /**
  * @brief One libarchive entry header with its extracted regular-file path and ZIP store flag.

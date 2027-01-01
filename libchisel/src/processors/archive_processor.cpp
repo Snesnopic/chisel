@@ -4,6 +4,7 @@
 
 #include "../../include/archive_processor.hpp"
 #include "../../include/archive_manifest.hpp"
+#include "../../include/tar_rewriter.hpp"
 #include "../../include/zip_rewriter.hpp"
 #include "../../include/logger.hpp"
 #include "../../include/thread_pool.hpp"
@@ -117,15 +118,6 @@ static bool writes_as_zip(const ContainerFormat fmt) {
 
 // --- libarchive create ---
 
-// same tar variant as the source, so e.g. pax subsecond times survive
-static int set_tar_format(archive* a, const int source_format) {
-    if (source_format == ARCHIVE_FORMAT_TAR_USTAR || source_format == ARCHIVE_FORMAT_TAR_PAX_INTERCHANGE ||
-        source_format == ARCHIVE_FORMAT_TAR_GNUTAR) {
-        return archive_write_set_format(a, source_format);
-    }
-    return archive_write_set_format_pax_restricted(a);
-}
-
 static int set_cpio_format(archive* a, const int source_format) {
     switch (source_format) {
         case ARCHIVE_FORMAT_CPIO_POSIX:
@@ -153,49 +145,8 @@ static bool create_with_libarchive(const ArchiveManifest& manifest, const fs::pa
 
     int r = ARCHIVE_OK;
 
-    // zips never come here: rewrite_zip writes them
+    // zips and tars never come here: rewrite_zip and rewrite_tar write them
     switch (fmt) {
-        case ContainerFormat::Tar:
-        case ContainerFormat::Cbt:
-            r = set_tar_format(a, manifest.format);
-            break;
-        case ContainerFormat::GZip:
-            r = set_tar_format(a, manifest.format);
-            if (r == ARCHIVE_OK) {
-                r = archive_write_add_filter_gzip(a);
-                if (r == ARCHIVE_OK) {
-                    archive_write_set_filter_option(a, "gzip", "compression-level", "9");
-                }
-            }
-            break;
-        case ContainerFormat::BZip2:
-            r = set_tar_format(a, manifest.format);
-            if (r == ARCHIVE_OK) {
-                r = archive_write_add_filter_bzip2(a);
-                if (r == ARCHIVE_OK) {
-                    archive_write_set_filter_option(a, "bzip2", "compression-level", "9");
-                }
-            }
-            break;
-        case ContainerFormat::Xz:
-            r = set_tar_format(a, manifest.format);
-            if (r == ARCHIVE_OK) {
-                r = archive_write_add_filter_xz(a);
-                if (r == ARCHIVE_OK) {
-                    archive_write_set_filter_option(a, "xz", "compression-level", "9");
-                }
-            }
-            break;
-        case ContainerFormat::Zstd:
-            r = set_tar_format(a, manifest.format);
-            if (r == ARCHIVE_OK) {
-                r = archive_write_add_filter_zstd(a);
-                if (r == ARCHIVE_OK) {
-                    archive_write_set_filter_option(a, "zstd", "compression-level", "22");
-                }
-            }
-            break;
-
         case ContainerFormat::SevenZip:
             r = archive_write_set_format_7zip(a);
             if (r == ARCHIVE_OK) {
@@ -286,6 +237,20 @@ static std::optional<ExtractedContent> extract(ExtractedContent content, const s
         return std::nullopt;
     }
 
+    if (content.format == ContainerFormat::Tar || content.format == ContainerFormat::Cbt) {
+        std::string why;
+        auto tar = read_tar_manifest(input_path, content.temp_dir, why);
+        if (!tar) {
+            Logger::log(LogLevel::Warning, "Tar left as is (" + why + "): " + input_path.string(), tag);
+            cleanup_temp_dir(content.temp_dir, tag);
+            return std::nullopt;
+        }
+        content.extracted_files = tar_manifest_files(*tar);
+        content.extras = std::move(*tar);
+        Logger::log(LogLevel::Info, "Extracted files: " + std::to_string(content.extracted_files.size()), tag);
+        return content;
+    }
+
     if (content.format == ContainerFormat::Ar && is_static_library(input_path)) {
         Logger::log(LogLevel::Info, "Static library, left as is: " + input_path.string(), tag);
         cleanup_temp_dir(content.temp_dir, tag);
@@ -329,7 +294,7 @@ std::optional<ExtractedContent> ArchiveProcessor::prepare_extraction(const std::
     content.temp_dir = chisel::make_temp_dir_for(input_path, "archive");
     try {
         return extract(content, get_name());
-    } catch (const Interrupted&) {
+    } catch (...) {
         cleanup_temp_dir(content.temp_dir, get_name());
         throw;
     }
@@ -368,6 +333,17 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
         chisel::cleanup_temp_dir(content.temp_dir, get_name());
         Logger::log(LogLevel::Debug, "Exiting finalize_extraction for " + tmp_archive.string(), get_name());
         return tmp_archive;
+    }
+
+    if (const auto* tar = std::any_cast<TarManifest>(&content.extras)) {
+        bool written = false;
+        try {
+            written = rewrite_tar(*tar, tmp_archive);
+        } catch (const DamagedArchive& e) {
+            Logger::log(LogLevel::Warning, "Damaged archive (" + std::string(e.what()) + "), left as is: " + src_path.string(), get_name());
+        }
+        cleanup_temp_dir(content.temp_dir, get_name());
+        return written ? tmp_archive : fs::path{};
     }
 
     const auto* manifest = std::any_cast<ArchiveManifest>(&content.extras);
