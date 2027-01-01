@@ -121,7 +121,7 @@ bool archive_is_signed(const std::filesystem::path& input);
 
 /**
  * @brief Re-reads a rebuilt archive via libarchive and compares entry headers and bytes with manifest.
- * @return Empty when every entry has the manifest's name, type, link and current data, in the order libarchive writes;
+ * @return Empty when every entry has the manifest's name, type, link and current data, in the same order;
  * otherwise the first difference.
  */
 std::string compare_archive_manifest(const std::filesystem::path& rebuilt, const ArchiveManifest& manifest);

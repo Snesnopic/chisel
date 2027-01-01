@@ -396,11 +396,12 @@ target_include_directories(archive_static PRIVATE
 add_dependencies(archive_static liblzma)
 target_compile_definitions(archive_static PRIVATE LZMA_API_STATIC)
 # libarchive_names.c takes the place of its archive_string.c, which it includes: names stay as stored
+# ppmd7_encoder.c uses its PPMd model, which only its private headers give
 get_target_property(ARCHIVE_SOURCES archive_static SOURCES)
 list(REMOVE_ITEM ARCHIVE_SOURCES archive_string.c)
 list(TRANSFORM ARCHIVE_SOURCES PREPEND "${libarchive_SOURCE_DIR}/libarchive/")
 set_target_properties(archive_static PROPERTIES
-        SOURCES "${ARCHIVE_SOURCES};${CMAKE_SOURCE_DIR}/libchisel/src/utils/libarchive_names.c")
+        SOURCES "${ARCHIVE_SOURCES};${CMAKE_SOURCE_DIR}/libchisel/src/utils/libarchive_names.c;${CMAKE_SOURCE_DIR}/libchisel/src/utils/ppmd7_encoder.c")
 set(BZIP2_INCLUDE_DIR "${BZIP2_DIR}" CACHE PATH "" FORCE)
 set(BZIP2_LIBRARY_RELEASE bz2_static CACHE STRING "" FORCE)
 set(BZIP2_LIBRARY bz2_static CACHE STRING "" FORCE)

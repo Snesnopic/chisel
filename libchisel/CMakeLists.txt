@@ -121,6 +121,12 @@ set(LIBCHISEL_SOURCES
         src/utils/lzma_search.hpp
         src/utils/lzma_search.cpp
         src/utils/tar_rewriter.cpp
+        include/sevenzip_rewriter.hpp
+        src/utils/sevenzip_rewriter.cpp
+        src/utils/sevenzip_format.hpp
+        src/utils/sevenzip_format.cpp
+        src/utils/bcj2_encoder.hpp
+        src/utils/bcj2_encoder.cpp
         include/mkv_tracks.hpp
         include/mkv_writer.hpp
         include/tiff_rewriter.hpp

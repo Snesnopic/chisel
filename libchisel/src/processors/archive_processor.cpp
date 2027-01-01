@@ -4,6 +4,7 @@
 
 #include "../../include/archive_processor.hpp"
 #include "../../include/archive_manifest.hpp"
+#include "../../include/sevenzip_rewriter.hpp"
 #include "../../include/tar_rewriter.hpp"
 #include "../../include/zip_rewriter.hpp"
 #include "../../include/logger.hpp"
@@ -145,16 +146,8 @@ static bool create_with_libarchive(const ArchiveManifest& manifest, const fs::pa
 
     int r = ARCHIVE_OK;
 
-    // zips and tars never come here: rewrite_zip and rewrite_tar write them
+    // zips, tars and 7z files never come here: they have rewriters of their own
     switch (fmt) {
-        case ContainerFormat::SevenZip:
-            r = archive_write_set_format_7zip(a);
-            if (r == ARCHIVE_OK) {
-                archive_write_set_format_option(a, "7zip", "compression", "LZMA2");
-                archive_write_set_format_option(a, "7zip", "compression-level", "9");
-            }
-            break;
-
         case ContainerFormat::Iso:
             r = archive_write_set_format_iso9660(a);
             if (r == ARCHIVE_OK) {
@@ -247,6 +240,20 @@ static std::optional<ExtractedContent> extract(ExtractedContent content, const s
         }
         content.extracted_files = tar_manifest_files(*tar);
         content.extras = std::move(*tar);
+        Logger::log(LogLevel::Info, "Extracted files: " + std::to_string(content.extracted_files.size()), tag);
+        return content;
+    }
+
+    if (content.format == ContainerFormat::SevenZip) {
+        std::string why;
+        auto sevenzip = read_sevenzip_manifest(input_path, content.temp_dir, why);
+        if (!sevenzip) {
+            Logger::log(LogLevel::Warning, "7z left as is (" + why + "): " + input_path.string(), tag);
+            cleanup_temp_dir(content.temp_dir, tag);
+            return std::nullopt;
+        }
+        content.extracted_files = sevenzip_manifest_files(*sevenzip);
+        content.extras = std::move(*sevenzip);
         Logger::log(LogLevel::Info, "Extracted files: " + std::to_string(content.extracted_files.size()), tag);
         return content;
     }
@@ -344,6 +351,17 @@ std::filesystem::path ArchiveProcessor::finalize_extraction(const ExtractedConte
         }
         cleanup_temp_dir(content.temp_dir, get_name());
         return written ? tmp_archive : fs::path{};
+    }
+
+    if (const auto* sevenzip = std::any_cast<SevenZipManifest>(&content.extras)) {
+        try {
+            rewrite_sevenzip(*sevenzip, tmp_archive, get_name());
+        } catch (...) {
+            cleanup_temp_dir(content.temp_dir, get_name());
+            throw;
+        }
+        cleanup_temp_dir(content.temp_dir, get_name());
+        return tmp_archive;
     }
 
     const auto* manifest = std::any_cast<ArchiveManifest>(&content.extras);
