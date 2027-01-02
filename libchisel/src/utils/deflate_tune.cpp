@@ -835,18 +835,8 @@ Settled settle(Block& left, Block& right, const uint8_t* content) {
     return Settled::Moved;
 }
 
-// settles every pair of neighbours: halves apart from each other first, then what meets where they touch
-std::vector<Block> merge(const std::span<Block> blocks, const uint8_t* content) {
-    std::vector<Block> out;
-    std::span<Block> rest = blocks;
-    std::vector<Block> right;
-    const bool halves = blocks.size() > 8;
-    if (halves) {
-        run_parallel(2, [&](const size_t i) {
-            i == 0 ? void(out = merge(blocks.first(blocks.size() / 2), content)) : void(right = merge(blocks.subspan(blocks.size() / 2), content));
-        });
-        rest = right;
-    }
+// settles a row of blocks with what comes before it; a row settled in itself is done once one of them stays as it was
+std::vector<Block> settle_row(std::vector<Block> out, const std::span<Block> rest, const bool settled, const uint8_t* content) {
     for (size_t i = 0; i < rest.size(); ++i) {
         Block next = std::move(rest[i]);
         bool changed = false;
@@ -857,12 +847,49 @@ std::vector<Block> merge(const std::span<Block> blocks, const uint8_t* content) 
             out.pop_back();
         }
         out.push_back(std::move(next));
-        if (halves && !changed) {
+        if (settled && !changed) {
             std::move(rest.begin() + static_cast<std::ptrdiff_t>(i) + 1, rest.end(), std::back_inserter(out));
             break;
         }
     }
     return out;
+}
+
+// settles every pair of neighbours: halves apart from each other first, then what meets where they touch
+std::vector<Block> merge(const std::span<Block> blocks, const uint8_t* content) {
+    struct Range {
+        std::span<Block> blocks;
+        size_t parent = 0;
+        // of its two halves, the other one follows
+        size_t half = 0;
+        std::vector<Block> merged;
+    };
+    std::vector<Range> ranges(1);
+    ranges[0].blocks = blocks;
+    std::vector<size_t> whole;
+    for (size_t i = 0; i < ranges.size(); ++i) {
+        const std::span<Block> all = ranges[i].blocks;
+        if (all.size() <= 8) {
+            whole.push_back(i);
+            continue;
+        }
+        ranges[i].half = ranges.size();
+        ranges.push_back({.blocks = all.first(all.size() / 2), .parent = i});
+        ranges.push_back({.blocks = all.subspan(all.size() / 2), .parent = i});
+    }
+    // whoever finishes the second half of a range goes on with the range, so nobody waits
+    std::vector<std::atomic<bool>> half_done(ranges.size());
+    run_parallel(whole.size(), [&](const size_t k) {
+        size_t at = whole[k];
+        ranges[at].merged = settle_row({}, ranges[at].blocks, false, content);
+        while (at != 0) {
+            at = ranges[at].parent;
+            if (!half_done[at].exchange(true)) return;
+            std::vector<Block> right = std::move(ranges[ranges[at].half + 1].merged);
+            ranges[at].merged = settle_row(std::move(ranges[ranges[at].half].merged), right, true, content);
+        }
+    });
+    return std::move(ranges[0].merged);
 }
 
 class BitWriter {

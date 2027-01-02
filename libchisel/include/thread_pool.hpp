@@ -98,6 +98,7 @@ public:
         auto task = std::make_shared<std::packaged_task<return_type(stop_token)>>(
             std::forward<F>(f)
         );
+        auto result = task->get_future();
         {
             std::unique_lock lock(queue_mutex_);
             if (stop_flag_.load(std::memory_order_acquire)) {
@@ -108,7 +109,7 @@ public:
             ++pending_;
         }
         condition_.notify_one();
-        return task->get_future();
+        return result;
     }
 
     /**
@@ -167,6 +168,7 @@ private:
     struct LoopGroup {
         const std::function<void(std::size_t)>* body = nullptr;
         std::size_t n = 0;
+        unsigned depth = 0;               ///< How many loops deep its iterations are
         std::atomic<std::size_t> next{0}; ///< Next iteration to claim
         std::size_t done = 0;             ///< Finished iterations, guarded by queue_mutex_
         std::exception_ptr error;         ///< First exception thrown, guarded by queue_mutex_
@@ -191,11 +193,12 @@ private:
     }
 
     /**
-     * @brief Claims and executes one iteration from the most recently pushed active LoopGroup.
+     * @brief Claims and executes one iteration from the most recently pushed LoopGroup at least @p depth loops deep.
      * @param lock A lock on queue_mutex_, released while the iteration runs.
+     * @param depth 0 for a worker with nothing else to do, else the depth of the loop the caller waits for.
      * @return true if an iteration ran.
      */
-    bool help_one(std::unique_lock<std::mutex>& lock);
+    bool help_one(std::unique_lock<std::mutex>& lock, unsigned depth);
 
     std::mutex queue_mutex_;                ///< Protects tasks_, pending_ and groups_
     std::condition_variable condition_;     ///< Notifies workers of new tasks or stop requests

@@ -6,12 +6,28 @@
 #include "logger.hpp"
 #include "log_sink.hpp"
 #include <algorithm>
+#include <utility>
 
 
 namespace chisel {
 
 namespace {
 thread_local ThreadPool* t_current_pool = nullptr;
+// how many loops the iteration this thread runs is inside of, 0 in a task's own code
+thread_local unsigned t_depth = 0;
+
+// runs one iteration of a loop that deep
+std::exception_ptr run_iteration(const std::function<void(std::size_t)>& body, const std::size_t i, const unsigned depth) {
+    const unsigned outside = std::exchange(t_depth, depth);
+    std::exception_ptr error;
+    try {
+        body(i);
+    } catch (...) {
+        error = std::current_exception();
+    }
+    t_depth = outside;
+    return error;
+}
 }
 
 ThreadPool* ThreadPool::current() noexcept {
@@ -51,7 +67,7 @@ ThreadPool::ThreadPool(unsigned threads) {
                     });
 
                     // waiting tasks come first, so that each gets going; loops get the workers left over
-                    if (tasks_.empty() && help_one(lock)) {
+                    if (tasks_.empty() && help_one(lock, 0)) {
                         continue;
                     }
 
@@ -90,31 +106,22 @@ ThreadPool::ThreadPool(unsigned threads) {
     }
 }
 
-bool ThreadPool::help_one(std::unique_lock<std::mutex>& lock) {
-    while (!groups_.empty()) {
-        LoopGroup* group = groups_.back();
-        const std::size_t i = group->next.fetch_add(1);
-        if (i >= group->n) {
-            groups_.pop_back();
-            continue;
-        }
-        // the caller keeps the group alive until this iteration counts as done
-        lock.unlock();
-        const bool skip = stop_requested();
-        std::exception_ptr error;
-        try {
-            if (!skip) (*group->body)(i);
-        } catch (...) {
-            error = std::current_exception();
-        }
-        lock.lock();
-        if (error && !group->error) group->error = error;
-        group->skipped |= skip;
-        ++group->done;
-        group_cv_.notify_all();
-        return true;
-    }
-    return false;
+bool ThreadPool::help_one(std::unique_lock<std::mutex>& lock, const unsigned depth) {
+    std::erase_if(groups_, [](const LoopGroup* g) { return g->next.load() >= g->n; });
+    const auto newest = std::find_if(groups_.rbegin(), groups_.rend(), [depth](const LoopGroup* g) { return g->depth >= depth; });
+    if (newest == groups_.rend()) return false;
+    LoopGroup* group = *newest;
+    const std::size_t i = group->next.fetch_add(1);
+    // the caller keeps the group alive until this iteration counts as done
+    lock.unlock();
+    const bool skip = stop_requested();
+    const std::exception_ptr error = skip ? nullptr : run_iteration(*group->body, i, group->depth);
+    lock.lock();
+    if (error && !group->error) group->error = error;
+    group->skipped |= skip;
+    ++group->done;
+    group_cv_.notify_all();
+    return true;
 }
 
 void ThreadPool::parallel_for(const std::size_t n, const std::function<void(std::size_t)>& body) {
@@ -129,32 +136,28 @@ void ThreadPool::parallel_for(const std::size_t n, const std::function<void(std:
     LoopGroup group;
     group.body = &body;
     group.n = n;
+    group.depth = t_depth + 1;
     std::unique_lock lock(queue_mutex_);
     groups_.push_back(&group);
     condition_.notify_all();
     group_cv_.notify_all();
 
-    const auto claimable = [this] {
-        return std::ranges::any_of(groups_, [](const LoopGroup* g) { return g->next.load() < g->n; });
+    const auto claimable = [&] {
+        return std::ranges::any_of(groups_, [&](const LoopGroup* g) { return g->depth >= group.depth && g->next.load() < g->n; });
     };
     while (group.done < n) {
         if (const std::size_t i = group.next.fetch_add(1); i < n) {
             lock.unlock();
             const bool skip = stop_requested();
-            std::exception_ptr error;
-            try {
-                if (!skip) body(i);
-            } catch (...) {
-                error = std::current_exception();
-            }
+            const std::exception_ptr error = skip ? nullptr : run_iteration(body, i, group.depth);
             lock.lock();
             if (error && !group.error) group.error = error;
             group.skipped |= skip;
             ++group.done;
             continue;
         }
-        // the last iterations run elsewhere: help other loops meanwhile, never new tasks
-        if (help_one(lock)) continue;
+        // the last iterations run elsewhere: help meanwhile, never with new tasks or loops further out, which can take far longer
+        if (help_one(lock, group.depth)) continue;
         group_cv_.wait(lock, [&] { return group.done == n || claimable(); });
     }
     std::erase(groups_, &group);
