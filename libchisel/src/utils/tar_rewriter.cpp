@@ -458,6 +458,7 @@ struct ArchiveReader {
     explicit ArchiveReader(const fs::path& path) {
         if (!a) return;
         archive_read_support_format_tar(a.get());
+        archive_read_set_options(a.get(), "tar:!mac-ext");
 #ifdef _WIN32
         status = archive_read_open_filename_w(a.get(), path.wstring().c_str(), 1 << 16);
 #else
