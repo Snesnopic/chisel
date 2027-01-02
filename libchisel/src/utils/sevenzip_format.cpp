@@ -369,7 +369,7 @@ Header read_all(const std::filesystem::path& file) {
     if (libdeflate_crc32(0, raw.data(), raw.size()) != read_le32(&start[28])) throw Refused("its header is damaged");
 
     for (int depth = 0; raw[0] == kEncodedHeader; ++depth) {
-        Cursor c(std::span(raw).subspan(1));
+        Cursor c{std::span<const std::uint8_t>{raw}.subspan(1)};
         std::vector<Block> blocks;
         std::vector<Stream> streams;
         read_streams(c, at, blocks, streams);
